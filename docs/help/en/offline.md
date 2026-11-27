@@ -21,6 +21,8 @@ The installed WebCAD opens in its own window without an address bar, starts from
 
 If Settings shows **How to install the app** instead of **Install app…**, the browser does not offer the installation: it installs sites from its own menu (Safari), cannot do it (Firefox), or the app is already installed. In that case, open it with the icon in the address bar. In the installed app's window, Settings says **Installed as an app**.
 
+On iPhone and iPad, the interface respects the safe areas for the system status bar and home indicator, keeping the top bar and bottom controls inside them. After an update, open WebCAD while online and relaunch it from the Home Screen.
+
 > **Note.** In Chrome and Edge, the app and the site at the same address share one storage, so the documents are the same. An app installed from Safari keeps its data apart from Safari: move documents into it with **Export** to a `.webcad.json` file and **Import project**.
 
 ## Where documents are stored {#storage}
