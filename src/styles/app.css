@@ -46,6 +46,38 @@ body,
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
+.docs-top,
+.help-top {
+  background: var(--bg);
+}
+
+.pwa-top-edge {
+  display: none;
+}
+/* A real painted edge prevents the system blur from bleeding into Home Screen app headers on iPad.
+   Some iPads report a zero top inset: keep a 6px painted edge, within the header's space above its icons.
+   This is a device-tested workaround, not an Apple API: https://github.com/AltanS/collie/issues/597 */
+@media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    .pwa-top-edge {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: max(6px, env(safe-area-inset-top, 0px));
+      background: var(--bg, #fff);
+      z-index: 10;
+      pointer-events: none;
+    }
+  }
+}
+
+/* The host page owns the system edge; an embedded model must not paint over its own content. */
+body:has(.embed) > .pwa-top-edge {
+  display: none;
+}
+
 button {
   font: inherit;
   color: inherit;
