@@ -218,17 +218,32 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
         }
         case '/cloud/storage': {
           if (input.action === 'usage') {
-            const snapshots = await objectStorage.snapshots(user);
+            if (input.includeMetadata !== undefined && typeof input.includeMetadata !== 'boolean')
+              return respond(400, { error: 'invalid_request' });
+            const [snapshots, library] = await Promise.all([
+              objectStorage.snapshots(user),
+              input.includeMetadata ? db.list(user) : null,
+            ]);
+            const metadata = new Map(library?.documents.map((doc) => [doc.id, doc]));
+            /** @type {Map<string, { bytes: number, snapshots: number, modified: number }>} */
             const documents = new Map();
             let bytes = 0;
             for (const snapshot of snapshots) {
               bytes += snapshot.bytes;
-              const entry = documents.get(snapshot.documentId) ?? { bytes: 0, snapshots: 0 };
+              const entry = documents.get(snapshot.documentId) ?? { bytes: 0, snapshots: 0, modified: 0 };
               entry.bytes += snapshot.bytes;
               entry.snapshots++;
+              entry.modified = Math.max(entry.modified, snapshot.modified);
               documents.set(snapshot.documentId, entry);
             }
-            return respond(200, { bytes, documents: Object.fromEntries(documents) });
+            const entries = Array.from(documents, ([id, { bytes, snapshots, modified }]) => {
+              const doc = metadata.get(id);
+              return [id, {
+                bytes, snapshots,
+                ...(input.includeMetadata ? { name: doc?.name ?? null, modified: doc?.modified ?? modified, trashed: !!doc?.trashed } : {}),
+              }];
+            });
+            return respond(200, { bytes, documents: Object.fromEntries(entries) });
           }
           const deleting = input.action === 'delete';
           if (!id(input.id) || (!deleting && input.action !== 'snapshots') ||

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useCloudSync } from '../cloud/syncState';
 import { cloudUsage, openCloudDocument, type CloudUsage } from '../cloud/client';
 import { useDoc } from '../store/docStore';
 import { t } from '../i18n';
 import { CloudUploadDialog } from './CloudLibrary';
+import { CloudUsageDialog } from './CloudUsageDialog';
 import { formatCloudSize } from './CloudSnapshotsPanel';
 import { documentTime } from './documentTime';
 import { Icon, type IconName } from './icons';
@@ -18,6 +19,7 @@ const LABELS = {
   conflict: 'Cloud changes need your attention.',
   synced: 'Synced with cloud',
 } as const;
+const SYNC_HELP = 'When signed in and online, WebCAD uploads library changes in the background after a pause in editing. The app must be open. Files in computer folders stay on this device.';
 
 /** A compact account neighbour; editing remains available in every sync state. */
 export function CloudSyncIndicator() {
@@ -28,6 +30,9 @@ export function CloudSyncIndicator() {
   const summary = useRef<HTMLElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [usageOwner, setUsageOwner] = useState<string | null>(null);
+  const helpId = useId();
   const [upload, setUpload] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -77,6 +82,7 @@ export function CloudSyncIndicator() {
     setExpanded(false);
     setNotice('');
     setOpening(null);
+    setUsageOwner(null);
     if (details.current) details.current.open = false;
   }, [sync.accountId]);
   useEffect(() => {
@@ -99,7 +105,7 @@ export function CloudSyncIndicator() {
       left: Math.max(8, Math.min(anchor.right - box.width, window.innerWidth - box.width - 8)) + 'px',
       top: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - box.height - 8)) + 'px',
     });
-  }, [expanded, sync.phase, sync.pending, sync.conflicts, sync.remoteChanges, notice, opening, usage]);
+  }, [expanded, sync.phase, sync.pending, sync.conflicts, sync.remoteChanges, notice, opening, usage, showHelp, sync.lastSyncedAt]);
   const resolve = (id: string) => {
     if (details.current) details.current.open = false;
     setUpload(id);
@@ -127,7 +133,10 @@ export function CloudSyncIndicator() {
       <details
         className={'cloud-sync-menu phase-' + phase + (attention ? ' needs-attention' : '')}
         ref={details}
-        onToggle={(event) => setExpanded(event.currentTarget.open)}
+        onToggle={(event) => {
+          setExpanded(event.currentTarget.open);
+          if (!event.currentTarget.open) setShowHelp(false);
+        }}
       >
         <summary ref={summary} title={t(label)} aria-label={`${t('Cloud sync')}: ${t(label)}`}>
           <span className="cloud-sync-symbol" aria-hidden="true">
@@ -158,35 +167,38 @@ export function CloudSyncIndicator() {
                 <Icon name="close" size={13} />
               </button>
             </div>
-            <div className="cloud-sync-status" role="status">
-              {t(label)}
+            <div className="cloud-sync-toggle-row">
+              <label className="cloud-sync-toggle">
+                <input type="checkbox" checked={sync.enabled} onChange={(event) => sync.setEnabled(event.target.checked)} />
+                {t('Automatic cloud sync')}
+              </label>
+              <button type="button" className="icon-btn cloud-sync-help" aria-label={t('How automatic cloud sync works')}
+                aria-expanded={showHelp} aria-controls={helpId} data-tip={showHelp ? '' : t(SYNC_HELP)}
+                onClick={() => setShowHelp((visible) => !visible)}>
+                <Icon name="help" size={15} />
+              </button>
             </div>
-            <label className="cloud-sync-toggle">
-              <input type="checkbox" checked={sync.enabled} onChange={(event) => sync.setEnabled(event.target.checked)} />
-              {t('Automatic cloud sync')}
-            </label>
-            <div className="cloud-sync-note">{t('Browser documents; computer folders stay separate.')}</div>
+            <p id={helpId} className="cloud-sync-help-text" hidden={!showHelp}>{t(SYNC_HELP)}</p>
             {sync.accountId && (
               <>
                 <dl className="cloud-sync-details">
                   <div>
-                    <dt>{t('Total used in cloud')}</dt>
-                    <dd>{usage ? formatCloudSize(usage.bytes) : t(usage === false ? 'Cloud storage usage is unavailable' : 'Loading…')}</dd>
+                    <dt>{t('Used in cloud')}</dt>
+                    <dd>{usage ? (
+                      <button type="button" className="cloud-sync-usage-link" aria-label={`${t('Cloud storage usage')} · ${formatCloudSize(usage.bytes)}`} onClick={() => {
+                        if (details.current) details.current.open = false;
+                        setUsageOwner(sync.accountId);
+                      }}>{formatCloudSize(usage.bytes)}</button>
+                    ) : t(usage === false ? 'Cloud storage usage is unavailable' : 'Loading…')}</dd>
                   </div>
-                  <div>
-                    <dt>{t('Queued')}</dt>
+                  <div className="cloud-sync-queue">
+                    <dt>{t('Queued for sync')}</dt>
                     <dd>{sync.pending}</dd>
                   </div>
                   {sync.currentDocId && (
                     <div>
                       <dt>{t('Uploading')}</dt>
                       <dd>{nameOf(sync.currentDocId)}</dd>
-                    </div>
-                  )}
-                  {sync.lastSyncedAt && (
-                    <div>
-                      <dt>{t('Last synced')}</dt>
-                      <dd>{documentTime(sync.lastSyncedAt)}</dd>
                     </div>
                   )}
                 </dl>
@@ -219,16 +231,6 @@ export function CloudSyncIndicator() {
                     </button>
                   </div>
                 ))}
-                {sync.enabled && (
-                  <button
-                    className="btn small cloud-sync-retry"
-                    disabled={phase === 'syncing' || phase === 'offline' || !!opening}
-                    onClick={() => sync.retry()}
-                  >
-                    <Icon name="refresh" size={13} />
-                    {t('Retry sync')}
-                  </button>
-                )}
               </>
             )}
             {notice && (
@@ -236,9 +238,25 @@ export function CloudSyncIndicator() {
                 {t(notice)}
               </div>
             )}
+            <div className="cloud-sync-status" role="status">
+              <div>{t(label)}</div>
+              {sync.lastSyncedAt && <small>{t('Last synced')} · {documentTime(sync.lastSyncedAt)}</small>}
+            </div>
+            {sync.accountId && sync.enabled && (
+              <button type="button" className="btn small cloud-sync-retry"
+                disabled={phase === 'syncing' || phase === 'offline' || !!opening} onClick={() => sync.retry()}>
+                <Icon name="refresh" size={13} /> {t('Retry sync')}
+              </button>
+            )}
           </div>
         )}
       </details>
+      {usageOwner && usageOwner === sync.accountId && (
+        <CloudUsageDialog owner={usageOwner} onClose={() => {
+          setUsageOwner(null);
+          summary.current?.focus();
+        }} />
+      )}
       {upload && (
         <CloudUploadDialog
           initial={[upload]}

@@ -163,7 +163,7 @@ Folders use the same bar and cards as computer folders:
 
 Folder names and locations are metadata: moving or renaming them does not rebuild geometry or upload the project again. Existing local documents and folders survive the app update.
 
-Linked local copies appear under one card. **Versions and cloud…** shows thumbnails, dates, cloud status, and a **Newest** label. From this dialog you can open a version or upload a local copy. The trash button inside a row moves just that copy to the browser trash, where it can be restored. Documents with independent IDs keep separate cards.
+Linked local copies appear under one card. **Versions and cloud…** shows thumbnails, dates, sizes, cloud status, and a **Newest** label. The cloud version shows the compressed archive and thumbnail size. Local copies show their exported project file size. From this dialog you can open a version or upload a local copy. The trash button inside a row moves just that copy to the browser trash, where it can be restored. Documents with independent IDs keep separate cards.
 
 Card modification dates use local time in **DD.MM.YYYY HH:mm:ss** format, with hours from 00 to 23. A cloud badge in the upper-left corner indicates a cloud connection; the card status shows changes awaiting upload. Folder navigation updates the page address, so browser **Back** / **Forward** and the iOS back gesture traverse folders.
 
@@ -191,7 +191,7 @@ Saving checks both the revision and metadata baseline. A concurrent edit, rename
 
 Local saving stays fast and works offline. Uploads start after 30 seconds without edits, at most once a minute per document, with at least 15 seconds between uploads overall. Continuous editing makes the queue check the document after 2 minutes. One project uploads at a time; browser tabs coordinate the queue. Closing the app stops background uploads. On the next launch, unsent changes rejoin the queue.
 
-The cloud icon beside your account opens queue status, errors, and retry actions. Network failures retry with an increasing delay. Edits made during an upload remain queued for another snapshot. Named versions and branches also count as changes.
+The cloud icon beside your account opens queue status, errors, the last successful sync time, and retry actions. Click the **Used in cloud** value to see individual document sizes and sort by size, update date, or name. Network failures retry with an increasing delay. Edits made during an upload remain queued for another snapshot. Named versions and branches also count as changes.
 
 When another device changes a cloud document, a clean closed local copy updates during a list check. An open model is never silently replaced: a notice offers the newer cloud version. Concurrent local and cloud edits pause automatic upload for that document. Open the cloud version or explicitly confirm replacement through a manual upload. Uploading a separate copy creates another document and does not itself resolve the original conflict.
 

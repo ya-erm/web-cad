@@ -139,6 +139,23 @@ describe('cloud API ownership and publication', () => {
     const result = await s.request('/cloud/storage', { action: 'usage', userId: 'other' });
     expect(s.objects.snapshots).toHaveBeenCalledWith('owner');
     expect(JSON.parse(result.body)).toEqual({ bytes: 235, documents: { doc: { bytes: 160, snapshots: 2 }, second: { bytes: 75, snapshots: 1 } } });
+    expect(s.db.list).not.toHaveBeenCalled();
+  });
+  it('returns sortable metadata for stored documents without collecting retired snapshots', async () => {
+    const s = setup();
+    s.db.list.mockResolvedValue({ folders: [], documents: [{ id: 'doc', name: 'Model', modified: 9, trashed: 10 }] } as never);
+    s.objects.snapshots.mockResolvedValue([
+      { documentId: 'doc', revision: 'r2', bytes: 60, modified: 8 },
+      { documentId: 'doc', revision: 'r1', bytes: 40, modified: 3 },
+      { documentId: 'orphan', revision: 'r1', bytes: 20, modified: 2 },
+    ]);
+    const result = await s.request('/cloud/storage', { action: 'usage', includeMetadata: true });
+    expect(s.db.list).toHaveBeenCalledWith('owner');
+    expect(s.objects.removeRetired).not.toHaveBeenCalled();
+    expect(JSON.parse(result.body)).toEqual({ bytes: 120, documents: {
+      doc: { bytes: 100, snapshots: 2, name: 'Model', modified: 9, trashed: true },
+      orphan: { bytes: 20, snapshots: 1, name: null, modified: 2, trashed: false },
+    } });
   });
   it('checks ownership and the expected current revision, and protects current or recently sealed snapshots', async () => {
     const s = setup();

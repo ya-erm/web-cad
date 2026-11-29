@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 export type CloudSyncPhase = 'signed_out' | 'paused' | 'waiting' | 'syncing' | 'offline' | 'error' | 'conflict' | 'synced';
 export const CLOUD_SYNC_SETTING = 'webcad.cloudSync.enabled';
+const lastSyncKey = (accountId: string) => `webcad.cloudSync.lastSyncedAt.${accountId}`;
 export interface CloudSyncState {
   enabled: boolean;
   accountId: string | null;
@@ -42,9 +43,18 @@ export const useCloudSync = create<CloudSyncState>((set, get) => ({
   },
   setAccount(id) {
     if (get().accountId === id) return;
+    let lastSyncedAt: number | null = null;
+    if (id) {
+      try {
+        const saved = Number(localStorage.getItem(lastSyncKey(id)));
+        if (Number.isFinite(saved) && saved > 0) lastSyncedAt = saved;
+      } catch {
+        /* The sync queue still works without localStorage. */
+      }
+    }
     set({
       pending: 0,
-      lastSyncedAt: null,
+      lastSyncedAt,
       accountId: id,
       phase: !id ? 'signed_out' : get().enabled ? 'waiting' : 'paused',
       error: null,
@@ -57,3 +67,14 @@ export const useCloudSync = create<CloudSyncState>((set, get) => ({
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('webcad:sync-retry', { detail: id }));
   },
 }));
+
+export function recordCloudSync(accountId: string) {
+  if (useCloudSync.getState().accountId !== accountId) return;
+  const lastSyncedAt = Date.now();
+  try {
+    localStorage.setItem(lastSyncKey(accountId), String(lastSyncedAt));
+  } catch {
+    /* The current tab can still display the time. */
+  }
+  useCloudSync.setState({ lastSyncedAt });
+}

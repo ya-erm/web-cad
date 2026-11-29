@@ -34,6 +34,9 @@ export interface CloudUsage {
   bytes: number;
   documents: Record<string, { bytes: number; snapshots: number }>;
 }
+export interface CloudUsageDetails extends CloudUsage {
+  documents: Record<string, { bytes: number; snapshots: number; name: string | null; modified: number; trashed: boolean }>;
+}
 export interface CloudSnapshots {
   revision: string;
   snapshots: { revision: string; bytes: number; modified: number; current: boolean; deletableAfter: number | null }[];
@@ -62,6 +65,8 @@ export async function cloudRequest<T>(path: string, body?: unknown, signal?: Abo
 }
 export const listCloud = () => cloudRequest<CloudList>('/cloud/list');
 export const cloudUsage = (expectedUserId?: string) => cloudRequest<CloudUsage>('/cloud/storage', { action: 'usage', expectedUserId });
+export const cloudUsageDetails = (expectedUserId: string, signal: AbortSignal) =>
+  cloudRequest<CloudUsageDetails>('/cloud/storage', { action: 'usage', expectedUserId, includeMetadata: true }, signal);
 export const cloudSnapshots = (id: string) => cloudRequest<CloudSnapshots>('/cloud/storage', { action: 'snapshots', id });
 export const deleteCloudSnapshot = (id: string, revision: string, expectedRevision: string) =>
   cloudRequest('/cloud/storage', { action: 'delete', id, revision, expectedRevision });

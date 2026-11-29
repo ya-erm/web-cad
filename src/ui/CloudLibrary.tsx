@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import type { DocumentSummary } from '../core/types';
 import { getLang, t } from '../i18n';
 import { useCloudSync } from '../cloud/syncState';
 import { dirtyDocument } from '../cloud/syncCore';
@@ -14,9 +15,9 @@ import type { ContextMenuItem } from '../store/editorStore';
 import { folderTrail, validateLibraryChange, type LibraryFolder } from '../store/library';
 import { useDoc } from '../store/docStore';
 import { hasStoredDraft } from '../store/draftPersistence';
-import { useFolder } from '../store/folderStore';
+import { projectText, useFolder } from '../store/folderStore';
 import { openDocumentInNewTab, openPreparedDocumentInNewTab } from '../documentRoute';
-import { markCloudCopy, changeLibrary, rememberLibraryFolders, listLibraryFolders, compareCloudSummary, loadDocumentSummary } from '../store/persistence';
+import { markCloudCopy, changeLibrary, rememberLibraryFolders, listLibraryFolders, compareCloudSummary, loadDocumentSummary, cloudUploadSnapshot } from '../store/persistence';
 import {
   CloudFailure,
   cloudUnavailable,
@@ -39,6 +40,8 @@ function VersionChoice({
   name,
   details,
   date,
+  bytes,
+  local,
   thumbnail,
   cloud = false,
   newest = false,
@@ -49,12 +52,28 @@ function VersionChoice({
   name?: string;
   details?: string;
   date: string;
+  bytes?: number;
+  local?: DocumentSummary;
   thumbnail?: string | null;
   cloud?: boolean;
   newest?: boolean;
   disabled?: boolean;
   onOpen: () => void;
 }) {
+  const [localBytes, setLocalBytes] = useState<number>();
+  const id = local?.id;
+  const modified = local?.modified;
+  const versionsModified = local?.versionsModified;
+  const picture = local?.thumbnail;
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    void cloudUploadSnapshot(id).then(({ doc, summary, versions }) => {
+      if (active) setLocalBytes(new Blob([projectText(doc, versions, summary.thumbnail)]).size);
+    }, () => { if (active) setLocalBytes(undefined); });
+    return () => { active = false; };
+  }, [id, modified, versionsModified, picture]);
+  const size = bytes ?? localBytes;
   return (
     <button type="button" className={`library-version-choice${cloud ? ' cloud-version' : ''}`} autoFocus={cloud} disabled={disabled} onClick={onOpen}>
       <span className="library-version-preview" aria-hidden="true">
@@ -67,7 +86,10 @@ function VersionChoice({
         </span>
         {name && <span className="library-version-name" title={name}>{name}</span>}
         {details && <span>{details}</span>}
-        <span className="library-version-date">{date}</span>
+        <span className="library-version-date">
+          {date}
+          {size !== undefined && <span className="library-version-size" title={t(cloud ? 'Cloud archive and thumbnail size' : 'Exported project file size')}> · {formatCloudSize(size)}</span>}
+        </span>
       </span>
     </button>
   );
@@ -857,6 +879,7 @@ export function CloudLibrary({
                           newest={!newestVariant}
                           title={t('Cloud version')}
                           date={versionDate.format(variantDoc.cloud.modified)}
+                          bytes={variantDoc.cloud.size + variantDoc.cloud.thumbnailSize}
                           thumbnail={variantDoc.cloud.thumbnailUrl}
                           disabled={busy}
                           onOpen={() => {
@@ -882,6 +905,7 @@ export function CloudLibrary({
                               details={details}
                               newest={newestVariant?.id === local.id}
                               date={versionDate.format(localVersionDate(local))}
+                              local={local}
                               thumbnail={local.thumbnail}
                               disabled={busy}
                               onOpen={() => {

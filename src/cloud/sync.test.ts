@@ -45,7 +45,7 @@ vi.mock('./client', () => ({
 }));
 vi.mock('./uploadLock', () => ({ withCloudUploadLock: async (fn: () => Promise<unknown>) => fn(), cloudUploadSlotAvailable: () => true }));
 import { startCloudSync } from './sync';
-import { useCloudSync } from './syncState';
+import { recordCloudSync, useCloudSync } from './syncState';
 import type { DocumentSummary } from '../core/types';
 let stop: (() => void) | undefined, locals: DocumentSummary[];
 const remote = {
@@ -101,7 +101,7 @@ beforeEach(() => {
   f.remember.mockResolvedValue(undefined);
   f.request.mockResolvedValue({ userId: 'u', folders: [], documents: [{ ...remote }] });
   f.hasPending.mockReturnValue(false);
-  useCloudSync.setState({ enabled: true, accountId: 'u', phase: 'waiting', conflicts: [], remoteChanges: [], pending: 0, error: null });
+  useCloudSync.setState({ enabled: true, accountId: 'u', phase: 'waiting', conflicts: [], remoteChanges: [], pending: 0, error: null, lastSyncedAt: null });
 });
 afterEach(() => {
   stop?.();
@@ -110,6 +110,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('runtime reconciliation', () => {
+  it('keeps the last successful sync across account changes without sharing timestamps between accounts', () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => stored.set(key, value), getItem: (key: string) => stored.get(key) ?? null });
+    recordCloudSync('u');
+    expect(useCloudSync.getState().lastSyncedAt).toBe(200000);
+    useCloudSync.getState().setAccount('other');
+    expect(useCloudSync.getState().lastSyncedAt).toBeNull();
+    recordCloudSync('u');
+    expect(useCloudSync.getState().lastSyncedAt).toBeNull();
+    useCloudSync.getState().setAccount('u');
+    expect(useCloudSync.getState().lastSyncedAt).toBe(200000);
+  });
   it('recovers a linked lost ACK before the fresh revision can become a permanent conflict', async () => {
     f.hasPending.mockReturnValue(true);
     f.recover.mockImplementation(async () => {
@@ -119,7 +131,7 @@ describe('runtime reconciliation', () => {
     stop = startCloudSync();
     await vi.advanceTimersByTimeAsync(101);
     expect(f.recover).toHaveBeenCalledWith('a', expect.objectContaining({ revision: 'r2' }), 'u');
-    expect(useCloudSync.getState()).toMatchObject({ phase: 'synced', conflicts: [], pending: 0 });
+    expect(useCloudSync.getState()).toMatchObject({ phase: 'synced', conflicts: [], pending: 0, lastSyncedAt: expect.any(Number) });
     expect(f.upload).not.toHaveBeenCalled();
   });
   it('runs pending first-upload recovery even after that local document was trashed', async () => {

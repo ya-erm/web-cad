@@ -15,7 +15,7 @@ import {
   pendingCloudUploads,
 } from './client';
 import { unifiedLibrary } from './library';
-import { useCloudSync } from './syncState';
+import { recordCloudSync, useCloudSync } from './syncState';
 import { SyncQueue, dirtyDocument, SYNC_POLL_INTERVAL, SYNC_GLOBAL_INTERVAL, SYNC_MAX_WAIT } from './syncCore';
 import { withCloudUploadLock, cloudUploadSlotAvailable } from './uploadLock';
 const publish = (remote: CloudList) => window.dispatchEvent(new CustomEvent('webcad:cloud-changed', { detail: remote }));
@@ -295,6 +295,7 @@ function runtime() {
         }
       } else unsavedSince = 0;
       let locals = await db.listDocuments();
+      let checkedCloud = false;
       if ((!remote || Date.now() - lastPoll >= SYNC_POLL_INTERVAL) && Date.now() >= pollRetryAt) {
         const fresh = await cloudRequest<CloudList>('/cloud/list', undefined, signal);
         signal.throwIfAborted();
@@ -317,6 +318,7 @@ function runtime() {
         await reconcile(locals, signal);
         locals = await db.listDocuments();
         signal.throwIfAborted();
+        checkedCloud = true;
         if (before !== signature(remote) || rotated) publish(remote);
       }
       signal.throwIfAborted();
@@ -326,10 +328,13 @@ function runtime() {
       useCloudSync.setState({ pending: work.pending.length + work.conflicts.length, conflicts: work.conflicts });
       const candidate = queue.ready(work.pending, Date.now());
       if (!candidate) {
+        const phase = work.conflicts.length ? 'conflict' : queue.hasErrors() ? 'error' : work.pending.length ? 'waiting' : 'synced';
         useCloudSync.setState({
-          phase: work.conflicts.length ? 'conflict' : queue.hasErrors() ? 'error' : work.pending.length ? 'waiting' : 'synced',
+          phase,
           currentDocId: null,
         });
+        if (checkedCloud && phase === 'synced' && !useDoc.getState().saving && !useCloudSync.getState().remoteChanges.length)
+          recordCloudSync(owner);
         return;
       }
       await withCloudUploadLock(
@@ -362,7 +367,8 @@ function runtime() {
               else remote.documents[index] = doc;
               publish(remote);
             }
-            useCloudSync.setState({ lastSyncedAt: Date.now(), error: null });
+            recordCloudSync(owner);
+            useCloudSync.setState({ error: null });
           } catch (error) {
             if (joined.aborted) return;
             if (error instanceof CloudFailure && (error.status === 401 || error.code === 'account_changed')) {
