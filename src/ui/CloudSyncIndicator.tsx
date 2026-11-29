@@ -4,7 +4,7 @@ import { cloudUsage, openCloudDocument, type CloudUsage } from '../cloud/client'
 import { useDoc } from '../store/docStore';
 import { t } from '../i18n';
 import { CloudUploadDialog } from './CloudLibrary';
-import { formatCloudSize } from './CloudSnapshotsDialog';
+import { formatCloudSize } from './CloudSnapshotsPanel';
 import { documentTime } from './documentTime';
 import { Icon, type IconName } from './icons';
 

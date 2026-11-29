@@ -64,6 +64,8 @@ describe('bounded immutable snapshot retention', () => {
     };
     const result = cleanedSnapshotMetadata(latest, ['old-one', 'new-current', 'current']);
     expect(result).toEqual({ ...latest, retired: latest.retired.filter((r) => r.revision !== 'old-one') });
+    const manuallyRemoved = cleanedSnapshotMetadata(latest, ['new-current', 'current'], { includePrevious: true });
+    expect(manuallyRemoved).toEqual({ ...latest, retired: latest.retired.filter((r) => r.revision !== 'current') });
     expect(latest.retired.some((r) => r.revision === 'old-one')).toBe(true);
   });
   it('rechecks candidates and cleans at most two revisions across the entire request', async () => {

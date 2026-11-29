@@ -144,17 +144,20 @@ describe('cloud API ownership and publication', () => {
     const s = setup();
     const remove = (revision: string, expectedRevision = 'head') => s.request('/cloud/storage', { action: 'delete', id: 'doc', revision, expectedRevision });
     expect((await remove('old')).statusCode).toBe(404);
-    s.db.document.mockResolvedValue({ revision: 'head' } as never);
+    s.db.document.mockResolvedValue({ revision: 'head', retired: [{ revision: 'old' }] } as never);
     expect((await remove('head')).statusCode).toBe(409);
     expect((await remove('old', 'stale')).statusCode).toBe(409);
     s.objects.snapshots.mockResolvedValue([
       { documentId: 'doc', revision: 'recent', bytes: 5, modified: Date.now() },
       { documentId: 'doc', revision: 'old', bytes: 10, modified: 1 },
     ]);
+    const snapshots = await s.request('/cloud/storage', { action: 'snapshots', id: 'doc' });
+    expect(JSON.parse(snapshots.body).snapshots.find((snapshot: { revision: string }) => snapshot.revision === 'old').deletableAfter).toBeLessThan(Date.now());
     expect((await remove('recent')).statusCode).toBe(409);
     expect(s.objects.deleteSnapshot).not.toHaveBeenCalled();
     expect((await remove('old')).statusCode).toBe(200);
     expect(s.objects.deleteSnapshot).toHaveBeenCalledExactlyOnceWith('owner', 'doc', 'old');
+    expect(s.db.cleaned).toHaveBeenCalledExactlyOnceWith('owner', 'doc', ['old'], expect.any(AbortSignal), { includePrevious: true });
   });
 });
 

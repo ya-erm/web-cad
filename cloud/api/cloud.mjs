@@ -241,20 +241,20 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
           const snapshots = (await objectStorage.snapshots(user, input.id)).map(({ revision, bytes, modified }) => ({
             revision, bytes, modified,
             current: revision === document.revision,
-            deletableAfter: revision !== document.revision && revision !== document.retired?.[0]?.revision && modified > 0
-              ? modified + SNAPSHOT_DELETE_DELAY_MS : null,
+            deletableAfter: revision !== document.revision && modified > 0 ? modified + SNAPSHOT_DELETE_DELAY_MS : null,
           }));
           if (!deleting) {
             snapshots.sort((a, b) => Number(b.current) - Number(a.current) || b.modified - a.modified);
             return respond(200, { revision: document.revision, snapshots });
           }
           const target = snapshots.find((snapshot) => snapshot.revision === input.revision);
-          if (!target) return respond(200, { ok: true });
-          if (target.deletableAfter === null || target.deletableAfter > Date.now())
-            return respond(409, { error: 'snapshot_recent' });
-          await objectStorage.deleteSnapshot(user, input.id, input.revision);
+          if (target) {
+            if (target.deletableAfter === null || target.deletableAfter > Date.now())
+              return respond(409, { error: 'snapshot_recent' });
+            await objectStorage.deleteSnapshot(user, input.id, input.revision);
+          }
           if (document.retired?.some((/** @type {{ revision: string }} */ entry) => entry.revision === input.revision))
-            await db.cleaned(user, input.id, [input.revision], signal);
+            await db.cleaned(user, input.id, [input.revision], signal, { includePrevious: true });
           return respond(200, { ok: true });
         }
       }

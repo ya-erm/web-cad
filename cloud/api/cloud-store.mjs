@@ -62,12 +62,12 @@ export function retiredCandidates(document, now = Date.now(), limit = 2) {
 }
 
 /** Apply acknowledgements to the freshly reread row, preserving all concurrent model/metadata changes.
- * @param {any} latest @param {string[]} revisions */
-export function cleanedSnapshotMetadata(latest, revisions) {
+ * @param {any} latest @param {string[]} revisions @param {{includePrevious?: boolean}} [options] */
+export function cleanedSnapshotMetadata(latest, revisions, { includePrevious = false } = {}) {
   /** @type {any[]} */
   const history = Array.isArray(latest.retired) ? latest.retired : [];
   const previous = history[0]?.revision;
-  const removed = new Set(revisions.filter((revision) => revision !== latest.revision && revision !== previous));
+  const removed = new Set(revisions.filter((revision) => revision !== latest.revision && (includePrevious || revision !== previous)));
   return { ...latest, retired: history.filter((entry) => !removed.has(entry.revision)) };
 }
 
@@ -234,13 +234,13 @@ export async function createCloudStore(connection, token, signal) {
         return doc;
       });
     },
-    /** @param {string} user @param {string} id @param {string[]} revisions @param {AbortSignal} [requestSignal] */
-    async cleaned(user, id, revisions, requestSignal = signal) {
+    /** @param {string} user @param {string} id @param {string[]} revisions @param {AbortSignal} [requestSignal] @param {{includePrevious?: boolean}} [options] */
+    async cleaned(user, id, revisions, requestSignal = signal, options = {}) {
       return transaction(async (tx) => {
         const result = rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user} AND id = ${id}`);
         if (!result.length) return;
         const latest = JSON.parse(result[0].payload);
-        const next = cleanedSnapshotMetadata(latest, revisions);
+        const next = cleanedSnapshotMetadata(latest, revisions, options);
         if (JSON.stringify(next.retired) === JSON.stringify(latest.retired ?? [])) return;
         await tx`UPDATE cloud_documents SET payload = ${JSON.stringify(next)} WHERE user_id = ${user} AND id = ${id}`;
       }, requestSignal);

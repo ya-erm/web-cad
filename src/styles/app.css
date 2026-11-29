@@ -4583,6 +4583,8 @@ body.panel-resizing-y * {
 .library-source-dialog dt { color: var(--text-3); }
 .library-source-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .library-document-state > svg { flex-shrink: 0; }
+.library-document-state:has(.library-document-size) .library-document-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-document-size { flex-shrink: 0; white-space: nowrap; }
 .library-version-dialog { width: 480px; }
 .library-version-dialog .modal-header {
   display: grid;
@@ -4594,6 +4596,9 @@ body.panel-resizing-y * {
   font-size: 13px;
   font-weight: 400;
 }
+.library-version-sections { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px 0; }
+.library-version-sections [aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-2); }
+.library-version-upload { margin-right: auto; }
 .library-version-choice {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
