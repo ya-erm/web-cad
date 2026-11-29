@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCloudSync } from '../cloud/syncState';
-import { openCloudDocument } from '../cloud/client';
+import { cloudUsage, openCloudDocument, type CloudUsage } from '../cloud/client';
 import { useDoc } from '../store/docStore';
 import { t } from '../i18n';
 import { CloudUploadDialog } from './CloudLibrary';
+import { formatCloudSize } from './CloudSnapshotsDialog';
 import { documentTime } from './documentTime';
 import { Icon, type IconName } from './icons';
 
@@ -30,6 +31,8 @@ export function CloudSyncIndicator() {
   const [upload, setUpload] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [storage, setStorage] = useState<{ owner: string; usage: CloudUsage | false } | null>(null);
+  const usage = storage?.owner === sync.accountId ? storage?.usage : null;
   const attention = sync.conflicts.length > 0 || sync.remoteChanges.length > 0;
   const phase = sync.accountId && !sync.enabled ? 'paused' : sync.phase;
   const label = attention && (phase === 'synced' || phase === 'waiting') ? LABELS.conflict : LABELS[phase];
@@ -76,6 +79,16 @@ export function CloudSyncIndicator() {
     setOpening(null);
     if (details.current) details.current.open = false;
   }, [sync.accountId]);
+  useEffect(() => {
+    const owner = sync.accountId;
+    if (!expanded || !owner) return;
+    let active = true;
+    void cloudUsage(owner).then(
+      (value) => { if (active) setStorage({ owner, usage: value }); },
+      () => { if (active) setStorage({ owner, usage: false }); },
+    );
+    return () => { active = false; };
+  }, [expanded, sync.accountId, sync.lastSyncedAt]);
   useLayoutEffect(() => {
     if (!expanded || !popup.current || !summary.current) return;
     const anchor = summary.current.getBoundingClientRect(),
@@ -86,7 +99,7 @@ export function CloudSyncIndicator() {
       left: Math.max(8, Math.min(anchor.right - box.width, window.innerWidth - box.width - 8)) + 'px',
       top: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - box.height - 8)) + 'px',
     });
-  }, [expanded, sync.phase, sync.pending, sync.conflicts, sync.remoteChanges, notice, opening]);
+  }, [expanded, sync.phase, sync.pending, sync.conflicts, sync.remoteChanges, notice, opening, usage]);
   const resolve = (id: string) => {
     if (details.current) details.current.open = false;
     setUpload(id);
@@ -156,6 +169,10 @@ export function CloudSyncIndicator() {
             {sync.accountId && (
               <>
                 <dl className="cloud-sync-details">
+                  <div>
+                    <dt>{t('Total used in cloud')}</dt>
+                    <dd>{usage ? formatCloudSize(usage.bytes) : t(usage === false ? 'Cloud storage usage is unavailable' : 'Loading…')}</dd>
+                  </div>
                   <div>
                     <dt>{t('Queued')}</dt>
                     <dd>{sync.pending}</dd>

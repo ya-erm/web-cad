@@ -77,6 +77,10 @@ export async function listDocuments(): Promise<DocumentSummary[]> {
   return (all ?? []).sort((a, b) => b.modified - a.modified);
 }
 
+export async function loadDocumentSummary(id: string): Promise<DocumentSummary | undefined> {
+  return tx<DocumentSummary>([SUMMARIES], 'readonly', (t) => t.objectStore(SUMMARIES).get(id));
+}
+
 export async function loadDocument(id: string): Promise<CadDocument | undefined> {
   return tx<CadDocument>([DOCS], 'readonly', (t) => t.objectStore(DOCS).get(id));
 }
@@ -117,6 +121,7 @@ export async function saveDocument(doc: CadDocument, thumbnail?: string): Promis
         ...(prev?.folderId ? { folderId: prev.folderId } : {}),
         ...(prev?.cloudSource ? { cloudSource: prev.cloudSource } : {}),
         ...(prev?.trashed ? { trashed: prev.trashed } : {}),
+        ...(prev?.localTrash ? { localTrash: true } : {}),
         ...(prev?.versionsModified ? { versionsModified: prev.versionsModified } : {}),
       } satisfies DocumentSummary);
     };
@@ -124,7 +129,7 @@ export async function saveDocument(doc: CadDocument, thumbnail?: string): Promis
 }
 
 /** Move to the trash (`trashed` = time) or restore from it (`trashed` = null). */
-export async function setTrashed(id: string, trashed: number | null): Promise<void> {
+export async function setTrashed(id: string, trashed: number | null, localOnly = false): Promise<void> {
   await tx([SUMMARIES], 'readwrite', (t) => {
     const s = t.objectStore(SUMMARIES);
     const get = s.get(id);
@@ -134,6 +139,8 @@ export async function setTrashed(id: string, trashed: number | null): Promise<vo
       const next: DocumentSummary = { ...cur };
       if (trashed === null) delete next.trashed;
       else next.trashed = trashed;
+      if (trashed !== null && localOnly) next.localTrash = true;
+      else delete next.localTrash;
       s.put(next);
     };
   });

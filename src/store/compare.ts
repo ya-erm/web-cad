@@ -38,7 +38,7 @@ export async function compareOnModel(versionId: string, tabId: string, label: st
     // the tab open (its build is the model now)
     const other = useDoc.getState().doc?.activeTab !== tabId;
     const was = other ? useEditor.getState().build : null;
-    if (other) useDoc.getState().update((d) => void (d.activeTab = tabId), { undoable: false });
+    if (other) useDoc.getState().update((d) => void (d.activeTab = tabId), { view: true });
     const now = await settledBuild(tabId, was);
     if (!now) {
       endCompare();

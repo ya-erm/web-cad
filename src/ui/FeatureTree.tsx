@@ -35,7 +35,7 @@ function toggleHidden(ids: string[]) {
         }
         s.hidden = [...h];
       }),
-    { undoable: false },
+    { view: true },
   );
 }
 

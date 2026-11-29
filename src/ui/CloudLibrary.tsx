@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { t } from '../i18n';
+import { getLang, t } from '../i18n';
 import { useCloudSync } from '../cloud/syncState';
 import { dirtyDocument } from '../cloud/syncCore';
 import { documentTime } from './documentTime';
@@ -7,16 +7,20 @@ import { Icon } from './icons';
 import { createPortal } from 'react-dom';
 import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta } from './DocumentCards';
 import { CloudMoveDialog } from './CloudMoveDialog';
+import { CloudSnapshotsDialog, formatCloudSize } from './CloudSnapshotsDialog';
 import { canMoveCloudItem, cloudFolderPreview, cloudFolderRows, type CloudItem } from '../cloud/folders';
-import { libraryDocumentStatus, recentDocuments, unifiedLibrary, type UnifiedFolder, type LibraryDocument } from '../cloud/library';
+import { libraryDocumentStatus, libraryOpenTarget, localCloudState, localVersionDate, newestLocalVersion, preferredLocalCopy, recentDocuments, unifiedLibrary, type UnifiedFolder, type LibraryDocument } from '../cloud/library';
 import type { ContextMenuItem } from '../store/editorStore';
 import { folderTrail, validateLibraryChange, type LibraryFolder } from '../store/library';
 import { useDoc } from '../store/docStore';
+import { hasStoredDraft } from '../store/draftPersistence';
 import { useFolder } from '../store/folderStore';
 import { openDocumentInNewTab, openPreparedDocumentInNewTab } from '../documentRoute';
-import { markCloudCopy, changeLibrary, rememberLibraryFolders, listLibraryFolders, compareCloudSummary } from '../store/persistence';
+import { markCloudCopy, changeLibrary, rememberLibraryFolders, listLibraryFolders, compareCloudSummary, loadDocumentSummary } from '../store/persistence';
 import {
   CloudFailure,
+  cloudUnavailable,
+  cloudUsage,
   listCloud,
   saveCloudFolder,
   deleteCloudFolder,
@@ -27,7 +31,47 @@ import {
   uploadCloudDocument,
   type CloudList,
   type CloudUploadProgress,
+  type CloudUsage,
 } from '../cloud/client';
+
+function VersionChoice({
+  title,
+  name,
+  details,
+  date,
+  thumbnail,
+  cloud = false,
+  newest = false,
+  disabled,
+  onOpen,
+}: {
+  title: string;
+  name?: string;
+  details?: string;
+  date: string;
+  thumbnail?: string | null;
+  cloud?: boolean;
+  newest?: boolean;
+  disabled?: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <button type="button" className={`library-version-choice${cloud ? ' cloud-version' : ''}`} autoFocus={cloud} disabled={disabled} onClick={onOpen}>
+      <span className="library-version-preview" aria-hidden="true">
+        {thumbnail ? <img src={thumbnail} alt="" referrerPolicy="no-referrer" /> : <Icon name={cloud ? 'cloud' : 'document'} size={21} />}
+      </span>
+      <span className="library-version-info">
+        <span className="library-version-heading">
+          <strong>{title}</strong>
+          {newest && <span className="library-version-newest">{t('Newest')}</span>}
+        </span>
+        {name && <span className="library-version-name" title={name}>{name}</span>}
+        {details && <span>{details}</span>}
+        <span className="library-version-date">{date}</span>
+      </span>
+    </button>
+  );
+}
 
 function errorText(error: unknown): string {
   if (error instanceof CloudFailure) {
@@ -87,7 +131,7 @@ export function CloudLibrary({
     [busy, setBusy] = useState(true);
   const [renaming, setRenaming] = useState<string | null>(null),
     [moving, setMoving] = useState<CloudItem | null>(null),
-    [variants, setVariants] = useState<{ doc: LibraryDocument; open: (id: string) => void } | null>(null),
+    [variants, setVariants] = useState<{ id: string; newTab: boolean } | null>(null),
     [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [dragged, setDragged] = useState<CloudItem | null>(null),
     [over, setOver] = useState<string | null>(null),
@@ -100,6 +144,23 @@ export function CloudLibrary({
   const browserDocs = localDocs.filter((d) => !diskLinks[d.id] || Boolean(d.trashed));
   const view = unifiedLibrary(localFolders, browserDocs, data, trash);
   const current = view.folders.some((f) => f.id === path) ? path : '';
+  const [snapshotDoc, setSnapshotDoc] = useState<LibraryDocument['cloud']>();
+  const [storage, setStorage] = useState<{ userId: string; usage: CloudUsage } | null>(null);
+  const [storageGeneration, setStorageGeneration] = useState(0);
+  const accountId = data?.userId;
+  const variantDoc = view.documents.find((doc) => doc.id === variants?.id);
+  const newestVariant = variantDoc && newestLocalVersion(variantDoc);
+  const versionDate = new Intl.DateTimeFormat(getLang(), { dateStyle: 'medium', timeStyle: 'medium' });
+  useEffect(() => {
+    if (!accountId || !active) return;
+    let currentRequest = true;
+    void cloudUsage(accountId).then(
+      (usage) => { if (currentRequest) setStorage({ userId: accountId, usage }); },
+      () => { if (currentRequest) setStorage(null); },
+    );
+    return () => { currentRequest = false; };
+  }, [accountId, active, data, storageGeneration]);
+  useEffect(() => { setSnapshotDoc(undefined); }, [accountId]);
   const [highlightedCard, setHighlightedCard] = useState('');
   const highlightedRequest = useRef('');
   const highlightTarget = active && !trash && highlight
@@ -135,7 +196,8 @@ export function CloudLibrary({
       const cloud = remote.documents.find((d) => d.id === source.documentId);
       if (!cloud || (source.cloudModified ?? 0) > cloud.modified) continue;
       const patch: Partial<typeof summary> = {};
-      if (Boolean(summary.trashed) !== Boolean(cloud.trashed) && (!cloud.trashed || !dirtyDocument(summary))) patch.trashed = cloud.trashed;
+      if (!summary.localTrash && Boolean(summary.trashed) !== Boolean(cloud.trashed) && (!cloud.trashed || !dirtyDocument(summary)))
+        patch.trashed = cloud.trashed;
       if (!dirtyDocument(summary)) {
         const location = merged.documents.find((d) => d.cloud?.id === cloud.id)?.folderId;
         if (location !== undefined && location !== (summary.folderId ?? '')) {
@@ -417,20 +479,30 @@ export function CloudLibrary({
     });
   const open = async (doc: LibraryDocument, { forceCloud = false, newTab = false } = {}) => {
     const openLocal = newTab ? openDocumentInNewTab : onOpen;
-    if (doc.locals.length && !forceCloud) {
-      if (doc.locals.length > 1) {
-        setVariants({ doc, open: openLocal });
-        return;
-      }
+    const target = forceCloud ? 'cloud' : libraryOpenTarget(doc, hasStoredDraft);
+    if (target === 'choose') {
+      setVariants({ id: doc.id, newTab });
+      return;
+    }
+    if (target === 'local') {
       openLocal(doc.locals[0].id);
       return;
     }
-    const cloudId = doc.cloud?.id;
+    const cached = newestLocalVersion({ ...doc, cloud: undefined });
+    const cloudId = doc.cloud?.id ?? cached?.cloudSource?.documentId;
     if (!cloudId) return;
     const prepare = async () => {
-      const id = await openCloudDocument(cloudId);
+      let id: string;
+      try {
+        id = await openCloudDocument(cloudId, { expectedUserId: doc.cloud ? data?.userId : cached?.cloudSource?.userId });
+      } catch (e) {
+        if (!forceCloud && cached && cloudUnavailable(e)) return cached.id;
+        throw e;
+      }
       await ensureLocal();
-      await changeLibrary({ kind: 'document', id, folderId: doc.folderId });
+      const opened = await loadDocumentSummary(id);
+      if (opened?.cloudSource) await compareCloudSummary(opened, { folderId: doc.folderId, cloudSource: { ...opened.cloudSource, savedFolderId: doc.folderId } },
+        () => useCloudSync.getState().accountId === opened.cloudSource?.userId);
       return id;
     };
     await act(async () => {
@@ -479,6 +551,10 @@ export function CloudLibrary({
   ];
   const changeTrash = async (d: LibraryDocument, remove: boolean) =>
     act(async () => {
+      if (!d.cloud && d.locals.some((local) => local.localTrash)) {
+        for (const local of d.locals) await useDoc.getState().restoreDocument(local.id);
+        return;
+      }
       if (!d.cloud && d.locals.some((l) => l.cloudSource)) throw new Error('Connect to organise cloud documents.');
       if (d.cloud) {
         const changed = await trashCloudDocument(d.cloud, remove);
@@ -489,11 +565,12 @@ export function CloudLibrary({
         await (remove ? useDoc.getState().trashDocument(local.id) : useDoc.getState().restoreDocument(local.id));
       await refresh();
     });
-  const documentMenu = (d: LibraryDocument): ContextMenuItem[] =>
-    trash
+  const documentMenu = (d: LibraryDocument): ContextMenuItem[] => {
+    const local = preferredLocalCopy(d.locals);
+    return trash
       ? [
           { label: t('Restore'), icon: 'undo', disabled: busy, action: () => void changeTrash(d, false) },
-          ...(!d.cloud && !d.locals.some((l) => l.cloudSource)
+          ...(!d.cloud && !d.locals.some((l) => l.cloudSource && !l.localTrash)
             ? [{ label: t('Delete permanently'), icon: 'trash', danger: true, disabled: busy, action: () => setConfirmDelete(d.id) }]
             : []),
         ]
@@ -501,21 +578,25 @@ export function CloudLibrary({
           { label: t('Open'), icon: 'document', action: () => void open(d) },
           { label: t('Open in new tab'), icon: 'openInNewTab', action: () => void open(d, { newTab: true }) },
           ...(d.cloud ? [{ label: t('Open cloud version'), icon: 'cloud', action: () => void open(d, { forceCloud: true }) }] : []),
+          ...(d.cloud ? [{ label: t('Cloud snapshots…'), icon: 'history', action: () => setSnapshotDoc(d.cloud) }] : []),
           { label: t('Rename'), icon: 'rename', disabled: busy, action: () => setRenaming('document:' + d.id) },
           { label: t('Move to folder…'), icon: 'folder', disabled: busy, action: () => setMoving({ kind: 'document', id: d.id }) },
-          ...(d.locals.length
+          ...(local
             ? [
                 {
                   label: t('Upload to cloud'),
                   icon: 'cloud',
                   disabled: uploadBusy,
-                  action: () => onUpload(d.folderId, [d.locals[0].id], true),
+                  action: () => onUpload(d.folderId, [local.id], true),
                 },
               ]
             : []),
-          ...(d.locals.length > 1 ? [{ label: t('Local variants…'), icon: 'copy', action: () => setVariants({ doc: d, open: onOpen }) }] : []),
+          ...(d.locals.length > 1 || (d.cloud && d.locals.length)
+            ? [{ label: t('Choose version…'), icon: 'copy', action: () => setVariants({ id: d.id, newTab: false }) }]
+            : []),
           { label: t('Move to trash'), icon: 'trash', danger: true, disabled: busy, action: () => void changeTrash(d, true) },
         ];
+  };
   const node = (parent: string, depth = 0): React.ReactNode =>
     view.folders
       .filter((f) => f.parentId === parent)
@@ -683,9 +764,11 @@ export function CloudLibrary({
                     </div>
                     <div className="doc-date library-document-state">
                       <Icon name={d.cloud ? 'cloud' : 'document'} size={12} />
-                      {t(libraryDocumentStatus(d))}
-                      {d.locals.length > 1 && ` · ${t('Local variants')}: ${d.locals.length}`}
+                      <span>{t(libraryDocumentStatus(d))}</span>
                     </div>
+                    {d.locals.length > 1 && <div className="doc-date">{t('Local variants')}: {d.locals.length}</div>}
+                    {d.cloud && storage && storage.userId === accountId && storage.usage.documents[d.cloud.id] &&
+                      <div className="doc-date">{t('Used in cloud')} · {formatCloudSize(storage.usage.documents[d.cloud.id].bytes)}</div>}
                   </div>
                   {trash && (
                     <div className="doc-actions trash-actions">
@@ -700,7 +783,7 @@ export function CloudLibrary({
                         <Icon name="undo" size={13} />
                         {t('Restore')}
                       </button>
-                      {!d.cloud && !d.locals.some((l) => l.cloudSource) && (
+                      {!d.cloud && !d.locals.some((l) => l.cloudSource && !l.localTrash) && (
                         <button
                           className="btn small danger"
                           disabled={busy}
@@ -746,33 +829,80 @@ export function CloudLibrary({
               onSave={(target) => finishMove(moving, target)}
             />
           )}
-          {variants && (
+          {snapshotDoc && <CloudSnapshotsDialog doc={snapshotDoc} onClose={() => setSnapshotDoc(undefined)} onChanged={() => setStorageGeneration((count) => count + 1)} />}
+          {variants && variantDoc && (
             <div className="modal-backdrop" onPointerDown={() => setVariants(null)}>
               <div
-                className="modal"
+                className="modal library-version-dialog"
                 role="dialog"
                 aria-modal="true"
-                aria-label={t('Local variants…')}
+                aria-labelledby="library-version-title"
+                aria-describedby="library-version-document"
                 onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setVariants(null);
+                }}
               >
-                <div className="modal-header">{t('Local variants…')}</div>
+                <div className="modal-header">
+                  <div id="library-version-title">{t('Choose a version')}</div>
+                  <div id="library-version-document" className="library-version-name library-version-document" title={variantDoc.name}>{variantDoc.name}</div>
+                </div>
                 <div className="modal-body">
-                  <div className="docs-hint">{t('Existing variants are kept. Choose which one to open.')}</div>
-                  {variants.doc.locals.map((local) => (
-                    <button
-                      key={local.id}
-                      className="btn"
-                      onClick={() => {
+                  {variantDoc.cloud && (
+                    <VersionChoice
+                      cloud
+                      newest={!newestVariant}
+                      title={t('Cloud version')}
+                      date={versionDate.format(variantDoc.cloud.modified)}
+                      thumbnail={variantDoc.cloud.thumbnailUrl}
+                      disabled={busy}
+                      onOpen={() => {
                         setVariants(null);
-                        variants.open(local.id);
+                        void open(variantDoc, { forceCloud: true, newTab: variants.newTab });
                       }}
-                    >
-                      {local.name} · {new Date(local.modified).toLocaleString()}
-                    </button>
-                  ))}
+                    />
+                  )}
+                  {variantDoc.locals.filter((local) => !local.trashed).map((local, index) => {
+                    const state = localCloudState(local, variantDoc.cloud);
+                    const details = [
+                      state.matchesCloud && t('Matches the cloud version'),
+                      state.cloudChanged && t('Based on an earlier cloud version'),
+                      state.localChanged && t('Unsaved cloud changes'),
+                      variantDoc.cloud && !state.matchesCloud && !state.cloudChanged && !state.localChanged && t('Cloud match unknown'),
+                    ].filter(Boolean).join(' · ');
+                    const title = t('Local copy {number}').replace('{number}', String(index + 1));
+                    return (
+                      <div className="library-version-row" key={local.id}>
+                        <VersionChoice
+                          title={title}
+                          name={local.name === variantDoc.name ? undefined : local.name}
+                          details={details}
+                          newest={newestVariant?.id === local.id}
+                          date={versionDate.format(localVersionDate(local))}
+                          thumbnail={local.thumbnail}
+                          disabled={busy}
+                          onOpen={() => {
+                            setVariants(null);
+                            (variants.newTab ? openDocumentInNewTab : onOpen)(local.id);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="icon-btn library-version-trash"
+                          title={t('Move local copy to trash')}
+                          aria-label={`${t('Move local copy to trash')} — ${title}`}
+                          disabled={busy}
+                          onClick={() => void act(() => useDoc.getState().trashDocument(local.id, true))}
+                        >
+                          <Icon name="trash" size={16} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {error && <div role="alert" className="library-version-error">{error}</div>}
                 </div>
                 <div className="modal-footer">
-                  <button className="btn" onClick={() => setVariants(null)}>
+                  <button className="btn" autoFocus={!variantDoc.cloud} onClick={() => setVariants(null)}>
                     {t('Close')}
                   </button>
                 </div>
@@ -958,6 +1088,17 @@ export function CloudUploadDialog({
     [completed, setCompleted] = useState(0),
     [expanded, setExpanded] = useState<string[]>([]),
     [destinationExpanded, setDestinationExpanded] = useState<string[]>([]);
+  const [usage, setUsage] = useState<CloudUsage | false | null>(null);
+  const accountId = data?.userId;
+  useEffect(() => {
+    if (!accountId || busy) return;
+    let active = true;
+    void cloudUsage(accountId).then(
+      (result) => { if (active) setUsage(result); },
+      () => { if (active) setUsage(false); },
+    );
+    return () => { active = false; };
+  }, [accountId, busy]);
   useEffect(() => {
     void Promise.all([listCloud(), listLibraryFolders()])
       .then(([cloud, folders]) => {
@@ -1141,6 +1282,10 @@ export function CloudUploadDialog({
         <div className="modal-body library-form">
           {data && (
             <>
+              <div className="cloud-usage" role="status">
+                <span>{t('Total used in cloud')}</span>
+                {usage ? <strong>{formatCloudSize(usage.bytes)}</strong> : <span>{t(usage === false ? 'Cloud storage usage is unavailable' : 'Loading…')}</span>}
+              </div>
               <div className="upload-section-title" id="upload-destination-label">
                 {t('Destination folder')}
               </div>

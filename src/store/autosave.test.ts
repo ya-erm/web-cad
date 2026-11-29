@@ -20,7 +20,7 @@ vi.mock('./persistence', () => ({
   listDocuments: vi.fn(async () => []),
 }));
 
-const { newDocument, useDoc } = await import('./docStore');
+const { newDocument, newPartStudio, useDoc, withStudio } = await import('./docStore');
 
 /** Let the store's promises run (and timers, with fake ones). */
 const settle = async (ms = 0) => {
@@ -66,6 +66,20 @@ describe('autosave', () => {
     await settle(4000);
     expect(useDoc.getState().saveError).toBeNull();
     expect(stored.get(id)!.name).toBe('A1');
+  });
+  it('saves visibility and the selected tab without changing the model timestamp', async () => {
+    const doc = newDocument('Model');
+    const secondTab = newPartStudio('Other tab');
+    doc.tabs.push(secondTab);
+    stored.set(doc.id, doc);
+    await useDoc.getState().openDocument(doc.id, secondTab.id);
+    useDoc.getState().update((d) => withStudio(d, (tab) => { tab.parts.body = { hidden: true }; }), { view: true });
+    await settle(500);
+    expect(stored.get(doc.id)).toMatchObject({ modified: doc.modified, activeTab: secondTab.id, tabs: [doc.tabs[0], { parts: { body: { hidden: true } } }] });
+    expect(useDoc.getState().past).toEqual([]);
+    rename('Edited model');
+    expect(useDoc.getState().doc!.modified).toBeGreaterThan(doc.modified);
+    await settle(500);
   });
 
   it('a click on "Not saved" (flushSave) saves again at once', async () => {

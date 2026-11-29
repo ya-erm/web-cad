@@ -2464,7 +2464,7 @@ export class Engine {
             useDoc.getState().update((d) => {
               const s = d.tabs.find((tb) => tb.id === d.activeTab);
               if (s && s.type === 'partStudio') s.parts[pid] = { ...(s.parts[pid] ?? {}), hidden: true };
-            }),
+            }, { view: true }),
         });
         items.push({ label: t('Mass properties'), icon: 'massProps', action: () => ed.setSelection([{ kind: 'part', partId: pid }]) });
         items.push({ label: t('Material…'), icon: 'massProps', action: () => useEditor.setState({ materialOpen: { partIds: [pid] } }) });

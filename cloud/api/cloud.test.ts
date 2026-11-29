@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createCloudHandler } from './cloud.mjs';
 import { CloudError } from './cloud-store.mjs';
+import { createCloudStorage } from './cloud-storage.mjs';
+import { ListObjectsV2Command, S3Client } from './vendor.mjs';
 import { APP_ORIGIN, SESSION_COOKIE } from './auth.mjs';
 const ctx = { token: { access_token: 'private-iam-token' } };
 function setup() {
@@ -21,6 +23,8 @@ function setup() {
     seal: vi.fn(async () => {}),
     removeRetired: vi.fn(async () => {}),
     download: vi.fn(async () => 'signed-download'),
+    snapshots: vi.fn(async () => [] as { documentId: string; revision: string; bytes: number; modified: number }[]),
+    deleteSnapshot: vi.fn(async () => {}),
     close: vi.fn(),
   };
   const store = vi.fn(async () => db);
@@ -125,6 +129,57 @@ describe('cloud API ownership and publication', () => {
     );
     expect(s.db.move).not.toHaveBeenCalled();
   });
+  it('adds all stored snapshot bytes to the owner’s usage', async () => {
+    const s = setup();
+    s.objects.snapshots.mockResolvedValue([
+      { documentId: 'doc', revision: 'new', bytes: 120, modified: 2 },
+      { documentId: 'doc', revision: 'old', bytes: 40, modified: 1 },
+      { documentId: 'second', revision: 'v1', bytes: 75, modified: 2 },
+    ]);
+    const result = await s.request('/cloud/storage', { action: 'usage', userId: 'other' });
+    expect(s.objects.snapshots).toHaveBeenCalledWith('owner');
+    expect(JSON.parse(result.body)).toEqual({ bytes: 235, documents: { doc: { bytes: 160, snapshots: 2 }, second: { bytes: 75, snapshots: 1 } } });
+  });
+  it('checks ownership and the expected current revision, and protects current or recently sealed snapshots', async () => {
+    const s = setup();
+    const remove = (revision: string, expectedRevision = 'head') => s.request('/cloud/storage', { action: 'delete', id: 'doc', revision, expectedRevision });
+    expect((await remove('old')).statusCode).toBe(404);
+    s.db.document.mockResolvedValue({ revision: 'head' } as never);
+    expect((await remove('head')).statusCode).toBe(409);
+    expect((await remove('old', 'stale')).statusCode).toBe(409);
+    s.objects.snapshots.mockResolvedValue([
+      { documentId: 'doc', revision: 'recent', bytes: 5, modified: Date.now() },
+      { documentId: 'doc', revision: 'old', bytes: 10, modified: 1 },
+    ]);
+    expect((await remove('recent')).statusCode).toBe(409);
+    expect(s.objects.deleteSnapshot).not.toHaveBeenCalled();
+    expect((await remove('old')).statusCode).toBe(200);
+    expect(s.objects.deleteSnapshot).toHaveBeenCalledExactlyOnceWith('owner', 'doc', 'old');
+  });
+});
+
+it('counts only exact snapshot object keys under the owner prefix across storage pages', async () => {
+  const send = vi.spyOn(S3Client.prototype, 'send')
+    .mockResolvedValueOnce({ IsTruncated: true, NextContinuationToken: 'next', Contents: [
+      { Key: 'documents/owner/doc/rev/project.gz', Size: 73, LastModified: new Date(10) },
+      { Key: 'documents/other/doc/rev/project.gz', Size: 10000 },
+      { Key: 'documents/owner/doc/rev/other', Size: 10000 },
+    ] })
+    .mockResolvedValueOnce({ Contents: [
+      { Key: 'documents/owner/doc/rev/thumbnail', Size: 7, LastModified: new Date(20) },
+    ] });
+  const storage = createCloudStorage('test-bucket', 'unused', AbortSignal.timeout(2000));
+  try {
+    expect(await storage.snapshots('owner', 'doc')).toEqual([{ documentId: 'doc', revision: 'rev', bytes: 80, modified: 20 }]);
+    const commands = send.mock.calls.map(([command]) => (command as ListObjectsV2Command).input);
+    expect(commands).toEqual([
+      { Bucket: 'test-bucket', Prefix: 'documents/owner/doc/', ContinuationToken: undefined },
+      { Bucket: 'test-bucket', Prefix: 'documents/owner/doc/', ContinuationToken: 'next' },
+    ]);
+  } finally {
+    storage.close();
+    send.mockRestore();
+  }
 });
 
 describe('cloud trash contract', () => {

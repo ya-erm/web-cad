@@ -7,6 +7,8 @@
 `/cloud/open`, `/cloud/document` опубликованы с тегом `cloud-v1` и требуют
 пользовательскую сессию либо персональный токен агента. Маршруты `/auth/tokens` (GET/POST/OPTIONS) и `/auth/tokens/revoke` (POST/OPTIONS) управляют токенами только через обычную сессию. `/ready` и `/documents` отсутствуют.
 
+`POST /cloud/storage` и OPTIONS используют тот же тег `cloud-v1`.
+
 ## Размещение
 
 | Ресурс | ID / параметры |

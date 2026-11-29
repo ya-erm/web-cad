@@ -3,5 +3,5 @@
 export { Driver } from '@ydbjs/core';
 export { AccessTokenCredentialsProvider } from '@ydbjs/auth/access-token';
 export { query } from '@ydbjs/query';
-export { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, CopyObjectCommand } from '@aws-sdk/client-s3';
+export { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, CopyObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 export { getSignedUrl } from '@aws-sdk/s3-request-presigner';

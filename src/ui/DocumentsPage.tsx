@@ -34,7 +34,9 @@ import { openHelp } from '../help/context';
 import { APP_VERSION, appVersionTitle } from './version';
 import { copyFolderFileToLibrary, type LibrarySourceConflict, type LibrarySourceResolution } from '../store/librarySource';
 import { LibrarySourceConflictDialog } from './LibrarySourceConflictDialog';
-import { recentDocuments } from '../cloud/library';
+import { cloudUnavailable, openCloudCopy } from '../cloud/client';
+import { isUnchangedCloudCopy, recentDocuments } from '../cloud/library';
+import { hasStoredDraft } from '../store/draftPersistence';
 import { CloudLibrary, CloudUploadDialog, CloudDirectUpload } from './CloudLibrary';
 import { AccountButton } from './AccountButton';
 import { DocumentsSidebar } from './DocumentsSidebar';
@@ -709,6 +711,29 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   }, [confirming]);
   const trashed = all.filter((d) => d.trashed).sort((a, b) => (b.trashed ?? 0) - (a.trashed ?? 0));
   const docs = view === 'trash' ? trashed : recentDocuments(all, new Set(Object.keys(links)));
+  const opening = useRef(false);
+  const openRecent = (doc: (typeof all)[number], newTab = false) => {
+    const draft = doc.cloudSource && all.find((copy) => !copy.trashed && copy.cloudSource?.userId === doc.cloudSource?.userId &&
+      copy.cloudSource?.documentId === doc.cloudSource?.documentId && hasStoredDraft(copy.id));
+    if (links[doc.id] || !isUnchangedCloudCopy(doc) || draft) {
+      (newTab ? openDocumentInNewTab : onOpen)(draft?.id ?? doc.id);
+      return;
+    }
+    if (opening.current) return;
+    const prepare = async () => {
+      try {
+        return await openCloudCopy(doc);
+      } catch (e) {
+        if (cloudUnavailable(e)) return doc.id;
+        throw e;
+      }
+    };
+    opening.current = true;
+    void run(async () => {
+      if (newTab) await openPreparedDocumentInNewTab(prepare);
+      else onOpen(await prepare());
+    }).finally(() => { opening.current = false; });
+  };
   const confirmThen = (key: string, action: () => void) => {
     if (confirming === key) {
       setConfirming(null);
@@ -725,7 +750,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           { label: t('Delete permanently'), icon: 'trash', danger: true, action: () => setConfirming(d.id) },
         ]
       : [
-          { label: t('Open in new tab'), icon: 'openInNewTab', action: () => openDocumentInNewTab(d.id) },
+          { label: t('Open in new tab'), icon: 'openInNewTab', action: () => openRecent(d, true) },
           { label: t('Rename'), icon: 'rename', action: () => setRenaming(d.id) },
           { label: t('Duplicate'), icon: 'copy', action: () => void duplicateDocument(d.id) },
           ...(!l
@@ -819,7 +844,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             draggable={!d.trashed && renaming !== d.id && writable.length > 0}
             onDragStart={(e) => startDrag(e, { kind: 'doc', id: d.id }, d.name)}
             onDragEnd={endDrag}
-            onClick={() => !d.trashed && renaming !== d.id && onOpen(d.id)}
+            onClick={() => !d.trashed && renaming !== d.id && openRecent(d)}
             onContextMenu={(e) => renaming !== d.id && openCardMenu(e, d.id, docMenu(d))}
           >
             <div className="doc-thumb">
@@ -1036,12 +1061,12 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
               )}
             </h2>
             <span className="library-heading-slot" ref={setLibraryHeading} />
-            {view === 'trash' && trashed.some((d) => !d.cloudSource) && (
+            {view === 'trash' && trashed.some((d) => !d.cloudSource || d.localTrash) && (
               <button
                 className={'btn small' + (confirming === 'empty' ? ' danger' : '')}
                 onClick={() =>
                   confirmThen('empty', () => {
-                    void Promise.all(trashed.filter((d) => !d.cloudSource).map((d) => deleteDocument(d.id)));
+                    void Promise.all(trashed.filter((d) => !d.cloudSource || d.localTrash).map((d) => deleteDocument(d.id)));
                   })
                 }
               >

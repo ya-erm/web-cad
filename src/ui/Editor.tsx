@@ -34,6 +34,7 @@ import { t } from '../i18n';
 import { AppSettingsItems } from './AppSettings';
 import { AccountButton } from './AccountButton';
 import { CompareBanner, VersionBanner, VersionsButton } from './VersionsPanel';
+import { CloudUpdateBanner } from './CloudUpdateBanner';
 
 import { APP_VERSION, appVersionTitle } from './version';
 import { reorderTabs } from './tabOrder';
@@ -266,7 +267,7 @@ function BottomBar() {
         (d) => {
           d.activeTab = id;
         },
-        { undoable: false },
+        { view: true },
       );
   };
   const scrollTabs = (direction: number) => {
@@ -582,7 +583,7 @@ function closePanels() {
   closeBom();
 }
 
-export function Editor({ onBack }: { onBack: () => void }) {
+export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpen: (id: string, activeTab: string) => void }) {
   const doc = useDoc((s) => s.doc);
   const readOnly = useDoc((s) => s.readOnly);
   const tab = activeTab(doc);
@@ -638,6 +639,7 @@ export function Editor({ onBack }: { onBack: () => void }) {
       <TopBar onBack={back} />
       {/* banners under the top bar (a grid row of their own, empty without them) */}
       <div className="editor-banners">
+        <CloudUpdateBanner key={doc.id} docId={doc.id} onOpen={onCloudOpen} />
         <VersionBanner />
         <CompareBanner />
       </div>

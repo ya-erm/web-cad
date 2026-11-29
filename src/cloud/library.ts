@@ -63,10 +63,11 @@ export function unifiedLibrary(localFolders: LibraryFolder[], localDocuments: Do
     }
   for (const local of localDocuments) {
     const source = local.cloudSource;
-    const identity = source?.documentId ?? local.id;
+    const identity = local.localTrash ? local.id : source?.documentId ?? local.id;
     // A previous account's cache is a local document here; never attach it to another account's remote object.
     const key =
-      source && remote && source.userId !== remote.userId
+      local.localTrash ? `local-trash:${local.id}`
+      : source && remote && source.userId !== remote.userId
         ? `${source.userId}:${local.id}`
         : !remote && (owners.get(identity)?.size ?? 0) > 1
           ? `${source?.userId ?? 'local'}:${identity}`
@@ -110,20 +111,67 @@ export function recentDocuments(documents: DocumentSummary[], diskIds = new Set<
     visible.filter((d) => !diskIds.has(d.id)),
     null,
   ).documents;
-  return [...grouped.map((g) => g.locals[0]), ...visible.filter((d) => diskIds.has(d.id))].sort((a, b) => b.modified - a.modified);
+  return [...grouped.map((g) => preferredLocalCopy(g.locals)!), ...visible.filter((d) => diskIds.has(d.id))].sort((a, b) => b.modified - a.modified);
+}
+
+export function localCloudState(local: DocumentSummary, cloud?: CloudDocument) {
+  const source = local.cloudSource;
+  return {
+    cloudChanged: cloud && source?.revision ? source.revision !== cloud.revision ||
+      (source.cloudModified !== undefined && source.cloudModified !== cloud.modified) : undefined,
+    localChanged: source?.savedModified !== undefined ? dirtyDocument(local) : undefined,
+    matchesCloud: !!cloud && source?.revision === cloud.revision && !dirtyDocument(local) && local.name === cloud.name,
+  };
+}
+
+export function isUnchangedCloudCopy(local: DocumentSummary): boolean {
+  return !!local.cloudSource?.revision && !dirtyDocument(local);
+}
+
+export function libraryOpenTarget(doc: LibraryDocument, hasDraft: (id: string) => boolean): 'cloud' | 'local' | 'choose' {
+  const local = doc.locals[0];
+  if (!local || doc.locals.every((copy) => isUnchangedCloudCopy(copy) && !hasDraft(copy.id))) return 'cloud';
+  if (doc.locals.length > 1 || localCloudState(local, doc.cloud).cloudChanged) return 'choose';
+  return 'local';
+}
+
+export function localVersionDate(local: DocumentSummary): number {
+  return isUnchangedCloudCopy(local) ? (local.cloudSource?.cloudModified ?? local.modified) : local.modified;
+}
+
+export function preferredLocalCopy(locals: DocumentSummary[]): DocumentSummary | undefined {
+  return locals.reduce<DocumentSummary | undefined>((preferred, candidate) => {
+    if (!preferred) return candidate;
+    const candidateIsClean = isUnchangedCloudCopy(candidate);
+    const preferredIsClean = isUnchangedCloudCopy(preferred);
+    if (candidateIsClean !== preferredIsClean) return candidateIsClean ? preferred : candidate;
+    return localVersionDate(candidate) > localVersionDate(preferred) ? candidate : preferred;
+  }, undefined);
+}
+
+/** The cloud entry wins a tie. A cached copy's download time does not make it a new revision. */
+export function newestLocalVersion(doc: LibraryDocument): DocumentSummary | undefined {
+  let time = doc.cloud?.modified ?? -Infinity;
+  let newest: DocumentSummary | undefined;
+  for (const local of doc.locals) {
+    if (doc.cloud && isUnchangedCloudCopy(local)) continue;
+    const modified = localVersionDate(local);
+    if (modified <= time) continue;
+    time = modified;
+    newest = local;
+  }
+  return newest;
 }
 
 export function libraryDocumentStatus(doc: LibraryDocument): string {
-  const local = doc.locals[0];
-  if (!doc.cloud) return local?.cloudSource ? 'Local copy; cloud unavailable' : 'Only on this device';
-  if (!local) return 'In cloud';
-  if (local.cloudSource) {
-    if (
-      local.cloudSource.revision !== doc.cloud.revision ||
-      (local.cloudSource.cloudModified !== undefined && local.cloudSource.cloudModified !== doc.cloud.modified)
-    )
-      return 'Cloud version changed';
-    if (local.cloudSource.savedModified !== undefined) return dirtyDocument(local) ? 'Unsaved cloud changes' : 'Saved in cloud';
-  }
+  if (!doc.cloud) return doc.locals.some((local) => local.cloudSource) ? 'Local copy; cloud unavailable' : 'Only on this device';
+  if (!doc.locals.length) return 'In cloud';
+  const states = doc.locals.map((local) => localCloudState(local, doc.cloud));
+  const hasLocalChanges = states.some((state) => state.localChanged);
+  const hasCloudUpdate = !states.some((state) => state.cloudChanged === false) && states.some((state) => state.cloudChanged);
+  if (hasLocalChanges && hasCloudUpdate) return 'Cloud and local versions changed';
+  if (hasLocalChanges) return 'Unsaved cloud changes';
+  if (hasCloudUpdate) return 'Cloud version changed';
+  if (states.some((state) => state.matchesCloud)) return 'Saved in cloud';
   return 'On this device and in cloud';
 }

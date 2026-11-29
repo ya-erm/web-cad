@@ -28,6 +28,18 @@ const KEY = 'webcad.draft';
 let timer: ReturnType<typeof setTimeout> | null = null;
 let started = false;
 
+function storedDraft(): Stored | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Stored | null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasStoredDraft(docId: string): boolean {
+  return storedDraft()?.docId === docId;
+}
+
 function save() {
   const doc = useDoc.getState().doc;
   const { editing, sketch } = useEditor.getState();
@@ -69,12 +81,7 @@ export function startDraftPersistence() {
 export function restoreDraft(): boolean {
   const doc = useDoc.getState().doc;
   if (!doc) return false;
-  let data: Stored | null = null;
-  try {
-    data = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Stored | null;
-  } catch {
-    return false;
-  }
+  const data = storedDraft();
   if (!data || data.docId !== doc.id || data.tabId !== doc.activeTab) return false;
   const tab = doc.tabs.find((t) => t.id === data!.tabId);
   if (!tab || tab.type !== 'partStudio') return false;

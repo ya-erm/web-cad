@@ -1176,6 +1176,8 @@ export interface Workspace {
 }
 
 export interface DocumentSummary {
+  /** The browser copy was moved to its own trash without changing the cloud document. */
+  localTrash?: boolean;
   /** Folder in the browser library (not a path on disk). */
   folderId?: string;
   cloudSource?: {

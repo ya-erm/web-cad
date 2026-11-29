@@ -84,6 +84,13 @@ function updateInstances(ids: string[], fn: (i: AssemblyInstance) => void, key?:
   );
 }
 
+function toggleInstanceVisibility(id: string) {
+  useDoc.getState().update((d) => withAssembly(d, (a) => {
+    const instance = a.instances.find((i) => i.id === id);
+    if (instance) instance.hidden = !instance.hidden;
+  }), { view: true });
+}
+
 export function deleteInstances(ids: string[]) {
   if (!ids.length) return;
   commitAssembly((a) => {
@@ -267,7 +274,7 @@ function toggleDefaultGeometry(id: string) {
         if (!h.delete(id)) h.add(id);
         a.hidden = [...h];
       }),
-    { undoable: false },
+    { view: true },
   );
 }
 
@@ -361,11 +368,11 @@ export function InstanceList() {
             },
           },
           { label: inst.fixed ? t('Unfix') : t('Fix instance'), icon: 'lock', action: () => updateInstances([inst.id], (i) => void (i.fixed = !inst.fixed)) },
-          { label: inst.hidden ? t('Show') : t('Hide'), icon: inst.hidden ? 'eye' : 'eyeOff', action: () => updateInstances([inst.id], (i) => void (i.hidden = !inst.hidden)) },
+          { label: inst.hidden ? t('Show') : t('Hide'), icon: inst.hidden ? 'eye' : 'eyeOff', action: () => toggleInstanceVisibility(inst.id) },
           {
             label: inst.assemblyId ? t('Open sub-assembly') : t('Edit source Part Studio'),
             icon: inst.assemblyId ? 'assembly' : 'partStudio',
-            action: () => useDoc.getState().update((d) => void (d.activeTab = inst.studioId), { undoable: false }),
+            action: () => useDoc.getState().update((d) => void (d.activeTab = inst.studioId), { view: true }),
           },
           ...(inst.assemblyId
             ? [
@@ -470,7 +477,7 @@ export function InstanceList() {
                   className={'eye' + (inst.hidden ? ' off' : '')}
                   onClick={(e) => {
                     e.stopPropagation();
-                    updateInstances([inst.id], (i) => void (i.hidden = !inst.hidden));
+                    toggleInstanceVisibility(inst.id);
                   }}
                 >
                   <Icon name={inst.hidden ? 'eyeOff' : 'eye'} size={14} />

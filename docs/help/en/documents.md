@@ -163,7 +163,7 @@ Folders use the same bar and cards as computer folders:
 
 Folder names and locations are metadata: moving or renaming them does not rebuild geometry or upload the project again. Existing local documents and folders survive the app update.
 
-Old local copies with a known cloud identity appear under one card. **Local variants…** lets you choose an existing variant. Their data is retained; differing models are not merged automatically. Independent IDs are not merged merely because names match.
+Linked local copies appear under one card. **Choose version…** shows thumbnails, dates, cloud status, and a **Newest** label. The trash button inside a row moves just that copy to the browser trash, where it can be restored. Documents with independent IDs keep separate cards.
 
 Card modification dates use local time in **DD.MM.YYYY HH:mm:ss** format, with hours from 00 to 23. A cloud badge in the upper-left corner indicates a cloud connection; the card status shows changes awaiting upload. Folder navigation updates the page address, so browser **Back** / **Forward** and the iOS back gesture traverse folders.
 
@@ -179,7 +179,9 @@ The progress bar shows project preparation, file transfer, and server confirmati
 
 On another device, sign in to the same account and open **My documents**. Lists and thumbnails load first; the project downloads when opened. A first download keeps the shared ID if that local ID is free. It then works offline. Existing changed content with that ID is never overwritten.
 
-Normal opening uses the local variant when available. **Open cloud version** explicitly opens the cloud snapshot, preserving changed local data as another variant under the same card. Local data stays in this browser after signing out.
+When the local model matches its recorded cloud revision, clicking the card opens the latest cloud version, or a browser copy when offline. If the versions diverge, choose the one you want in **My documents**. Rotating the camera, showing or hiding parts, and switching tabs are viewing actions. When a new revision appears, click **Update** in the editor. The selected tab stays open if it still exists, and local edits stay in the previous copy.
+
+The card shows the space used by the document’s cloud snapshots, including thumbnails and the named versions and branches inside each archive. The sync panel and upload dialog show total usage. In **Cloud snapshots…**, you can see the individual sizes and delete an old snapshot after the upload window closes. The current revision and its most recent predecessor are protected.
 
 Saving checks both the revision and metadata baseline. A concurrent edit, rename, or move stops an outdated save with a conflict. Open the cloud version first; if replacement is intended, enable **Update existing cloud versions**. Old copies without a recorded baseline also require explicit confirmation.
 

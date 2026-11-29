@@ -2,6 +2,7 @@ import type { LibraryFolder } from '../store/library';
 import type { DocumentSummary } from '../core/types';
 import * as db from '../store/persistence';
 import { useDoc } from '../store/docStore';
+import { hasStoredDraft } from '../store/draftPersistence';
 import { projectText, readProject } from '../store/folderStore';
 import { withCloudUploadLock, recordCloudUploadTime } from './uploadLock';
 import { useCloudSync } from './syncState';
@@ -29,6 +30,14 @@ export interface CloudList {
   folders: LibraryFolder[];
   documents: CloudDocument[];
 }
+export interface CloudUsage {
+  bytes: number;
+  documents: Record<string, { bytes: number; snapshots: number }>;
+}
+export interface CloudSnapshots {
+  revision: string;
+  snapshots: { revision: string; bytes: number; modified: number; current: boolean; deletableAfter: number | null }[];
+}
 export class CloudFailure extends Error {
   code: string;
   status: number;
@@ -52,6 +61,10 @@ export async function cloudRequest<T>(path: string, body?: unknown, signal?: Abo
   return data as T;
 }
 export const listCloud = () => cloudRequest<CloudList>('/cloud/list');
+export const cloudUsage = (expectedUserId?: string) => cloudRequest<CloudUsage>('/cloud/storage', { action: 'usage', expectedUserId });
+export const cloudSnapshots = (id: string) => cloudRequest<CloudSnapshots>('/cloud/storage', { action: 'snapshots', id });
+export const deleteCloudSnapshot = (id: string, revision: string, expectedRevision: string) =>
+  cloudRequest('/cloud/storage', { action: 'delete', id, revision, expectedRevision });
 export const saveCloudFolder = (folder: LibraryFolder, expectedModified?: number) =>
   cloudRequest('/cloud/folder', { ...folder, expectedModified });
 export const deleteCloudFolder = (id: string) => cloudRequest('/cloud/folder', { id, remove: true });
@@ -375,13 +388,23 @@ export async function uploadCloudDocument(
   }
 }
 
-export async function downloadCloudSnapshot(id: string, signal?: AbortSignal, expectedUserId?: string) {
+export async function getCloudDocument(id: string, expectedUserId?: string, signal?: AbortSignal) {
   const result = await cloudRequest<{ userId: string; document: CloudDocument; url: string; thumbnailUrl: string | null }>(
     '/cloud/open',
     { id, ...(expectedUserId ? { expectedUserId } : {}) },
     signal,
   );
   if (expectedUserId && result.userId !== expectedUserId) throw new CloudFailure('account_changed', 409);
+  return result;
+}
+
+export function cloudUnavailable(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError') ||
+    (error instanceof CloudFailure && ([401, 403, 404, 410].includes(error.status) || error.status >= 500 || error.code === 'account_changed'));
+}
+
+export async function downloadCloudSnapshot(id: string, signal?: AbortSignal, expectedUserId?: string) {
+  const result = await getCloudDocument(id, expectedUserId, signal);
   const response = await fetch(result.url, {
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
@@ -418,33 +441,23 @@ export async function openCloudDocument(id: string, options: { expectedUserId?: 
       throw new CloudFailure('account_changed', 409);
   };
   guard();
-  const result = await cloudRequest<{ userId: string; document: CloudDocument; url: string; thumbnailUrl: string | null }>(
-    '/cloud/open',
-    {
-      id,
-      ...(options.expectedUserId ? { expectedUserId: options.expectedUserId } : {}),
-    },
-    options.signal,
-  );
+  const result = await getCloudDocument(id, options.expectedUserId, options.signal);
   guard();
-  if (options.expectedUserId && result.userId !== options.expectedUserId) throw new CloudFailure('account_changed', 409);
+  const active = useDoc.getState();
   const existing = (await db.listDocuments()).find(
     (d) =>
       !d.trashed &&
       d.cloudSource?.userId === result.userId &&
       d.cloudSource.documentId === id &&
-      d.cloudSource.revision === result.document.revision,
+      d.cloudSource.revision === result.document.revision &&
+      d.cloudSource.savedModified === d.modified &&
+      d.name === result.document.name &&
+      !hasStoredDraft(d.id) &&
+      (active.doc?.id !== d.id || (!active.saving && active.doc.modified === d.modified)) &&
+      (d.versionsModified ?? 0) === (d.cloudSource.savedVersionsModified ?? 0),
   );
   guard();
-  const active = useDoc.getState();
-  if (
-    existing &&
-    existing.name === result.document.name &&
-    (active.doc?.id !== existing.id || (!active.saving && active.doc.modified === existing.modified)) &&
-    existing.cloudSource?.savedModified === existing.modified &&
-    (existing.versionsModified ?? 0) === (existing.cloudSource.savedVersionsModified ?? 0)
-  )
-    return existing.id;
+  if (existing) return existing.id;
   const response = await fetch(result.url, {
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
@@ -511,6 +524,21 @@ export async function openCloudDocument(id: string, options: { expectedUserId?: 
   await useDoc.getState().loadList();
   guard();
   return localId;
+}
+
+/** Update a linked copy outside the library, keeping its local folder. */
+export async function openCloudCopy(local: DocumentSummary): Promise<string> {
+  const source = local.cloudSource;
+  if (!source) return local.id;
+  const id = await openCloudDocument(source.documentId, { expectedUserId: source.userId });
+  const folderId = local.folderId ?? '';
+  if (id !== local.id) {
+    const opened = await db.loadDocumentSummary(id);
+    if (opened?.cloudSource && !opened.cloudSource.savedFolderId)
+      await db.compareCloudSummary(opened, { folderId, cloudSource: { ...opened.cloudSource, savedFolderId: folderId } },
+        () => useCloudSync.getState().accountId === source.userId);
+  }
+  return id;
 }
 
 /** Explicitly detach a copy of a disk document into the managed library. */

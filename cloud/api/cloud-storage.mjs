@@ -1,5 +1,8 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, getSignedUrl } from './vendor.mjs';
+import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, ListObjectsV2Command, getSignedUrl } from './vendor.mjs';
 import { CloudError, retiredCandidates } from './cloud-store.mjs';
+
+const snapshotObject = /^([a-zA-Z0-9_-]{1,100})\/([a-zA-Z0-9_-]{1,100})\/(project\.gz|thumbnail)$/;
+/** @typedef {{ documentId: string, revision: string, bytes: number, modified: number }} StoredSnapshot */
 
 /** @param {string} bucket @param {string} token @param {AbortSignal} signal */
 export function createCloudStorage(bucket, token, signal) {
@@ -98,6 +101,43 @@ export function createCloudStorage(bucket, token, signal) {
           if (!response.ok && response.status !== 404) throw new CloudError(503, 'storage_cleanup_failed');
         }),
       );
+    },
+    /** @param {string} user @param {string} [documentId] @returns {Promise<StoredSnapshot[]>} */
+    async snapshots(user, documentId) {
+      const ownerPrefix = `documents/${user}/`;
+      const prefix = documentId ? `${ownerPrefix}${documentId}/` : ownerPrefix;
+      const snapshots = new Map();
+      /** @type {string|undefined} */
+      let cursor;
+      do {
+        const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: cursor }), { abortSignal: signal });
+        for (const object of page.Contents ?? []) {
+          if (!object.Key?.startsWith(prefix) || object.Size === undefined) continue;
+          const match = snapshotObject.exec(object.Key.slice(ownerPrefix.length));
+          if (!match) continue;
+          const [, documentId, revision] = match;
+          const id = `${documentId}/${revision}`;
+          const snapshot = snapshots.get(id) ?? { documentId, revision, bytes: 0, modified: 0 };
+          snapshot.bytes += object.Size;
+          snapshot.modified = Math.max(snapshot.modified, object.LastModified?.getTime() ?? 0);
+          snapshots.set(id, snapshot);
+        }
+        cursor = page.IsTruncated ? page.NextContinuationToken : undefined;
+        if (page.IsTruncated && !cursor) throw new Error('Object Storage did not return a continuation token');
+      } while (cursor);
+      return [...snapshots.values()];
+    },
+    /** @param {string} user @param {string} documentId @param {string} revision */
+    async deleteSnapshot(user, documentId, revision) {
+      // Delete the thumbnail first so a partial failure leaves the archive available for retry.
+      for (const part of ['thumbnail', 'project.gz']) {
+        const object = key(user, { documentId, id: revision }, part);
+        const response = await fetch(`https://storage.yandexcloud.net/${bucket}/${object}`, {
+          method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, signal, redirect: 'error',
+        });
+        await response.body?.cancel();
+        if (!response.ok && response.status !== 404) throw new Error('Cloud snapshot deletion failed');
+      }
     },
     close() {
       client.destroy();

@@ -172,6 +172,36 @@
         }
       }
     },
+    "/cloud/storage": {
+      "post": {
+        "operationId": "cloud_storage_post",
+        "responses": {
+          "200": {
+            "description": "Cloud usage or document snapshots"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "cloud_storage_options",
+        "responses": {
+          "200": {
+            "description": "Cloud storage preflight"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
     "/cloud/folder": {
       "post": {
         "operationId": "cloud_folder_post",

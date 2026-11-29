@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { startSaveGuards, useDoc } from './store/docStore';
 import { DocumentsPage } from './ui/DocumentsPage';
 import { Editor } from './ui/Editor';
@@ -26,6 +26,7 @@ export default function App() {
   const doc = useDoc((s) => s.doc);
   const [missing, setMissing] = useState(false);
   const [help, setHelp] = useState(isHelpHash(location.hash));
+  const cloudTab = useRef<{ id: string; tab: string } | null>(null);
 
   useEffect(() => {
     void requestPersistentStorage();
@@ -56,9 +57,11 @@ export default function App() {
       return;
     }
     if (useDoc.getState().doc?.id === docId) return;
+    const preferredTab = cloudTab.current?.id === docId ? cloudTab.current.tab : undefined;
+    cloudTab.current = null;
     void useDoc
       .getState()
-      .openDocument(docId)
+      .openDocument(docId, preferredTab)
       .then((ok) => {
         if (!ok) {
           setMissing(true);
@@ -84,6 +87,7 @@ export default function App() {
     <>
       {docId && doc?.id === docId ? (
         <Editor
+          key={docId}
           onBack={() => {
             try {
               const saved = JSON.parse(sessionStorage.getItem('webcad.docsView') ?? 'null');
@@ -91,6 +95,10 @@ export default function App() {
             } catch {
               location.hash = '#/documents';
             }
+          }}
+          onCloudOpen={(id, tab) => {
+            cloudTab.current = { id, tab };
+            location.hash = documentHash(id);
           }}
         />
       ) : docId ? null : (

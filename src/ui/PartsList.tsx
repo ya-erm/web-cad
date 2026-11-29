@@ -24,6 +24,12 @@ function setPartMeta(id: string, patch: Record<string, unknown>, key?: string) {
   );
 }
 
+function setPartsHidden(ids: string[], hidden: boolean) {
+  useDoc.getState().update((d) => withStudio(d, (s) => {
+    for (const id of ids) s.parts[id] = { ...(s.parts[id] ?? {}), hidden };
+  }), { view: true });
+}
+
 export function PartsList() {
   const build = useEditor((s) => s.build);
   const selection = useEditor((s) => s.selection);
@@ -75,24 +81,14 @@ export function PartsList() {
         },
       },
       // shown or hidden all as the one clicked becomes
-      { label: hidden ? t('Show') : t('Hide'), icon: hidden ? 'eye' : 'eyeOff', action: () => setMeta({ hidden: !hidden }) },
+      { label: hidden ? t('Show') : t('Hide'), icon: hidden ? 'eye' : 'eyeOff', action: () => setPartsHidden(ids, !hidden) },
       {
         label: t('Hide other parts'), icon: 'eyeOff',
-        action: () =>
-          useDoc.getState().update((d) =>
-            withStudio(d, (s) => {
-              for (const p of parts) if (!ids.includes(p.id)) s.parts[p.id] = { ...(s.parts[p.id] ?? {}), hidden: true };
-            }),
-          ),
+        action: () => setPartsHidden(parts.filter((part) => !ids.includes(part.id)).map((part) => part.id), true),
       },
       {
         label: t('Show all'), icon: 'eye',
-        action: () =>
-          useDoc.getState().update((d) =>
-            withStudio(d, (s) => {
-              for (const k of Object.keys(s.parts)) s.parts[k] = { ...s.parts[k], hidden: false };
-            }),
-          ),
+        action: () => setPartsHidden(Object.keys(studio?.parts ?? {}), false),
       },
       { label: t('Material…'), icon: 'massProps', action: () => useEditor.setState({ materialOpen: { partIds: ids } }) },
       { label: t(many ? 'Export parts' : 'Export part'), icon: 'export', action: () => useEditor.setState({ exportOpen: { partIds: ids } }) },
@@ -165,17 +161,11 @@ export function PartsList() {
       <div className="panel-header">
         {t('Parts')} <span className="count">({solids.length + composites.filter((p) => p.composite!.closed).length})</span>
         {parts.length > 0 && (
-          // all of them at once (surfaces too): hide while any is shown, else show all; one undo step
+          // all of them at once (surfaces too): hide while any is shown, else show all
           <span
             className="header-eye"
             title={anyShown ? t('Hide all') : t('Show all')}
-            onClick={() =>
-              useDoc.getState().update((d) =>
-                withStudio(d, (s) => {
-                  for (const p of parts) s.parts[p.id] = { ...(s.parts[p.id] ?? {}), hidden: anyShown };
-                }),
-              )
-            }
+            onClick={() => setPartsHidden(parts.map((part) => part.id), anyShown)}
           >
             <Icon name={anyShown ? 'eye' : 'eyeOff'} size={14} />
           </span>
@@ -258,7 +248,7 @@ export function PartsList() {
                 title={p.hidden ? t('Show') : t('Hide')}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setPartMeta(p.id, { hidden: !p.hidden });
+                  setPartsHidden([p.id], !p.hidden);
                 }}
                 onDoubleClick={(e) => e.stopPropagation()}
               >

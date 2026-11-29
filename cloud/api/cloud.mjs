@@ -1,7 +1,7 @@
 import { apiAuthorization } from './newapi-token.mjs';
 import { createApiTokenStore } from './newapi-token-store.mjs';
 import { randomUUID } from 'node:crypto';
-import { createCloudStore, CloudError, retiredCandidates } from './cloud-store.mjs';
+import { createCloudStore, CloudError, retiredCandidates, CLOUD_UPLOAD_TTL_MS } from './cloud-store.mjs';
 import { createCloudStorage } from './cloud-storage.mjs';
 import { APP_ORIGIN, SESSION_COOKIE, header, cookie } from './auth.mjs';
 import { hashSecret } from './yandex.mjs';
@@ -12,7 +12,10 @@ export const CLOUD_ROUTES = new Map([
   ['/cloud/commit', 'POST'],
   ['/cloud/open', 'POST'],
   ['/cloud/document', 'POST'],
+  ['/cloud/storage', 'POST'],
 ]);
+// An old sealed object may have belonged to a pending upload. Wait out its TTL and any in-flight commit.
+const SNAPSHOT_DELETE_DELAY_MS = CLOUD_UPLOAD_TTL_MS + 60000;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 /** @param {any} value */
 const id = (value) => typeof value === 'string' && ID.test(value);
@@ -111,7 +114,8 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
         try {
           const identity = await tokens.authenticate(authorization.token, Date.now());
           if (!identity) return respond(401, { error: 'invalid_api_token' });
-          const scope = event.path === '/cloud/list' || event.path === '/cloud/open' ? 'read' : 'write';
+          if (event.path === '/cloud/storage' && input.action === 'delete') return respond(403, { error: 'session_required' });
+          const scope = event.path === '/cloud/list' || event.path === '/cloud/open' || event.path === '/cloud/storage' ? 'read' : 'write';
           if (!identity.scopes.includes(scope)) return respond(403, { error: 'insufficient_scope' });
           user = identity.userId;
         } finally {
@@ -211,6 +215,47 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
             url: await objects.download(user, document),
             thumbnailUrl: document.thumbnailSize ? await objects.download(user, document, true) : null,
           });
+        }
+        case '/cloud/storage': {
+          if (input.action === 'usage') {
+            const snapshots = await objectStorage.snapshots(user);
+            const documents = new Map();
+            let bytes = 0;
+            for (const snapshot of snapshots) {
+              bytes += snapshot.bytes;
+              const entry = documents.get(snapshot.documentId) ?? { bytes: 0, snapshots: 0 };
+              entry.bytes += snapshot.bytes;
+              entry.snapshots++;
+              documents.set(snapshot.documentId, entry);
+            }
+            return respond(200, { bytes, documents: Object.fromEntries(documents) });
+          }
+          const deleting = input.action === 'delete';
+          if (!id(input.id) || (!deleting && input.action !== 'snapshots') ||
+            (deleting && (!id(input.revision) || !id(input.expectedRevision)))) return respond(400, { error: 'invalid_request' });
+          const document = await db.document(user, input.id);
+          if (!document) return respond(404, { error: 'document_not_found' });
+          if (deleting && (document.revision !== input.expectedRevision || document.revision === input.revision))
+            return respond(409, { error: 'revision_conflict' });
+
+          const snapshots = (await objectStorage.snapshots(user, input.id)).map(({ revision, bytes, modified }) => ({
+            revision, bytes, modified,
+            current: revision === document.revision,
+            deletableAfter: revision !== document.revision && revision !== document.retired?.[0]?.revision && modified > 0
+              ? modified + SNAPSHOT_DELETE_DELAY_MS : null,
+          }));
+          if (!deleting) {
+            snapshots.sort((a, b) => Number(b.current) - Number(a.current) || b.modified - a.modified);
+            return respond(200, { revision: document.revision, snapshots });
+          }
+          const target = snapshots.find((snapshot) => snapshot.revision === input.revision);
+          if (!target) return respond(200, { ok: true });
+          if (target.deletableAfter === null || target.deletableAfter > Date.now())
+            return respond(409, { error: 'snapshot_recent' });
+          await objectStorage.deleteSnapshot(user, input.id, input.revision);
+          if (document.retired?.some((/** @type {{ revision: string }} */ entry) => entry.revision === input.revision))
+            await db.cleaned(user, input.id, [input.revision], signal);
+          return respond(200, { ok: true });
         }
       }
       return respond(404, { error: 'not_found' });

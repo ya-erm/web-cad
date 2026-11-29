@@ -26,11 +26,11 @@ export interface DocState {
 
   loadList(): Promise<void>;
   createDocument(name?: string): Promise<string>;
-  openDocument(id: string): Promise<boolean>;
+  openDocument(id: string, preferredTab?: string): Promise<boolean>;
   closeDocument(): void;
   /** Permanent deletion (from the trash). */
   deleteDocument(id: string): Promise<void>;
-  trashDocument(id: string): Promise<void>;
+  trashDocument(id: string, localOnly?: boolean): Promise<void>;
   restoreDocument(id: string): Promise<void>;
   emptyTrash(): Promise<void>;
   renameDocument(id: string, name: string): Promise<void>;
@@ -38,7 +38,7 @@ export interface DocState {
   /** A copy of a document (a project file's) in the browser, with its card's picture if the file has one. */
   importDocument(doc: CadDocument, thumbnail?: string): Promise<string>;
 
-  update(fn: (d: Draft<CadDocument>) => void, opts?: { undoable?: boolean; key?: string }): void;
+  update(fn: (d: Draft<CadDocument>) => void, opts?: { undoable?: boolean; key?: string; view?: boolean }): void;
   undo(): void;
   redo(): void;
 }
@@ -153,12 +153,14 @@ export const useDoc = create<DocState>()((set, get) => {
       return doc.id;
     },
 
-    async openDocument(id) {
+    async openDocument(id, preferredTab) {
       // the last edits of the one open now first (a save still waiting would write the new one instead)
       await saveWaiting();
       const doc = await db.loadDocument(id);
       if (!doc) return false;
       set({ doc, past: [], future: [], lastKey: null, readOnly: false, saveError: null });
+      if (preferredTab && preferredTab !== doc.activeTab && doc.tabs.some((tab) => tab.id === preferredTab))
+        get().update((d) => void (d.activeTab = preferredTab), { view: true });
       return true;
     },
 
@@ -174,9 +176,9 @@ export const useDoc = create<DocState>()((set, get) => {
       await get().loadList();
     },
 
-    async trashDocument(id) {
+    async trashDocument(id, localOnly) {
       if (get().doc?.id === id) get().closeDocument();
-      await db.setTrashed(id, Date.now());
+      await db.setTrashed(id, Date.now(), localOnly);
       await get().loadList();
     },
 
@@ -226,20 +228,20 @@ export const useDoc = create<DocState>()((set, get) => {
     update(fn, opts = {}) {
       const { doc, past, lastKey, readOnly } = get();
       if (!doc) return;
-      const undoable = opts.undoable !== false;
+      const undoable = !opts.view && opts.undoable !== false;
       if (readOnly && undoable) {
         // a version being viewed: say why nothing happens
         if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('webcad:read-only'));
         return;
       }
-      let next = produce(doc, (d) => {
-        fn(d);
-        if (!readOnly) d.modified = Date.now();
-      });
+      let next = produce(doc, (d) => { fn(d); });
       if (next === doc) return;
+      if (!readOnly && !opts.view) next = { ...next, modified: Math.max(Date.now(), doc.modified + 1) };
       // the copies of other documents go with the Derived features that use them (core/links.ts)
-      const tabs = syncLinks(next.tabs, doc.tabs);
-      if (tabs !== next.tabs) next = { ...next, tabs };
+      if (!opts.view) {
+        const tabs = syncLinks(next.tabs, doc.tabs);
+        if (tabs !== next.tabs) next = { ...next, tabs };
+      }
       const coalesce = undoable && opts.key && opts.key === lastKey;
       set({
         doc: next,

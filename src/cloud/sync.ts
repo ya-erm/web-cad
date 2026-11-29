@@ -142,7 +142,7 @@ function runtime() {
     }
     for (const local of locals) {
       signal.throwIfAborted();
-      if (recoveredIds.has(local.id)) continue;
+      if (recoveredIds.has(local.id) || local.localTrash) continue;
       const source = local.cloudSource;
       if (!source || source.userId !== owner) continue;
       let cloud = remote.documents.find((d) => d.id === source.documentId);

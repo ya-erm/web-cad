@@ -1,5 +1,7 @@
 import { Driver, AccessTokenCredentialsProvider, query } from './vendor.mjs';
 
+export const CLOUD_UPLOAD_TTL_MS = 86400000;
+
 export class CloudError extends Error {
   /** @param {number} status @param {string} code */
   constructor(status, code) {

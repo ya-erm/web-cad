@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { libraryDocumentStatus, unifiedLibrary, recentDocuments } from './library';
+import { libraryDocumentStatus, libraryOpenTarget, localCloudState, newestLocalVersion, unifiedLibrary, recentDocuments } from './library';
 import { canMoveCloudItem, cloudFolderPreview } from './folders';
 import type { CloudList, CloudDocument } from './client';
 import type { DocumentSummary } from '../core/types';
@@ -67,7 +67,34 @@ describe('one managed document across browser and cloud', () => {
     entry.locals = [{ ...local, modified: 3 }];
     expect(libraryDocumentStatus(entry)).toBe('Unsaved cloud changes');
     entry.cloud = { ...entry.cloud!, revision: 'r2' };
+    expect(libraryDocumentStatus(entry)).toBe('Cloud and local versions changed');
+    entry.locals = [local];
     expect(libraryDocumentStatus(entry)).toBe('Cloud version changed');
+  });
+  it('checks each local copy even when names and timestamps match', () => {
+    const remote = cloud('same');
+    const current = { ...doc('same'), cloudSource: { userId: 'user', documentId: remote.id, revision: remote.revision, savedModified: 2 } };
+    const edited = { ...current, id: 'edited', cloudSource: { ...current.cloudSource, savedModified: 1 } };
+    const old = { ...current, id: 'old', cloudSource: { ...current.cloudSource, revision: 'older' } };
+    const unknown = { ...current, id: 'unknown', cloudSource: undefined };
+    const [entry] = unifiedLibrary([], [current, edited, old, unknown], { userId: 'user', folders: [], documents: [remote] }).documents;
+    expect(libraryDocumentStatus(entry)).toBe('Unsaved cloud changes');
+    expect(localCloudState(current, remote)).toEqual({ cloudChanged: false, localChanged: false, matchesCloud: true });
+    expect(localCloudState(old, remote)).toEqual({ cloudChanged: true, localChanged: false, matchesCloud: false });
+    expect(localCloudState(unknown, remote)).toEqual({ cloudChanged: undefined, localChanged: undefined, matchesCloud: false });
+  });
+  it('prefers the cloud only when local copies are known clean and there is no draft', () => {
+    const remote = { ...cloud('same'), revision: 'new', modified: 10 };
+    const local = { ...doc('same'), modified: 15, cloudSource: { userId: 'user', documentId: remote.id, revision: 'old', savedModified: 15, cloudModified: 3 } };
+    const entry = { id: 'same', name: 'same', folderId: '', modified: 15, cloud: remote, locals: [local] };
+    expect(libraryOpenTarget(entry, () => false)).toBe('cloud');
+    expect(libraryOpenTarget(entry, () => true)).toBe('choose');
+    expect(newestLocalVersion(entry)).toBeUndefined();
+    const edited = { ...local, id: 'branch', modified: 16 };
+    entry.locals.push(edited);
+    expect(libraryOpenTarget(entry, () => false)).toBe('choose');
+    expect(newestLocalVersion(entry)).toBe(edited);
+    expect(recentDocuments([local, edited])).toEqual([edited]);
   });
 });
 
