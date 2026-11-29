@@ -402,6 +402,7 @@ export async function replaceCleanCloudDocument(
   cloudSource: NonNullable<DocumentSummary['cloudSource']>,
   folderId: string,
   canApply: () => boolean,
+  thumbnail?: string,
 ): Promise<boolean> {
   const database = await db();
   return new Promise((resolve, reject) => {
@@ -456,6 +457,7 @@ export async function replaceCleanCloudDocument(
         .objectStore(SUMMARIES)
         .put({
           ...current,
+          ...(source.revision !== cloudSource.revision ? { thumbnail } : {}),
           name: doc.name,
           modified: doc.modified,
           folderId,

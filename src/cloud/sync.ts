@@ -10,6 +10,7 @@ import {
   uploadCloudDocument,
   type CloudList,
   downloadCloudSnapshot,
+  downloadCloudThumbnail,
   recoverCloudAcknowledgement,
   hasPendingCloudUpload,
   pendingCloudUploads,
@@ -122,6 +123,7 @@ function runtime() {
       () => !signal.aborted && useCloudSync.getState().accountId === owner,
     );
     const changed: string[] = [];
+    const previews = new Map<string, Promise<string | undefined>>();
     const allowed = () => !signal.aborted && useCloudSync.getState().accountId === owner && useCloudSync.getState().enabled;
     const recoveredIds = new Set<string>();
     // Also revisit committed uploads of documents deleted locally during PUT.
@@ -209,6 +211,7 @@ function runtime() {
           cloud.revision === source.revision
             ? await db.cloudUploadSnapshot(local.id)
             : await downloadCloudSnapshot(cloud.id, signal, owner);
+        let thumbnail: string | undefined;
         if ('document' in snapshot) {
           cloud = snapshot.document;
           const index = remote.documents.findIndex((d) => d.id === cloud!.id);
@@ -220,6 +223,13 @@ function runtime() {
           folderId =
             unifiedLibrary(localFolders, locals, remote).documents.find((d) => d.locals.some((l) => l.id === local.id))?.folderId ??
             folderId;
+          const hash = cloud.thumbnailHash;
+          let preview = previews.get(hash);
+          if (hash && !preview) {
+            preview = downloadCloudThumbnail(snapshot.thumbnailUrl, hash, signal);
+            previews.set(hash, preview);
+          }
+          thumbnail = await preview;
         }
         const copies = cloud.revision === source.revision ? null : copiedVersionIds(snapshot.versions);
         const candidate = {
@@ -257,6 +267,7 @@ function runtime() {
             useCloudSync.getState().accountId === owner &&
             useCloudSync.getState().enabled &&
             useDoc.getState().doc?.id !== local.id,
+          thumbnail,
         );
       }
     }

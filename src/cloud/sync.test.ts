@@ -7,6 +7,8 @@ const f = vi.hoisted(() => ({
   replace: vi.fn(),
   request: vi.fn(),
   upload: vi.fn(),
+  download: vi.fn(),
+  preview: vi.fn(),
   recover: vi.fn(),
   hasPending: vi.fn(),
   active: null as { id: string } | null,
@@ -31,14 +33,15 @@ vi.mock('../store/docStore', () => ({
 vi.mock('../store/folderStore', () => ({ useFolder: { getState: () => ({ links: {} }), subscribe: () => () => {} } }));
 vi.mock('../store/versions', () => ({
   useVersions: { subscribe: () => () => {} },
-  copiedVersionIds: vi.fn(),
-  withCopiedVersions: vi.fn(),
+  copiedVersionIds: () => new Map(),
+  withCopiedVersions: (doc: unknown) => doc,
 }));
 vi.mock('./client', () => ({
   CloudFailure: class extends Error {},
   cloudRequest: f.request,
   uploadCloudDocument: f.upload,
-  downloadCloudSnapshot: vi.fn(),
+  downloadCloudSnapshot: f.download,
+  downloadCloudThumbnail: f.preview,
   recoverCloudAcknowledgement: f.recover,
   hasPendingCloudUpload: f.hasPending,
   pendingCloudUploads: () => [],
@@ -63,6 +66,8 @@ const remote = {
 beforeEach(() => {
   vi.clearAllMocks();
   f.active = null;
+  f.download.mockReset();
+  f.preview.mockReset();
   f.documentListeners.clear();
   vi.useFakeTimers();
   vi.setSystemTime(200000);
@@ -110,6 +115,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('runtime reconciliation', () => {
+  it('refreshes the preview for every local copy updated to a new cloud revision', async () => {
+    locals[0].modified = 1;
+    locals[0].thumbnail = 'old preview';
+    locals.push({ ...locals[0], id: 'b', thumbnail: 'another old preview' });
+    const current = { ...remote, thumbnailSize: 20, thumbnailHash: 'image hash' };
+    f.request.mockResolvedValue({ userId: 'u', folders: [], documents: [current] });
+    f.download.mockResolvedValue({ document: current, doc: { id: 'a', tabs: [] }, versions: [], thumbnailUrl: 'cloud preview URL' });
+    f.preview.mockResolvedValue('data:image/webp;base64,test');
+    stop = startCloudSync();
+    await vi.advanceTimersByTimeAsync(101);
+    expect(f.preview).toHaveBeenCalledExactlyOnceWith('cloud preview URL', 'image hash', expect.any(AbortSignal));
+    expect(f.replace.mock.calls.map(([local, , , source, , , thumbnail]) => [local.id, source.revision, thumbnail])).toEqual([
+      ['a', 'r2', 'data:image/webp;base64,test'],
+      ['b', 'r2', 'data:image/webp;base64,test'],
+    ]);
+  });
   it('keeps the last successful sync across account changes without sharing timestamps between accounts', () => {
     const stored = new Map<string, string>();
     vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => stored.set(key, value), getItem: (key: string) => stored.get(key) ?? null });

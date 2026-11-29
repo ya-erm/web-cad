@@ -165,7 +165,7 @@ Folders use the same bar and cards as computer folders:
 
 Folder names and locations are metadata: moving or renaming them does not rebuild geometry or upload the project again. Existing local documents and folders survive the app update.
 
-Linked local copies appear under one card. **Versions and cloud…** shows thumbnails, dates, sizes, cloud status, and a **Newest** label. The cloud version shows the compressed archive and thumbnail size. Local copies show their exported project file size. From this dialog you can open a version or upload a local copy. The trash button inside a row moves just that copy to the browser trash, where it can be restored. Documents with independent IDs keep separate cards.
+Linked local copies appear under one card. **Versions and cloud…** shows thumbnails, dates, sizes, cloud status, and a **Newest** label. Sizes in the version list are for compressed project archives without thumbnails. Local copies synced with the current revision use its cloud thumbnail. From this dialog you can open a version or upload a local copy. The trash button inside a row moves just that copy to the browser trash, where it can be restored. Documents with independent IDs keep separate cards.
 
 Card modification dates use local time in **DD.MM.YYYY HH:mm:ss** format, with hours from 00 to 23. A cloud badge in the upper-left corner indicates a cloud connection; the card status shows changes awaiting upload. Folder navigation updates the page address, so browser **Back** / **Forward** and the iOS back gesture traverse folders.
 

@@ -29,6 +29,7 @@ import {
   renameCloudDocument,
   trashCloudDocument,
   purgeCloudDocument,
+  compressCloudProject,
   openCloudDocument,
   uploadCloudDocument,
   type CloudDocument,
@@ -66,15 +67,18 @@ function VersionChoice({
   const id = local?.id;
   const modified = local?.modified;
   const versionsModified = local?.versionsModified;
-  const picture = local?.thumbnail;
+  const cloudId = local?.cloudSource?.documentId;
   useEffect(() => {
     if (!id) return;
     let active = true;
-    void cloudUploadSnapshot(id).then(({ doc, summary, versions }) => {
-      if (active) setLocalBytes(new Blob([projectText(doc, versions, summary.thumbnail)]).size);
+    setLocalBytes(undefined);
+    void cloudUploadSnapshot(id).then(({ doc, versions }) =>
+      compressCloudProject(new Blob([projectText({ ...doc, id: cloudId ?? doc.id }, versions)])),
+    ).then((archive) => {
+      if (active) setLocalBytes(archive.size);
     }, () => { if (active) setLocalBytes(undefined); });
     return () => { active = false; };
-  }, [id, modified, versionsModified, picture]);
+  }, [id, modified, versionsModified, cloudId]);
   const size = bytes ?? localBytes;
   return (
     <button type="button" className={`library-version-choice${cloud ? ' cloud-version' : ''}`} autoFocus={cloud} disabled={disabled} onClick={onOpen}>
@@ -90,7 +94,7 @@ function VersionChoice({
         {details && <span>{details}</span>}
         <span className="library-version-date">
           {date}
-          {size !== undefined && <span className="library-version-size" title={t(cloud ? 'Cloud archive and thumbnail size' : 'Exported project file size')}> · {formatCloudSize(size)}</span>}
+          {size !== undefined && <span className="library-version-size" title={t('Sizes are project archives without thumbnails.')}> · {formatCloudSize(size)}</span>}
         </span>
       </span>
     </button>
@@ -933,13 +937,14 @@ export function CloudLibrary({
                       onChanged={() => setStorageGeneration((count) => count + 1)} />
                   ) : (
                     <>
+                      <span className="library-version-size-note">{t('Sizes are project archives without thumbnails.')}</span>
                       {variantDoc.cloud && (
                         <VersionChoice
                           cloud
                           newest={!newestVariant}
                           title={t('Cloud version')}
                           date={versionDate.format(variantDoc.cloud.modified)}
-                          bytes={variantDoc.cloud.size + variantDoc.cloud.thumbnailSize}
+                          bytes={variantDoc.cloud.size}
                           thumbnail={variantDoc.cloud.thumbnailUrl}
                           disabled={busy}
                           onOpen={() => {
@@ -950,11 +955,13 @@ export function CloudLibrary({
                       )}
                       {variantDoc.locals.filter((local) => !local.trashed).map((local, index) => {
                         const state = localCloudState(local, variantDoc.cloud);
+                        const hasEdits = state.localChanged || hasStoredDraft(local.id);
+                        const synced = state.matchesCloud && !hasEdits;
                         const details = [
-                          state.matchesCloud && t('Matches the cloud version'),
-                          state.cloudChanged && t('Based on an earlier cloud version'),
-                          state.localChanged && t('Unsaved cloud changes'),
-                          variantDoc.cloud && !state.matchesCloud && !state.cloudChanged && !state.localChanged && t('Cloud match unknown'),
+                          synced && t('Synced with the current cloud revision'),
+                          state.cloudChanged && t(local.cloudSource?.revision === variantDoc.cloud?.revision ? 'Cloud version changed' : 'Based on an earlier cloud version'),
+                          hasEdits && t('Unsaved cloud changes'),
+                          variantDoc.cloud && !synced && !state.cloudChanged && !hasEdits && t('Cloud match unknown'),
                         ].filter(Boolean).join(' · ');
                         const title = t('Local copy {number}').replace('{number}', String(index + 1));
                         return (
@@ -966,7 +973,7 @@ export function CloudLibrary({
                               newest={newestVariant?.id === local.id}
                               date={versionDate.format(localVersionDate(local))}
                               local={local}
-                              thumbnail={local.thumbnail}
+                              thumbnail={synced ? variantDoc.cloud?.thumbnailUrl : local.thumbnail}
                               disabled={busy}
                               onOpen={() => {
                                 setVariants(null);

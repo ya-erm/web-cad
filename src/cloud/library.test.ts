@@ -80,6 +80,8 @@ describe('one managed document across browser and cloud', () => {
     const [entry] = unifiedLibrary([], [current, edited, old, unknown], { userId: 'user', folders: [], documents: [remote] }).documents;
     expect(libraryDocumentStatus(entry)).toBe('Unsaved cloud changes');
     expect(localCloudState(current, remote)).toEqual({ cloudChanged: false, localChanged: false, matchesCloud: true });
+    const stale = { ...current, cloudSource: { ...current.cloudSource, cloudModified: remote.modified - 1 } };
+    expect(localCloudState(stale, remote)).toEqual({ cloudChanged: true, localChanged: false, matchesCloud: false });
     expect(localCloudState(old, remote)).toEqual({ cloudChanged: true, localChanged: false, matchesCloud: false });
     expect(localCloudState(unknown, remote)).toEqual({ cloudChanged: undefined, localChanged: undefined, matchesCloud: false });
   });

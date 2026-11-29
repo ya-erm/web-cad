@@ -140,6 +140,11 @@ export async function blobHash(blob: Blob): Promise<string> {
     .join('');
 }
 
+/** The gzip that is stored in the cloud, before adding the separate thumbnail object. */
+export function compressCloudProject(project: Blob): Promise<Blob> {
+  return new Response(project.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+}
+
 /** Card images are small, independently downloadable WebP objects; the geometry cache is excluded. */
 export async function cloudThumbnail(source?: string): Promise<Blob | null> {
   if (!source) return null;
@@ -320,9 +325,9 @@ export async function uploadCloudDocument(
     if (!asCopy && local.cloudSource?.revision && local.cloudSource.cloudModified === undefined && expectedModified === undefined)
       throw new Error('Confirm updating the existing cloud version.');
     const source = { ...doc, id: asCopy ? crypto.randomUUID() : (local.cloudSource?.documentId ?? doc.id) };
-    const text = projectText(source, snapshot.versions);
-    if (new Blob([text]).size > 100 * 1024 * 1024) throw new Error('The project is too large to upload.');
-    const compressed = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    const project = new Blob([projectText(source, snapshot.versions)]);
+    if (project.size > 100 * 1024 * 1024) throw new Error('The project is too large to upload.');
+    const compressed = await compressCloudProject(project);
     const thumbnail = await cloudThumbnail(local.thumbnail).catch(() => null);
     if (compressed.size > 20 * 1024 * 1024 || (thumbnail?.size ?? 0) > 1024 * 1024) throw new Error('The project is too large to upload.');
     const hash = await blobHash(compressed),
@@ -416,6 +421,28 @@ export async function getCloudDocument(id: string, expectedUserId?: string, sign
 export function cloudUnavailable(error: unknown): boolean {
   return error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError') ||
     (error instanceof CloudFailure && ([401, 403, 404, 410].includes(error.status) || error.status >= 500 || error.code === 'account_changed'));
+}
+
+/** A missing or invalid preview never prevents opening or syncing the model. */
+export async function downloadCloudThumbnail(url: string | null, hash: string, signal?: AbortSignal): Promise<string | undefined> {
+  if (!url || !hash) return;
+  const deadline = AbortSignal.timeout(10000);
+  try {
+    const image = await fetch(url, {
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    });
+    if (!image.ok) return;
+    const picture = await image.blob();
+    if (picture.size > 1024 * 1024 || (await blobHash(picture)) !== hash) return;
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(picture);
+    });
+  } catch {
+    return;
+  }
 }
 
 export async function downloadCloudSnapshot(id: string, signal?: AbortSignal, expectedUserId?: string) {
@@ -515,27 +542,8 @@ export async function openCloudDocument(id: string, options: { expectedUserId?: 
     savedModified: (await db.loadDocument(localId))?.modified,
     cloudModified: result.document.modified,
   });
-  if (result.thumbnailUrl) {
-    try {
-      const image = await fetch(result.thumbnailUrl, {
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-      });
-      const picture = await image.blob();
-      if (image.ok && picture.size <= 1024 * 1024 && (await blobHash(picture)) === result.document.thumbnailHash) {
-        const data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(picture);
-        });
-        await db.saveThumbnail(localId, data);
-      }
-    } catch {
-      /* A missing card image never prevents opening the model. */
-    }
-  }
+  const preview = await downloadCloudThumbnail(result.thumbnailUrl, result.document.thumbnailHash, options.signal);
+  if (preview) await db.saveThumbnail(localId, preview).catch(() => {});
   await useDoc.getState().loadList();
   guard();
   return localId;

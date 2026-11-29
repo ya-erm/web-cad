@@ -4658,6 +4658,7 @@ body.panel-resizing-y * {
 }
 .library-version-date { font-variant-numeric: tabular-nums; }
 .library-version-size { white-space: nowrap; }
+.library-version-size-note { color: var(--text-2); font-size: 12px; }
 .cloud-usage { display: flex; gap: 4px 12px; justify-content: space-between; flex-wrap: wrap; padding: 10px; border-radius: 6px; background: var(--panel); }
 .cloud-usage-dialog { width: 760px; }
 .cloud-usage-table { width: 100%; border-collapse: collapse; table-layout: fixed; }

@@ -119,11 +119,12 @@ export function recentDocuments(documents: DocumentSummary[], diskIds = new Set<
 
 export function localCloudState(local: DocumentSummary, cloud?: CloudDocument) {
   const source = local.cloudSource;
+  const cloudChanged = cloud && source?.revision && source.documentId === cloud.id ? source.revision !== cloud.revision ||
+    (source.cloudModified !== undefined && source.cloudModified !== cloud.modified) : undefined;
   return {
-    cloudChanged: cloud && source?.revision ? source.revision !== cloud.revision ||
-      (source.cloudModified !== undefined && source.cloudModified !== cloud.modified) : undefined,
+    cloudChanged,
     localChanged: source?.savedModified !== undefined ? dirtyDocument(local) : undefined,
-    matchesCloud: !!cloud && source?.revision === cloud.revision && !dirtyDocument(local) && local.name === cloud.name,
+    matchesCloud: cloudChanged === false && !dirtyDocument(local) && local.name === cloud?.name,
   };
 }
 
