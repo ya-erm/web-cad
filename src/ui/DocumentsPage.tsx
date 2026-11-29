@@ -1088,7 +1088,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
           {view === 'trash' && (
             <div className="docs-hint">
-              {t('Restore documents from their card menu. Cloud documents stay in the trash until restored.')}
+              {t('Use a document card to restore it or delete it permanently.')}
             </div>
           )}
           {error && <div className="docs-error">{error}</div>}

@@ -28,8 +28,10 @@ import {
   moveCloudDocument,
   renameCloudDocument,
   trashCloudDocument,
+  purgeCloudDocument,
   openCloudDocument,
   uploadCloudDocument,
+  type CloudDocument,
   type CloudList,
   type CloudUploadProgress,
   type CloudUsage,
@@ -99,6 +101,9 @@ function errorText(error: unknown): string {
   if (error instanceof CloudFailure) {
     const messages: Record<string, string> = {
       document_trashed: 'Restore this document from the trash first.',
+      document_deleting: 'Cloud deletion already started. Finish deleting this document from the trash.',
+      document_not_in_trash: 'Move the cloud document to the trash before deleting it permanently.',
+      upload_in_progress: 'A cloud upload is finishing. Try again in a moment.',
       sign_in_required: 'Sign in to use cloud documents.',
       revision_conflict: 'This document already exists or has changed. Refresh the list or upload a separate copy.',
       folder_not_empty: 'Only empty folders can be deleted',
@@ -159,6 +164,7 @@ export function CloudLibrary({
     [moving, setMoving] = useState<CloudItem | null>(null),
     [variants, setVariants] = useState<{ id: string; newTab: boolean; tab?: 'snapshots' } | null>(null),
     [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [confirmPurge, setConfirmPurge] = useState<{ document: CloudDocument; owner: string } | null>(null);
   const [dragged, setDragged] = useState<CloudItem | null>(null),
     [over, setOver] = useState<string | null>(null),
     [expanded, setExpanded] = useState<string[]>(loadLibraryTree);
@@ -312,6 +318,7 @@ export function CloudLibrary({
       if (next.accountId === previous.accountId) return;
       if (previous.accountId) {
         setVariants(null);
+        setConfirmPurge(null);
         setSnapshotBusy(false);
       }
       epoch.current++;
@@ -356,6 +363,7 @@ export function CloudLibrary({
     setDragged(null);
     setOver(null);
   }, [active, trash]);
+  useEffect(() => { if (!active || !trash) setConfirmPurge(null); }, [active, trash]);
   useEffect(() => {
     // The trash has no toolbar: opening it still refreshes cross-device deletions.
     if (trash && !previousTrash.current && !busy) void refresh();
@@ -594,8 +602,9 @@ export function CloudLibrary({
   ];
   const changeTrash = async (d: LibraryDocument, remove: boolean) =>
     act(async () => {
-      if (!d.cloud && d.locals.some((local) => local.localTrash)) {
-        for (const local of d.locals) await useDoc.getState().restoreDocument(local.id);
+      if (!d.cloud && (d.cloudDeleted || d.locals.some((local) => local.localTrash))) {
+        for (const local of d.locals)
+          await (remove ? useDoc.getState().trashDocument(local.id, true) : useDoc.getState().restoreDocument(local.id));
         return;
       }
       if (!d.cloud && d.locals.some((l) => l.cloudSource)) throw new Error('Connect to organise cloud documents.');
@@ -608,12 +617,33 @@ export function CloudLibrary({
         await (remove ? useDoc.getState().trashDocument(local.id) : useDoc.getState().restoreDocument(local.id));
       await refresh();
     });
+  const canDeleteFromTrash = (d: LibraryDocument) =>
+    Boolean(d.cloud || d.cloudDeleted || !d.locals.some((l) => l.cloudSource && !l.localTrash));
+  const confirmDeleteFromTrash = (d: LibraryDocument) => {
+    if (d.cloud && accountId) setConfirmPurge({ document: d.cloud, owner: accountId });
+    else setConfirmDelete(d.id);
+  };
+  const purge = (document: CloudDocument, owner: string) => act(async () => {
+    setConfirmPurge(null);
+    try {
+      await purgeCloudDocument(document, owner);
+    } finally {
+      await refresh();
+    }
+  });
+  const deleteFromTrash = (d: LibraryDocument) => act(async () => {
+    for (const local of d.locals) await useDoc.getState().deleteDocument(local.id);
+    setConfirmDelete(null);
+    await refresh();
+  });
   const documentMenu = (d: LibraryDocument): ContextMenuItem[] =>
     trash
       ? [
-          { label: t('Restore'), icon: 'undo', disabled: busy, action: () => void changeTrash(d, false) },
-          ...(!d.cloud && !d.locals.some((l) => l.cloudSource && !l.localTrash)
-            ? [{ label: t('Delete permanently'), icon: 'trash', danger: true, disabled: busy, action: () => setConfirmDelete(d.id) }]
+          ...(!d.cloud?.deleting
+            ? [{ label: t('Restore'), icon: 'undo', disabled: busy, action: () => void changeTrash(d, false) } as const]
+            : []),
+          ...(canDeleteFromTrash(d)
+            ? [{ label: t('Delete permanently'), icon: 'trash', danger: true, disabled: busy, action: () => confirmDeleteFromTrash(d) }]
             : []),
         ]
       : [
@@ -777,7 +807,7 @@ export function CloudLibrary({
                       <Icon name="partStudio" size={40} />
                     )}
                   </div>
-                  {(d.cloud || d.locals.some((l) => l.cloudSource)) && (
+                  {(d.cloud || (!d.cloudDeleted && d.locals.some((l) => l.cloudSource))) && (
                     <span className="doc-folder" title={t('Cloud connected')}>
                       <Icon name="cloud" size={13} />
                     </span>
@@ -800,7 +830,7 @@ export function CloudLibrary({
                   </div>
                   {trash && (
                     <div className="doc-actions trash-actions">
-                      <button
+                      {!d.cloud?.deleting && <button
                         className="btn small"
                         disabled={busy}
                         onClick={(e) => {
@@ -810,25 +840,21 @@ export function CloudLibrary({
                       >
                         <Icon name="undo" size={13} />
                         {t('Restore')}
-                      </button>
-                      {!d.cloud && !d.locals.some((l) => l.cloudSource && !l.localTrash) && (
+                      </button>}
+                      {canDeleteFromTrash(d) && (
                         <button
                           className="btn small danger"
                           disabled={busy}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (confirmDelete !== d.id) {
-                              setConfirmDelete(d.id);
+                            if (d.cloud || confirmDelete !== d.id) {
+                              confirmDeleteFromTrash(d);
                               return;
                             }
-                            void act(async () => {
-                              for (const local of d.locals) await useDoc.getState().deleteDocument(local.id);
-                              setConfirmDelete(null);
-                              await refresh();
-                            });
+                            void deleteFromTrash(d);
                           }}
                         >
-                          {t(confirmDelete === d.id ? 'Click again to delete' : 'Delete permanently')}
+                          {t(!d.cloud && confirmDelete === d.id ? 'Click again to delete' : 'Delete permanently')}
                         </button>
                       )}
                     </div>
@@ -845,6 +871,25 @@ export function CloudLibrary({
               <div className="folder-hint">
                 {!trash && t('Create a document or a folder here, or save one of your documents into the folder from its card.')}
               </div>
+            </div>
+          )}
+          {trash && confirmPurge && (
+            <div className="modal-backdrop" onPointerDown={() => setConfirmPurge(null)}>
+              <section className="modal" role="dialog" aria-modal="true" aria-labelledby="cloud-purge-title" aria-describedby="cloud-purge-details"
+                onPointerDown={(event) => event.stopPropagation()}
+                onKeyDown={(event) => { if (event.key === 'Escape') setConfirmPurge(null); }}>
+                <div className="modal-header" id="cloud-purge-title">{t('Delete from cloud permanently?')}</div>
+                <div className="modal-body" id="cloud-purge-details" style={{ overflowWrap: 'anywhere' }}>
+                  <strong>{confirmPurge.document.name}</strong>
+                  <span>{t('The cloud document and all its snapshots will be deleted. Copies on your devices will be kept.')}</span>
+                </div>
+                <div className="modal-footer">
+                  <button type="button" className="btn" autoFocus onClick={() => setConfirmPurge(null)}>{t('Cancel')}</button>
+                  <button type="button" className="btn danger" disabled={busy} onClick={() => void purge(confirmPurge.document, confirmPurge.owner)}>
+                    {t('Delete permanently')}
+                  </button>
+                </div>
+              </section>
             </div>
           )}
           {moving && (

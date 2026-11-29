@@ -26,7 +26,7 @@ const name = (value) => typeof value === 'string' && value.trim().length > 0 && 
 /** Internal object references are never part of the browser protocol. @param {any} document */
 function publicDocument(document) {
   if (!document) return document;
-  const { retired, ...result } = document;
+  const { retired, purgeRequestedModified, ...result } = document;
   return result;
 }
 /** Cleanup is bounded and optional: it cannot turn a successful read/save into an error.
@@ -43,7 +43,7 @@ export async function collectRetired(db, objects, user, documents, signal) {
       // Recheck after listing: a concurrent rename/upload must not be overwritten by the acknowledgement.
       const latest = await db.document(user, candidate.id, cleanupSignal);
       const snapshot = retiredCandidates(latest).find((entry) => entry.revision === candidate.revision);
-      if (!snapshot) continue;
+      if (!snapshot || latest.deleting) continue;
       await objects.removeRetired(user, latest, snapshot, cleanupSignal);
       await db.cleaned(user, latest.id, [snapshot.revision], cleanupSignal);
     } catch {
@@ -114,7 +114,8 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
         try {
           const identity = await tokens.authenticate(authorization.token, Date.now());
           if (!identity) return respond(401, { error: 'invalid_api_token' });
-          if (event.path === '/cloud/storage' && input.action === 'delete') return respond(403, { error: 'session_required' });
+          if ((event.path === '/cloud/storage' && input.action === 'delete') || (event.path === '/cloud/document' && input.action === 'purge'))
+            return respond(403, { error: 'session_required' });
           const scope = event.path === '/cloud/list' || event.path === '/cloud/open' || event.path === '/cloud/storage' ? 'read' : 'write';
           if (!identity.scopes.includes(scope)) return respond(403, { error: 'insufficient_scope' });
           user = identity.userId;
@@ -140,7 +141,7 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
               thumbnailUrl: d.thumbnailSize ? await objectStorage.download(user, d, true) : null,
             })),
           );
-          return respond(200, { userId: user, folders: result.folders, documents });
+          return respond(200, { userId: user, folders: result.folders, documents, deletedDocuments: result.deletedDocuments });
         }
         case '/cloud/folder': {
           if (!id(input.id) || (!input.remove && (!name(input.name) || !folder(input.parentId))))
@@ -149,6 +150,15 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
           return respond(200, { ok: true, ...(savedFolder ? { folder: savedFolder } : {}) });
         }
         case '/cloud/document':
+          if (input.action === 'purge') {
+            if (!id(input.id) || !id(input.revision) || !Number.isSafeInteger(input.modified) || !id(input.expectedUserId))
+              return respond(400, { error: 'invalid_request' });
+            if (await db.beginPurge(user, input)) {
+              await objectStorage.deleteDocument(user, input.id);
+              await db.finishPurge(user, input.id, input.revision);
+            }
+            return respond(200, { ok: true });
+          }
           if (
             !id(input.id) ||
             !folder(input.folderId) ||
@@ -192,22 +202,26 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
         case '/cloud/commit': {
           if (!id(input.uploadId)) return respond(400, { error: 'invalid_request' });
           const pending = await db.pending(user, input.uploadId);
-          const current = await db.document(user, pending.documentId);
-          if (current?.revision === pending.id) {
+          const lease = randomUUID();
+          const current = await db.beginSeal(user, pending, lease);
+          if (current) {
             await collectRetired(db, objects, user, [current], signal);
             return respond(200, { document: publicDocument(current) });
           }
-          if ((current?.revision ?? '') !== pending.expectedRevision || (current && current.modified !== pending.expectedModified))
-            throw new CloudError(409, 'revision_conflict');
-          await objects.seal(user, pending);
-          const document = await db.commit(user, pending);
+          let document;
+          try {
+            await objects.seal(user, pending);
+            document = await db.commit(user, pending);
+          } finally {
+            if (!signal.aborted) await db.finishSeal(user, pending.documentId, lease).catch(() => {});
+          }
           await collectRetired(db, objects, user, [document], signal);
           return respond(200, { document: publicDocument(document) });
         }
         case '/cloud/open': {
           if (!id(input.id)) return respond(400, { error: 'invalid_request' });
           const document = await db.document(user, input.id);
-          if (!document) return respond(404, { error: 'document_not_found' });
+          if (!document || document.deleted) return respond(404, { error: 'document_not_found' });
           if (document.trashed) return respond(410, { error: 'document_trashed' });
           return respond(200, {
             userId: user,
@@ -250,7 +264,8 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
           if (!id(input.id) || (!deleting && input.action !== 'snapshots') ||
             (deleting && (!id(input.revision) || !id(input.expectedRevision)))) return respond(400, { error: 'invalid_request' });
           const document = await db.document(user, input.id);
-          if (!document) return respond(404, { error: 'document_not_found' });
+          if (!document || document.deleted) return respond(404, { error: 'document_not_found' });
+          if (document.deleting) return respond(409, { error: 'document_deleting' });
           if (deleting && (document.revision !== input.expectedRevision || document.revision === input.revision))
             return respond(409, { error: 'revision_conflict' });
 

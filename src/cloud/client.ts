@@ -13,6 +13,7 @@ const API = 'https://api.cad.ya-erm.ru';
 export interface CloudDocument {
   uploadedAt?: number;
   trashed?: number;
+  deleting?: boolean;
   id: string;
   name: string;
   folderId: string;
@@ -29,6 +30,7 @@ export interface CloudList {
   userId: string;
   folders: LibraryFolder[];
   documents: CloudDocument[];
+  deletedDocuments?: string[];
 }
 export interface CloudUsage {
   bytes: number;
@@ -92,6 +94,10 @@ export const trashCloudDocument = (doc: CloudDocument, trashed: boolean) =>
     folderId: doc.folderId,
     trashed,
   });
+export const purgeCloudDocument = (doc: CloudDocument, expectedUserId: string) =>
+  cloudRequest<{ ok: true }>('/cloud/document', {
+    action: 'purge', id: doc.id, revision: doc.revision, modified: doc.modified, expectedUserId,
+  });
 
 /** Trash the logical cloud document before changing any of its local variants. */
 export async function setDocumentTrash(summary: DocumentSummary, trashed: boolean) {
@@ -102,6 +108,10 @@ export async function setDocumentTrash(summary: DocumentSummary, trashed: boolea
       const remote = await listCloud();
       if (remote.userId !== source.userId) throw new Error('Connect to organise cloud documents.');
       const doc = remote.documents.find((d) => d.id === source.documentId);
+      if (!doc && remote.deletedDocuments?.includes(source.documentId)) {
+        await (trashed ? useDoc.getState().trashDocument(summary.id, true) : useDoc.getState().restoreDocument(summary.id));
+        return;
+      }
       if (!doc) throw new Error('Document not found');
       const changed = await cloudRequest<{ document: CloudDocument }>('/cloud/document', {
         id: doc.id,

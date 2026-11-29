@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const memory = vi.hoisted(() => ({
   documents: new Map<string, unknown>(),
   uploads: new Map<string, unknown>(),
+  seals: new Map<string, { payload: unknown; expires_at: unknown }>(),
   folders: new Map<string, unknown>(),
 }));
 vi.mock('./vendor.mjs', () => {
@@ -14,8 +15,14 @@ vi.mock('./vendor.mjs', () => {
           .map(([, value]) => ({ payload: JSON.stringify(value) })),
       ];
     if (command.includes('SELECT payload FROM cloud_documents')) {
+      if (values.length === 1) return [[...memory.documents.entries()]
+        .filter(([key]) => key.startsWith(`${values[0]}:`)).map(([, doc]) => ({ payload: JSON.stringify(doc) }))];
       const doc = memory.documents.get(`${values[0]}:${values[1]}`);
       return [doc ? [{ payload: JSON.stringify(doc) }] : []];
+    }
+    if (command.includes('SELECT payload, expires_at FROM cloud_uploads')) {
+      const seal = memory.seals.get(`${values[0]}:${values[1]}`);
+      return [seal ? [seal] : []];
     }
     if (command.includes('UPSERT INTO cloud_folders')) memory.folders.set(`${values[0]}:${values[1]}`, JSON.parse(String(values[2])));
     else if (command.includes('DELETE FROM cloud_folders')) memory.folders.delete(`${values[0]}:${values[1]}`);
@@ -23,6 +30,8 @@ vi.mock('./vendor.mjs', () => {
       memory.documents.set(`${values[0]}:${values[1]}`, JSON.parse(String(values[2])));
     else if (command.includes('UPDATE cloud_documents')) memory.documents.set(`${values[1]}:${values[2]}`, JSON.parse(String(values[0])));
     else if (command.includes('INSERT INTO cloud_uploads')) memory.uploads.set(`${values[0]}:${values[1]}`, JSON.parse(String(values[2])));
+    else if (command.includes('UPSERT INTO cloud_uploads')) memory.seals.set(`${values[0]}:${values[1]}`, { payload: values[2], expires_at: values[3] });
+    else if (command.includes('DELETE FROM cloud_uploads')) memory.seals.delete(`${values[0]}:${values[1]}`);
     else throw new Error('Unexpected store query');
     return [[]];
   };
@@ -56,11 +65,35 @@ const pending = (id: string, expectedRevision = '', expectedModified?: number) =
 beforeEach(() => {
   memory.documents.clear();
   memory.uploads.clear();
+  memory.seals.clear();
   memory.folders.clear();
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe('snapshot metadata transactions', () => {
+  it('locks a trash purge against restore, stale clients and first-upload copies in Object Storage', async () => {
+    const db = await createCloudStore('unused', 'unused', AbortSignal.timeout(3000));
+    const upload = pending('r1');
+    await db.beginSeal('owner', upload, 'claim');
+    const doc = await db.commit('owner', upload);
+    await expect(db.beginPurge('owner', doc)).rejects.toMatchObject({ message: 'document_not_in_trash' });
+    const trashed = await db.move('owner', { ...doc, trashed: true });
+    await expect(db.beginPurge('foreign', trashed)).rejects.toMatchObject({ status: 404 });
+    await expect(db.beginPurge('owner', doc)).rejects.toMatchObject({ message: 'revision_conflict' });
+    await expect(db.beginPurge('owner', trashed)).rejects.toMatchObject({ message: 'upload_in_progress' });
+    await db.finishSeal('owner', upload.documentId, 'claim');
+    expect(await db.beginPurge('owner', trashed)).toBe(true);
+    expect(await db.beginPurge('owner', trashed)).toBe(true);
+    await expect(db.move('owner', { ...trashed, trashed: false })).rejects.toMatchObject({ message: 'document_deleting' });
+    await expect(db.beginSeal('owner', pending('other', doc.revision, doc.modified), 'late')).rejects.toMatchObject({ message: 'document_trashed' });
+    await db.finishPurge('owner', trashed.id, trashed.revision);
+    expect(await db.list('owner')).toEqual({ documents: [], deletedDocuments: ['doc'], folders: [] });
+    expect(memory.documents.get('owner:doc')).toEqual({ id: 'doc', deleted: true });
+    expect(await db.beginPurge('owner', trashed)).toBe(false);
+    await expect(db.prepare('owner', upload)).rejects.toMatchObject({ message: 'document_deleted' });
+    await expect(db.beginSeal('owner', upload, 'late')).rejects.toMatchObject({ message: 'document_deleted' });
+    await db.close();
+  });
   it('returns canonical folder timestamps for following metadata CAS changes', async () => {
     const db = await createCloudStore('unused', 'unused', AbortSignal.timeout(3000));
     try {

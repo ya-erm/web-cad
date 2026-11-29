@@ -31,7 +31,7 @@ export function createCloudStorage(bucket, token, signal) {
     }
     return response;
   };
-  return {
+  const storage = {
     /** @param {string} user @param {any} upload */
     async prepare(user, upload) {
       const projectUrl = await getSignedUrl(
@@ -139,8 +139,16 @@ export function createCloudStorage(bucket, token, signal) {
         if (!response.ok && response.status !== 404) throw new Error('Cloud snapshot deletion failed');
       }
     },
+    /** @param {string} user @param {string} documentId */
+    async deleteDocument(user, documentId) {
+      const snapshots = await storage.snapshots(user, documentId);
+      for (let index = 0; index < snapshots.length; index += 8) {
+        await Promise.all(snapshots.slice(index, index + 8).map(({ revision }) => storage.deleteSnapshot(user, documentId, revision)));
+      }
+    },
     close() {
       client.destroy();
     },
   };
+  return storage;
 }

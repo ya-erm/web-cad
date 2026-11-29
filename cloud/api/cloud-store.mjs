@@ -1,6 +1,10 @@
 import { Driver, AccessTokenCredentialsProvider, query } from './vendor.mjs';
 
 export const CLOUD_UPLOAD_TTL_MS = 86400000;
+// A timed-out function may leave a storage copy in flight briefly after its request ends.
+const SEAL_LEASE_MS = 30000;
+/** @param {string} id */
+const sealKey = (id) => `seal:${id}`;
 
 export class CloudError extends Error {
   /** @param {number} status @param {string} code */
@@ -111,6 +115,14 @@ export async function createCloudStore(connection, token, signal) {
       throw error;
     }
   };
+  /** @param {import('@ydbjs/query').TX} tx @param {string} user @param {string} id */
+  const loadDocument = async (tx, user, id) =>
+    unpack(rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user} AND id = ${id}`))[0] ?? null;
+  /** @param {import('@ydbjs/query').TX} tx @param {string} user @param {string} id */
+  const activeSeal = async (tx, user, id) => {
+    const lock = rows(await tx`SELECT payload, expires_at FROM cloud_uploads WHERE user_id = ${user} AND id = ${sealKey(id)}`)[0];
+    return lock?.expires_at?.getTime() > Date.now() ? lock.payload : null;
+  };
   return {
     /** @param {string} hash */
     async authenticate(hash) {
@@ -120,10 +132,11 @@ export async function createCloudStore(connection, token, signal) {
     },
     /** @param {string} user */
     async list(user) {
-      return transaction(async (tx) => ({
-        folders: unpack(rows(await tx`SELECT payload FROM cloud_folders WHERE user_id = ${user}`)),
-        documents: unpack(rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user}`)),
-      }));
+      return transaction(async (tx) => {
+        const folders = unpack(rows(await tx`SELECT payload FROM cloud_folders WHERE user_id = ${user}`));
+        const documents = unpack(rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user}`));
+        return { folders, documents: documents.filter((doc) => !doc.deleted), deletedDocuments: documents.filter((doc) => doc.deleted).map((doc) => doc.id) };
+      });
     },
     /** @param {string} user @param {string} id @param {AbortSignal} [requestSignal] */
     async document(user, id, requestSignal = signal) {
@@ -164,8 +177,8 @@ export async function createCloudStore(connection, token, signal) {
       await transaction(async (tx) => {
         const folders = unpack(rows(await tx`SELECT payload FROM cloud_folders WHERE user_id = ${user}`));
         trail(folders, pending.folderId);
-        const result = rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user} AND id = ${pending.documentId}`);
-        const old = result.length ? JSON.parse(result[0].payload) : null;
+        const old = await loadDocument(tx, user, pending.documentId);
+        if (old?.deleted) throw new CloudError(409, 'document_deleted');
         if (old?.trashed) throw new CloudError(409, 'document_trashed');
         if ((old?.revision ?? '') !== pending.expectedRevision || (old && old.modified !== pending.expectedModified))
           throw new CloudError(409, 'revision_conflict');
@@ -180,11 +193,35 @@ export async function createCloudStore(connection, token, signal) {
       if (!result.length || result[0].expires_at.getTime() <= Date.now()) throw new CloudError(404, 'upload_not_found');
       return JSON.parse(result[0].payload);
     },
+    /** Fence the S3 copy against permanent deletion, including first uploads without a document row.
+     * @param {string} user @param {any} upload @param {string} lease */
+    async beginSeal(user, upload, lease) {
+      return transaction(async (tx) => {
+        const document = await loadDocument(tx, user, upload.documentId);
+        if (document?.revision === upload.id && !document.deleting) return document;
+        if (document?.deleted) throw new CloudError(409, 'document_deleted');
+        if (document?.trashed) throw new CloudError(409, 'document_trashed');
+        if ((document?.revision ?? '') !== upload.expectedRevision || (document && document.modified !== upload.expectedModified))
+          throw new CloudError(409, 'revision_conflict');
+        const active = await activeSeal(tx, user, upload.documentId);
+        if (active && active !== lease) throw new CloudError(503, 'upload_in_progress');
+        const expires = new Date(Date.now() + SEAL_LEASE_MS);
+        await tx`UPSERT INTO cloud_uploads (user_id, id, payload, expires_at) VALUES (${user}, ${sealKey(upload.documentId)}, ${lease}, CAST(${expires} AS Timestamp))`;
+        return null;
+      });
+    },
+    /** @param {string} user @param {string} id @param {string} lease */
+    async finishSeal(user, id, lease) {
+      await transaction(async (tx) => {
+        if (await activeSeal(tx, user, id) === lease)
+          await tx`DELETE FROM cloud_uploads WHERE user_id = ${user} AND id = ${sealKey(id)}`;
+      });
+    },
     /** @param {string} user @param {any} upload */
     async commit(user, upload) {
       return transaction(async (tx) => {
-        const current = rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user} AND id = ${upload.documentId}`);
-        const old = current.length ? JSON.parse(current[0].payload) : null;
+        const old = await loadDocument(tx, user, upload.documentId);
+        if (old?.deleted) throw new CloudError(409, 'document_deleted');
         // Retrying a commit whose response was lost is safe.
         if (old?.revision === upload.id) return old;
         if (old?.trashed) throw new CloudError(409, 'document_trashed');
@@ -215,9 +252,9 @@ export async function createCloudStore(connection, token, signal) {
     /** @param {string} user @param {any} input */
     async move(user, input) {
       return transaction(async (tx) => {
-        const result = rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user} AND id = ${input.id}`);
-        if (!result.length) throw new CloudError(404, 'document_not_found');
-        const old = JSON.parse(result[0].payload);
+        const old = await loadDocument(tx, user, input.id);
+        if (!old || old.deleted) throw new CloudError(404, 'document_not_found');
+        if (old.deleting) throw new CloudError(409, 'document_deleting');
         if (old.trashed && input.trashed !== false) throw new CloudError(409, 'document_trashed');
         if (old.revision !== input.revision || old.modified !== input.modified) throw new CloudError(409, 'revision_conflict');
         const folders = unpack(rows(await tx`SELECT payload FROM cloud_folders WHERE user_id = ${user}`));
@@ -232,6 +269,33 @@ export async function createCloudStore(connection, token, signal) {
         if (input.trashed === false) delete doc.trashed;
         await tx`UPDATE cloud_documents SET payload = ${JSON.stringify(doc)} WHERE user_id = ${user} AND id = ${input.id}`;
         return doc;
+      });
+    },
+    /** Pin the trashed document before removing storage objects. A failed cleanup can be retried.
+     * @param {string} user @param {{id: string, revision: string, modified: number}} input */
+    async beginPurge(user, { id, revision, modified }) {
+      return transaction(async (tx) => {
+        const document = await loadDocument(tx, user, id);
+        if (!document) throw new CloudError(404, 'document_not_found');
+        if (document.deleted) return false;
+        if (document.revision !== revision || (document.modified !== modified && document.purgeRequestedModified !== modified))
+          throw new CloudError(409, 'revision_conflict');
+        if (!document.trashed) throw new CloudError(409, 'document_not_in_trash');
+        if (document.deleting) return true;
+        if (await activeSeal(tx, user, id)) throw new CloudError(409, 'upload_in_progress');
+        const locked = { ...document, deleting: true, purgeRequestedModified: modified, modified: Math.max(Date.now(), modified + 1) };
+        await tx`UPDATE cloud_documents SET payload = ${JSON.stringify(locked)} WHERE user_id = ${user} AND id = ${id}`;
+        return true;
+      });
+    },
+    /** @param {string} user @param {string} id @param {string} revision */
+    async finishPurge(user, id, revision) {
+      return transaction(async (tx) => {
+        const document = await loadDocument(tx, user, id);
+        if (document?.deleted) return;
+        if (!document?.deleting || document.revision !== revision) throw new CloudError(409, 'revision_conflict');
+        // Keep only the ID so stale uploads and local clients can recognise a deleted cloud document.
+        await tx`UPDATE cloud_documents SET payload = ${JSON.stringify({ id, deleted: true })} WHERE user_id = ${user} AND id = ${id}`;
       });
     },
     /** @param {string} user @param {string} id @param {string[]} revisions @param {AbortSignal} [requestSignal] @param {{includePrevious?: boolean}} [options] */

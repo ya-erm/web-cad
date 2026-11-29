@@ -64,7 +64,9 @@ The account menu → **API tokens…** issues time-limited access for an agent w
 1. Click **Trash** on the left of the Documents page.
 2. Find the document and click **Restore** to return it to **Documents**.
 
-**Move to trash** in a My documents card menu also moves its known local variants. Cloud-connected documents require a connection and sign-in to the same account to trash or restore; other devices receive the trash state when refreshing the list. Use **Restore** on a trash card or in its menu. Cloud documents remain in the trash until restored; permanent cloud deletion is not available yet.
+**Move to trash** in a My documents card menu also moves its known local variants. Cloud trash requires a connection and sign-in to the same account. Other devices see the changes after refreshing the list. Use **Restore** on a trash card or in its menu to bring a document back.
+
+To free up cloud space, choose **Delete permanently** on a trashed cloud document and confirm. The cloud document and all of its snapshots are removed. Copies on your devices are kept. If deletion is interrupted, retry from the same card.
 
 For documents stored only on this device, **Delete permanently** on a card and **Delete local documents permanently** in the trash header require a second click. Once deleted, a document can only be recovered from a previously exported project file.
 

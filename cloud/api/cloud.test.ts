@@ -13,8 +13,12 @@ function setup() {
     folder: vi.fn(async () => {}),
     prepare: vi.fn(async () => {}),
     pending: vi.fn(async () => ({ id: 'upload', documentId: 'doc', expectedRevision: '' })),
+    beginSeal: vi.fn(async () => null),
+    finishSeal: vi.fn(async () => {}),
     commit: vi.fn(async () => ({ id: 'doc', revision: 'upload' })),
     move: vi.fn(async () => {}),
+    beginPurge: vi.fn(async () => true),
+    finishPurge: vi.fn(async () => {}),
     cleaned: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
   };
@@ -25,6 +29,7 @@ function setup() {
     download: vi.fn(async () => 'signed-download'),
     snapshots: vi.fn(async () => [] as { documentId: string; revision: string; bytes: number; modified: number }[]),
     deleteSnapshot: vi.fn(async () => {}),
+    deleteDocument: vi.fn(async () => {}),
     close: vi.fn(),
   };
   const store = vi.fn(async () => db);
@@ -117,8 +122,7 @@ describe('cloud API ownership and publication', () => {
   });
   it('does not publish a snapshot over a concurrent rename or move', async () => {
     const s = setup();
-    s.db.document.mockResolvedValue({ id: 'doc', revision: 'r1', modified: 20 } as never);
-    s.db.pending.mockResolvedValue({ id: 'upload', documentId: 'doc', expectedRevision: 'r1', expectedModified: 19 } as never);
+    s.db.beginSeal.mockRejectedValue(new CloudError(409, 'revision_conflict'));
     expect((await s.request('/cloud/commit', { uploadId: 'upload' })).statusCode).toBe(409);
     expect(s.objects.seal).not.toHaveBeenCalled();
   });
@@ -218,7 +222,55 @@ it('counts only exact snapshot object keys under the owner prefix across storage
   }
 });
 
+it('purges every archive and preview under exactly one document prefix, accepting already absent files', async () => {
+  const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValueOnce({ Contents: [
+    { Key: 'documents/owner/doc/current/project.gz', Size: 70 },
+    { Key: 'documents/owner/doc/old/thumbnail', Size: 10 },
+    { Key: 'documents/owner/doc-other/current/project.gz', Size: 50 },
+    { Key: 'documents/other/doc/current/project.gz', Size: 30 },
+  ] });
+  const remove = vi.fn(async (_url: string, _request: RequestInit) => new Response(null, { status: 404 }));
+  vi.stubGlobal('fetch', remove);
+  const storage = createCloudStorage('test-bucket', 'unused', AbortSignal.timeout(2000));
+  try {
+    await storage.deleteDocument('owner', 'doc');
+    expect(remove.mock.calls.map(([url, request]) => [url, request.method]).sort()).toEqual([
+      ['https://storage.yandexcloud.net/test-bucket/documents/owner/doc/current/project.gz', 'DELETE'],
+      ['https://storage.yandexcloud.net/test-bucket/documents/owner/doc/current/thumbnail', 'DELETE'],
+      ['https://storage.yandexcloud.net/test-bucket/documents/owner/doc/old/project.gz', 'DELETE'],
+      ['https://storage.yandexcloud.net/test-bucket/documents/owner/doc/old/thumbnail', 'DELETE'],
+    ]);
+  } finally {
+    storage.close();
+    vi.unstubAllGlobals();
+    send.mockRestore();
+  }
+});
+
 describe('cloud trash contract', () => {
+  const purge = { action: 'purge', id: 'doc', revision: 'r1', modified: 10, expectedUserId: 'owner' };
+  it('pins the owner’s trashed revision and clears storage before acknowledging deletion', async () => {
+    const s = setup();
+    expect((await s.request('/cloud/document', purge)).statusCode).toBe(200);
+    expect(s.db.beginPurge).toHaveBeenCalledExactlyOnceWith('owner', purge);
+    expect(s.objects.deleteDocument).toHaveBeenCalledExactlyOnceWith('owner', 'doc');
+    expect(s.db.beginPurge.mock.invocationCallOrder[0]).toBeLessThan(s.objects.deleteDocument.mock.invocationCallOrder[0]);
+    expect(s.objects.deleteDocument.mock.invocationCallOrder[0]).toBeLessThan(s.db.finishPurge.mock.invocationCallOrder[0]);
+    expect(s.db.finishPurge).toHaveBeenCalledExactlyOnceWith('owner', 'doc', 'r1');
+  });
+  it('leaves a failed purge resumable and does not touch another account or accept a bearer token', async () => {
+    const s = setup();
+    expect((await s.request('/cloud/document', { ...purge, expectedUserId: 'other' })).statusCode).toBe(409);
+    expect((await s.handle(bearerEvent('/cloud/document', purge), ctx)).statusCode).toBe(403);
+    expect(s.db.beginPurge).not.toHaveBeenCalled();
+    s.objects.deleteDocument.mockRejectedValueOnce(new Error('storage failure'));
+    expect((await s.request('/cloud/document', purge)).statusCode).toBe(503);
+    expect(s.db.finishPurge).not.toHaveBeenCalled();
+    expect((await s.request('/cloud/document', purge)).statusCode).toBe(200);
+    s.db.beginPurge.mockResolvedValueOnce(false);
+    expect((await s.request('/cloud/document', purge)).statusCode).toBe(200);
+    expect(s.objects.deleteDocument).toHaveBeenCalledTimes(2);
+  });
   it('does not issue a download URL for a trashed snapshot', async () => {
     const s = setup();
     s.db.document.mockResolvedValue({ id: 'doc', trashed: 1 } as never);

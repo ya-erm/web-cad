@@ -13,6 +13,7 @@ export interface LibraryDocument {
   thumbnail?: string;
   locals: DocumentSummary[];
   cloud?: CloudDocument;
+  cloudDeleted?: boolean;
 }
 const pathKey = (folders: LibraryFolder[], id: string) =>
   folderTrail(folders, id)
@@ -53,6 +54,7 @@ export function unifiedLibrary(localFolders: LibraryFolder[], localDocuments: Do
     });
   }
   const primaryIds = new Set(localDocuments.map((d) => d.id));
+  const deleted = new Set(remote?.deletedDocuments);
   const owners = new Map<string, Set<string>>();
   for (const doc of localDocuments)
     if (doc.cloudSource) {
@@ -85,6 +87,7 @@ export function unifiedLibrary(localFolders: LibraryFolder[], localDocuments: Do
       groups.set(key, group);
     }
     group.locals.push(local);
+    if (source && source.userId === remote?.userId && deleted.has(source.documentId)) group.cloudDeleted = true;
     if (group.cloud?.trashed && !local.trashed && dirtyDocument(local)) group.folderId = local.folderId ?? '';
     group.modified = Math.max(group.modified, local.modified);
     group.thumbnail ??= local.thumbnail;
@@ -164,6 +167,8 @@ export function newestLocalVersion(doc: LibraryDocument): DocumentSummary | unde
 }
 
 export function libraryDocumentStatus(doc: LibraryDocument): string {
+  if (doc.cloud?.deleting) return 'Cloud deletion started';
+  if (!doc.cloud && doc.cloudDeleted) return 'Only on this device';
   if (!doc.cloud) return doc.locals.some((local) => local.cloudSource) ? 'Local copy; cloud unavailable' : 'Only on this device';
   if (!doc.locals.length) return 'In cloud';
   const states = doc.locals.map((local) => localCloudState(local, doc.cloud));
