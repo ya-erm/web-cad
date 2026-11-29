@@ -25,6 +25,7 @@ Previews are optional local cache data, separate from the project file. If a pre
 |---|---|
 | Create a document | The **Create** button (or **New document** if there are no documents yet). The new document opens immediately. |
 | Open | Click the document card. |
+| Open in new tab | Open the card menu with **⋯** or a right-click and select **Open in new tab**. The current document list stays open. |
 | Document menu | Hover over the card and click **⋯** (**Actions**) in its corner, or right-click the card. Click outside the menu or press `Esc` to close it. |
 | Rename | **Rename** in the document menu; `Enter` saves, `Esc` cancels. In an open document, you can change the name directly in the top bar. |
 | Duplicate | **Duplicate** in the document menu. |

@@ -10,6 +10,7 @@ import { startLinkChecks } from './store/linkedSources';
 import { TooltipLayer } from './ui/Tooltip';
 import { documentsHash } from './ui/documentsLocation';
 import { isHelpHash } from './help/toc';
+import { documentHash } from './documentRoute';
 import { startCloudSync } from './cloud/sync';
 
 // Help (#/help/<lang>/<page>) is a separate chunk, loaded only when opened.
@@ -93,7 +94,7 @@ export default function App() {
           }}
         />
       ) : docId ? null : (
-        <DocumentsPage onOpen={(id) => (location.hash = `#/doc/${id}`)} />
+        <DocumentsPage onOpen={(id) => (location.hash = documentHash(id))} />
       )}
       <TooltipLayer />
     </>

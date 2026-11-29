@@ -386,6 +386,8 @@ const RU: Record<string, string> = {
   'No documents yet': 'Документов пока нет',
   'Create your first document to start modeling.': 'Создайте первый документ, чтобы начать моделирование.',
   Open: 'Открыть',
+  'Open in new tab': 'Открыть в новой вкладке',
+  'Allow pop-ups to open the document in a new tab.': 'Разрешите всплывающие окна, чтобы открыть документ в новой вкладке.',
   Rename: 'Переименовать',
   Delete: 'Удалить',
   Duplicate: 'Дублировать',

@@ -40,6 +40,7 @@ import { AccountButton } from './AccountButton';
 import { DocumentsSidebar } from './DocumentsSidebar';
 import { listLibraryFolders, changeLibrary } from '../store/persistence';
 import { folderTrail, type LibraryFolder } from '../store/library';
+import { openDocumentInNewTab, openPreparedDocumentInNewTab } from '../documentRoute';
 
 const fmtSize = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
@@ -267,13 +268,16 @@ function FolderView({
   const { id: folderId, dir, access } = folder;
   const files = folder.files.filter((f) => dirOf(f.name) === path);
   const subs = subfoldersOf(folder, path);
+  const loadFile = async (name: string) => {
+    try {
+      return await openFolderFile(folderId, name);
+    } catch (e) {
+      throw new Error(`${baseOf(name)}: ${t('Invalid project file')}`, { cause: e });
+    }
+  };
   const open = (name: string) =>
     run(async () => {
-      try {
-        onOpen(await openFolderFile(folderId, name));
-      } catch (e) {
-        throw new Error(`${baseOf(name)}: ${t('Invalid project file')}`, { cause: e });
-      }
+      onOpen(await loadFile(name));
     });
   const create = () =>
     run(async () => {
@@ -408,6 +412,11 @@ function FolderView({
                 const key = `file:${f.name}`;
                 const src = thumb(f.name);
                 const menu = (): ContextMenuItem[] => [
+                  {
+                    label: t('Open in new tab'),
+                    icon: 'openInNewTab',
+                    action: () => void run(() => openPreparedDocumentInNewTab(() => loadFile(f.name))),
+                  },
                   { label: t('Rename'), icon: 'rename', action: () => setRenaming(key) },
                   { label: t('Move to folder…'), icon: 'folder', action: () => onMove({ kind: 'file', folder: folderId, name: f.name }) },
                   {
@@ -716,6 +725,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           { label: t('Delete permanently'), icon: 'trash', danger: true, action: () => setConfirming(d.id) },
         ]
       : [
+          { label: t('Open in new tab'), icon: 'openInNewTab', action: () => openDocumentInNewTab(d.id) },
           { label: t('Rename'), icon: 'rename', action: () => setRenaming(d.id) },
           { label: t('Duplicate'), icon: 'copy', action: () => void duplicateDocument(d.id) },
           ...(!l

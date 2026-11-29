@@ -13,6 +13,7 @@ import type { ContextMenuItem } from '../store/editorStore';
 import { folderTrail, validateLibraryChange, type LibraryFolder } from '../store/library';
 import { useDoc } from '../store/docStore';
 import { useFolder } from '../store/folderStore';
+import { openDocumentInNewTab, openPreparedDocumentInNewTab } from '../documentRoute';
 import { markCloudCopy, changeLibrary, rememberLibraryFolders, listLibraryFolders, compareCloudSummary } from '../store/persistence';
 import {
   CloudFailure,
@@ -86,7 +87,7 @@ export function CloudLibrary({
     [busy, setBusy] = useState(true);
   const [renaming, setRenaming] = useState<string | null>(null),
     [moving, setMoving] = useState<CloudItem | null>(null),
-    [variants, setVariants] = useState<LibraryDocument | null>(null),
+    [variants, setVariants] = useState<{ doc: LibraryDocument; open: (id: string) => void } | null>(null),
     [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [dragged, setDragged] = useState<CloudItem | null>(null),
     [over, setOver] = useState<string | null>(null),
@@ -414,22 +415,28 @@ export function CloudLibrary({
       if (current) await changeLibrary({ kind: 'document', id, folderId: current });
       onOpen(id);
     });
-  const open = async (doc: LibraryDocument, forceCloud = false) => {
+  const open = async (doc: LibraryDocument, { forceCloud = false, newTab = false } = {}) => {
+    const openLocal = newTab ? openDocumentInNewTab : onOpen;
     if (doc.locals.length && !forceCloud) {
       if (doc.locals.length > 1) {
-        setVariants(doc);
+        setVariants({ doc, open: openLocal });
         return;
       }
-      onOpen(doc.locals[0].id);
+      openLocal(doc.locals[0].id);
       return;
     }
-    if (doc.cloud)
-      await act(async () => {
-        const id = await openCloudDocument(doc.cloud!.id);
-        await ensureLocal();
-        await changeLibrary({ kind: 'document', id, folderId: doc.folderId });
-        onOpen(id);
-      });
+    const cloudId = doc.cloud?.id;
+    if (!cloudId) return;
+    const prepare = async () => {
+      const id = await openCloudDocument(cloudId);
+      await ensureLocal();
+      await changeLibrary({ kind: 'document', id, folderId: doc.folderId });
+      return id;
+    };
+    await act(async () => {
+      if (newTab) await openPreparedDocumentInNewTab(prepare);
+      else onOpen(await prepare());
+    });
   };
   const folderMenu = (f: UnifiedFolder): ContextMenuItem[] => [
     { label: t('Open'), icon: 'folder', action: () => onGo(f.id) },
@@ -492,7 +499,8 @@ export function CloudLibrary({
         ]
       : [
           { label: t('Open'), icon: 'document', action: () => void open(d) },
-          ...(d.cloud ? [{ label: t('Open cloud version'), icon: 'cloud', action: () => void open(d, true) }] : []),
+          { label: t('Open in new tab'), icon: 'openInNewTab', action: () => void open(d, { newTab: true }) },
+          ...(d.cloud ? [{ label: t('Open cloud version'), icon: 'cloud', action: () => void open(d, { forceCloud: true }) }] : []),
           { label: t('Rename'), icon: 'rename', disabled: busy, action: () => setRenaming('document:' + d.id) },
           { label: t('Move to folder…'), icon: 'folder', disabled: busy, action: () => setMoving({ kind: 'document', id: d.id }) },
           ...(d.locals.length
@@ -505,7 +513,7 @@ export function CloudLibrary({
                 },
               ]
             : []),
-          ...(d.locals.length > 1 ? [{ label: t('Local variants…'), icon: 'copy', action: () => setVariants(d) }] : []),
+          ...(d.locals.length > 1 ? [{ label: t('Local variants…'), icon: 'copy', action: () => setVariants({ doc: d, open: onOpen }) }] : []),
           { label: t('Move to trash'), icon: 'trash', danger: true, disabled: busy, action: () => void changeTrash(d, true) },
         ];
   const node = (parent: string, depth = 0): React.ReactNode =>
@@ -750,13 +758,13 @@ export function CloudLibrary({
                 <div className="modal-header">{t('Local variants…')}</div>
                 <div className="modal-body">
                   <div className="docs-hint">{t('Existing variants are kept. Choose which one to open.')}</div>
-                  {variants.locals.map((local) => (
+                  {variants.doc.locals.map((local) => (
                     <button
                       key={local.id}
                       className="btn"
                       onClick={() => {
                         setVariants(null);
-                        onOpen(local.id);
+                        variants.open(local.id);
                       }}
                     >
                       {local.name} · {new Date(local.modified).toLocaleString()}

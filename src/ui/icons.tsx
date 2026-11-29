@@ -572,6 +572,12 @@ const ICONS = {
       <path d="M10 12 H21.5 M18.5 9 L21.5 12 L18.5 15" stroke={BLUE} strokeWidth={1.75} />
     </>
   ),
+  openInNewTab: (
+    <>
+      <path d="M19.5 12 V19.5 H4.5 V4.5 H12" />
+      <path d="M11 13 L20 4 M14.5 4 H20 V9.5" stroke={BLUE} strokeWidth={1.75} />
+    </>
+  ),
   undo: undoGlyph,
   redo: <g transform={MIRROR_X}>{undoGlyph}</g>,
 
