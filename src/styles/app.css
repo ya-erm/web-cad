@@ -4673,7 +4673,8 @@ body.panel-resizing-y * {
 .cloud-usage-table small { display: block; color: var(--text-2); }
 .cloud-usage-document { display: flex; align-items: center; gap: 8px; }
 .cloud-usage-document > div { min-width: 0; }
-.cloud-usage-document a { color: var(--accent-2); text-underline-offset: 2px; }
+.cloud-usage-document a { color: inherit; text-decoration: none; text-underline-offset: 2px; }
+.cloud-usage-document a:hover, .cloud-usage-document a:focus-visible { text-decoration: underline; }
 .cloud-usage-preview {
   position: relative;
   flex: 0 0 32px;
