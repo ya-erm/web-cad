@@ -3,6 +3,7 @@ import { cloudUsageDetails, type CloudUsageDetails } from '../cloud/client';
 import { getLang, t } from '../i18n';
 import { formatCloudSize } from './CloudSnapshotsPanel';
 import { documentTime } from './documentTime';
+import { documentsHash } from './documentsLocation';
 import { Icon } from './icons';
 
 const COLUMNS = [
@@ -59,9 +60,22 @@ export function CloudUsageDialog({ owner, onClose }: { owner: string; onClose: (
                     {rows.map(([id, doc]) => (
                       <tr key={id}>
                         <td>
-                          {doc.name ?? t('Unregistered document')}
-                          {!doc.name && <small>{id}</small>}
-                          {doc.trashed && <small>{t('In trash')}</small>}
+                          <div className="cloud-usage-document">
+                            <span className="cloud-usage-preview" aria-hidden="true">
+                              <Icon name="partStudio" size={17} />
+                              {doc.thumbnailUrl && <img key={doc.thumbnailUrl} src={doc.thumbnailUrl} alt="" loading="lazy" decoding="async"
+                                referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} />}
+                            </span>
+                            <div>
+                              {doc.name ? (
+                                <a href={documentsHash({ view: doc.trashed ? 'trash' : 'library', path: '', documentId: id })}
+                                  onClick={(event) => {
+                                    if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onClose();
+                                  }}>{doc.name}</a>
+                              ) : <>{t('Unregistered document')}<small>{id}</small></>}
+                              {doc.trashed && <small>{t('In trash')}</small>}
+                            </div>
+                          </div>
                         </td>
                         <td>{doc.modified ? documentTime(doc.modified) : '—'}</td>
                         <td>{formatCloudSize(doc.bytes)}</td>

@@ -133,6 +133,8 @@ export function CloudLibrary({
   active = true,
   uploadBusy = false,
   highlight,
+  cloudDocumentId,
+  onLocateCloudDocument,
 }: {
   onOpen: (id: string) => void;
   onUpload: (folderId: string, ids?: string[], direct?: boolean) => void;
@@ -144,6 +146,8 @@ export function CloudLibrary({
   active?: boolean;
   uploadBusy?: boolean;
   highlight?: { localId: string; nonce: number } | null;
+  cloudDocumentId?: string;
+  onLocateCloudDocument?: (id: string, inTrash: boolean, folderId: string) => void;
 }) {
   const localDocs = useDoc((s) => s.docs),
     diskLinks = useFolder((s) => s.links);
@@ -165,7 +169,16 @@ export function CloudLibrary({
   const knownAccount = useRef(Boolean(useCloudSync.getState().accountId));
   const browserDocs = localDocs.filter((d) => !diskLinks[d.id] || Boolean(d.trashed));
   const view = unifiedLibrary(localFolders, browserDocs, data, trash);
-  const current = view.folders.some((f) => f.id === path) ? path : '';
+  const linkedCloud = active && cloudDocumentId ? data?.documents.find((doc) => doc.id === cloudDocumentId) : undefined;
+  const linkedInTrash = !!linkedCloud?.trashed;
+  const linkedCard = linkedCloud && linkedInTrash === trash ? view.documents.find((doc) => doc.cloud?.id === linkedCloud.id) : undefined;
+  const linkedFolder = linkedCard?.folderId;
+  const linkedId = linkedCloud?.id;
+  const current = linkedFolder ?? (view.folders.some((f) => f.id === path) ? path : '');
+  useEffect(() => {
+    if (linkedId && (linkedInTrash !== trash || (linkedFolder !== undefined && !trash && linkedFolder !== path)))
+      onLocateCloudDocument?.(linkedId, linkedInTrash, linkedFolder ?? '');
+  }, [linkedId, linkedInTrash, trash, linkedFolder, path, onLocateCloudDocument]);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [storage, setStorage] = useState<{ userId: string; usage: CloudUsage } | null>(null);
   const [storageGeneration, setStorageGeneration] = useState(0);
@@ -187,22 +200,24 @@ export function CloudLibrary({
   }, [accountId, active, data, storageGeneration]);
   const [highlightedCard, setHighlightedCard] = useState('');
   const highlightedRequest = useRef('');
-  const highlightTarget = active && !trash && highlight
+  const localHighlight = active && !trash && highlight
     ? view.documents.find((d) => d.folderId === current && (d.id === highlight.localId || d.locals.some((l) => l.id === highlight.localId)))?.id
     : undefined;
+  const highlightTarget = linkedCard?.id ?? localHighlight;
+  const highlightKey = linkedCard ? `cloud:${linkedCard.id}` : `${highlight?.localId}:${highlight?.nonce}`;
+  const highlightDeadline = linkedCard ? undefined : highlight?.nonce;
   useEffect(() => {
-    if (!highlightTarget) { setHighlightedCard(''); return; }
-    const key = `${highlight?.localId}:${highlight?.nonce}`;
-    if (highlightedRequest.current === key || Date.now() - (highlight?.nonce ?? 0) > 6000) return;
+    if (!highlightTarget) { setHighlightedCard(''); highlightedRequest.current = ''; return; }
+    if (highlightedRequest.current === highlightKey || (highlightDeadline !== undefined && Date.now() - highlightDeadline > 6000)) return;
     const element = [...document.querySelectorAll<HTMLElement>('[data-library-document]')].find((e) => e.dataset.libraryDocument === highlightTarget);
     if (!element) return;
-    highlightedRequest.current = key;
+    highlightedRequest.current = highlightKey;
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     element.focus({ preventScroll: true });
     setHighlightedCard(highlightTarget);
     const timer = setTimeout(() => setHighlightedCard(''), 6000);
     return () => clearTimeout(timer);
-  }, [highlightTarget, highlight?.localId, highlight?.nonce]);
+  }, [highlightTarget, highlightKey, highlightDeadline]);
   const applyRemote = async (remote: CloudList, folders: LibraryFolder[], request: number) => {
     if (request !== epoch.current) return;
     if (useCloudSync.getState().accountId !== remote.userId) {

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useDoc } from '../store/docStore';
 import {
   addFolder,
@@ -593,6 +593,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const [view, setView] = useState<string>(saved.view === 'browser' || saved.view === 'cloud' ? 'library' : saved.view);
   /** The subfolder of the folder shown ("" — the folder itself). */
   const [path, setPath] = useState(saved.path);
+  const [cloudDocumentId, setCloudDocumentId] = useState(documentsLocation(location.hash)?.documentId);
   const [libraryHeading, setLibraryHeading] = useState<HTMLSpanElement | null>(null);
   /** The open branches of the folders' tree: `<folder id>:<subfolder>`. */
   const [expanded, setExpanded] = useState(() => loadJson(() => localStorage, TREE_KEY, isKeys, []));
@@ -647,17 +648,27 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   }, [ready, view, shownFolder]);
   const navigate = (nextView: string, nextPath = '') => {
     setCopiedCard(null);
+    setCloudDocumentId(undefined);
     setView(nextView);
     setPath(nextPath);
     const hash = documentsHash({ view: nextView, path: nextPath });
     if (location.hash !== hash) location.hash = hash;
   };
+  const locateCloudDocument = useCallback((id: string, inTrash: boolean, folderId: string) => {
+    if (documentsLocation(location.hash)?.documentId !== id) return;
+    const next = { view: inTrash ? 'trash' : 'library', path: inTrash ? '' : folderId, documentId: id };
+    const hash = documentsHash(next);
+    if (location.hash !== hash) history.replaceState(history.state, '', hash);
+    setView(next.view);
+    setPath(next.path);
+  }, []);
   useEffect(() => {
     const read = () => {
       const next = documentsLocation(location.hash);
       if (next) {
         setView(next.view);
         setPath(next.path);
+        setCloudDocumentId(next.documentId);
       }
     };
     const initial = { view: saved.view === 'browser' || saved.view === 'cloud' ? 'library' : saved.view, path: saved.path };
@@ -1084,6 +1095,8 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           <CloudLibrary
             key={cloudGeneration}
             highlight={copiedCard}
+            cloudDocumentId={cloudDocumentId}
+            onLocateCloudDocument={locateCloudDocument}
             active={view === 'library' || view === 'trash'}
             trash={view === 'trash'}
             heading={libraryHeading}

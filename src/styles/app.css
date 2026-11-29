@@ -4671,6 +4671,22 @@ body.panel-resizing-y * {
 .cloud-usage-table th button:hover, .cloud-usage-table th[aria-sort] button { color: var(--accent-2); }
 .cloud-usage-table th svg { flex: none; }
 .cloud-usage-table small { display: block; color: var(--text-2); }
+.cloud-usage-document { display: flex; align-items: center; gap: 8px; }
+.cloud-usage-document > div { min-width: 0; }
+.cloud-usage-document a { color: var(--accent-2); text-underline-offset: 2px; }
+.cloud-usage-preview {
+  position: relative;
+  flex: 0 0 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-2);
+  background: var(--panel);
+}
+.cloud-usage-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--panel); }
 .cloud-snapshot { border: 1px solid var(--border); border-radius: 6px; }
 .cloud-snapshot-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; }
 .cloud-snapshot-info { display: grid; gap: 4px; }

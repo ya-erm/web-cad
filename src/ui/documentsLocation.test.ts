@@ -5,8 +5,11 @@ describe('document navigation and dates', () => {
   it.each([
     { view: 'library', path: '' },
     { view: 'library', path: 'folder-1' },
+    { view: 'library', path: '', documentId: 'doc-123' },
+    { view: 'library', path: 'folder-1', documentId: 'doc-123' },
     { view: 'folder:disk', path: 'Parts/Гайки и болты' },
     { view: 'trash', path: '' },
+    { view: 'trash', path: '', documentId: 'doc-123' },
     { view: 'docs', path: '' },
   ])('round trips %j', (location) => expect(documentsLocation(documentsHash(location))).toEqual(location));
   it('does not treat a document or help address as folder navigation', () => {

@@ -35,7 +35,7 @@ export interface CloudUsage {
   documents: Record<string, { bytes: number; snapshots: number }>;
 }
 export interface CloudUsageDetails extends CloudUsage {
-  documents: Record<string, { bytes: number; snapshots: number; name: string | null; modified: number; trashed: boolean }>;
+  documents: Record<string, { bytes: number; snapshots: number; name: string | null; modified: number; trashed: boolean; thumbnailUrl: string | null }>;
 }
 export interface CloudSnapshots {
   revision: string;

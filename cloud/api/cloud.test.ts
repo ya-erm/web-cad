@@ -140,10 +140,12 @@ describe('cloud API ownership and publication', () => {
     expect(s.objects.snapshots).toHaveBeenCalledWith('owner');
     expect(JSON.parse(result.body)).toEqual({ bytes: 235, documents: { doc: { bytes: 160, snapshots: 2 }, second: { bytes: 75, snapshots: 1 } } });
     expect(s.db.list).not.toHaveBeenCalled();
+    expect(s.objects.download).not.toHaveBeenCalled();
   });
   it('returns sortable metadata for stored documents without collecting retired snapshots', async () => {
     const s = setup();
-    s.db.list.mockResolvedValue({ folders: [], documents: [{ id: 'doc', name: 'Model', modified: 9, trashed: 10 }] } as never);
+    const model = { id: 'doc', name: 'Model', modified: 9, trashed: 10, thumbnailSize: 3 };
+    s.db.list.mockResolvedValue({ folders: [], documents: [model] } as never);
     s.objects.snapshots.mockResolvedValue([
       { documentId: 'doc', revision: 'r2', bytes: 60, modified: 8 },
       { documentId: 'doc', revision: 'r1', bytes: 40, modified: 3 },
@@ -152,25 +154,39 @@ describe('cloud API ownership and publication', () => {
     const result = await s.request('/cloud/storage', { action: 'usage', includeMetadata: true });
     expect(s.db.list).toHaveBeenCalledWith('owner');
     expect(s.objects.removeRetired).not.toHaveBeenCalled();
+    expect(s.objects.download).toHaveBeenCalledExactlyOnceWith('owner', model, true);
     expect(JSON.parse(result.body)).toEqual({ bytes: 120, documents: {
-      doc: { bytes: 100, snapshots: 2, name: 'Model', modified: 9, trashed: true },
-      orphan: { bytes: 20, snapshots: 1, name: null, modified: 2, trashed: false },
+      doc: { bytes: 100, snapshots: 2, name: 'Model', modified: 9, trashed: true, thumbnailUrl: 'signed-download' },
+      orphan: { bytes: 20, snapshots: 1, name: null, modified: 2, trashed: false, thumbnailUrl: null },
     } });
+    s.objects.download.mockRejectedValueOnce(new Error('signing failed'));
+    const fallback = await s.request('/cloud/storage', { action: 'usage', includeMetadata: true });
+    expect(fallback.statusCode).toBe(200);
+    expect(JSON.parse(fallback.body).documents.doc.thumbnailUrl).toBeNull();
   });
-  it('checks ownership and the expected current revision, and protects current or recently sealed snapshots', async () => {
+  it('checks ownership and the expected revision, and allows immediate deletion of a replaced snapshot', async () => {
     const s = setup();
     const remove = (revision: string, expectedRevision = 'head') => s.request('/cloud/storage', { action: 'delete', id: 'doc', revision, expectedRevision });
     expect((await remove('old')).statusCode).toBe(404);
     s.db.document.mockResolvedValue({ revision: 'head', retired: [{ revision: 'old' }] } as never);
     expect((await remove('head')).statusCode).toBe(409);
     expect((await remove('old', 'stale')).statusCode).toBe(409);
+    const now = Date.now();
     s.objects.snapshots.mockResolvedValue([
-      { documentId: 'doc', revision: 'recent', bytes: 5, modified: Date.now() },
-      { documentId: 'doc', revision: 'old', bytes: 10, modified: 1 },
+      { documentId: 'doc', revision: 'head', bytes: 20, modified: now },
+      { documentId: 'doc', revision: 'pending', bytes: 5, modified: now },
+      { documentId: 'doc', revision: 'old', bytes: 10, modified: now },
+      { documentId: 'doc', revision: 'legacy', bytes: 8, modified: 1 },
     ]);
     const snapshots = await s.request('/cloud/storage', { action: 'snapshots', id: 'doc' });
-    expect(JSON.parse(snapshots.body).snapshots.find((snapshot: { revision: string }) => snapshot.revision === 'old').deletableAfter).toBeLessThan(Date.now());
-    expect((await remove('recent')).statusCode).toBe(409);
+    const byRevision = Object.fromEntries(JSON.parse(snapshots.body).snapshots.map((snapshot: {
+      revision: string; deletableAfter: number | null;
+    }) => [snapshot.revision, snapshot.deletableAfter]));
+    expect(byRevision.head).toBeNull();
+    expect(byRevision.pending).toBeGreaterThan(now);
+    expect(byRevision.legacy).toBeLessThan(now);
+    expect(byRevision.old).toBe(0);
+    expect((await remove('pending')).statusCode).toBe(409);
     expect(s.objects.deleteSnapshot).not.toHaveBeenCalled();
     expect((await remove('old')).statusCode).toBe(200);
     expect(s.objects.deleteSnapshot).toHaveBeenCalledExactlyOnceWith('owner', 'doc', 'old');

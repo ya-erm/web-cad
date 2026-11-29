@@ -14,8 +14,8 @@ export const CLOUD_ROUTES = new Map([
   ['/cloud/document', 'POST'],
   ['/cloud/storage', 'POST'],
 ]);
-// An old sealed object may have belonged to a pending upload. Wait out its TTL and any in-flight commit.
-const SNAPSHOT_DELETE_DELAY_MS = CLOUD_UPLOAD_TTL_MS + 60000;
+// An object without publication history could still belong to a pending upload.
+const UNCONFIRMED_SNAPSHOT_GRACE_MS = CLOUD_UPLOAD_TTL_MS + 60000;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 /** @param {any} value */
 const id = (value) => typeof value === 'string' && ID.test(value);
@@ -236,13 +236,14 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
               entry.modified = Math.max(entry.modified, snapshot.modified);
               documents.set(snapshot.documentId, entry);
             }
-            const entries = Array.from(documents, ([id, { bytes, snapshots, modified }]) => {
+            const entries = await Promise.all(Array.from(documents, async ([id, { bytes, snapshots, modified }]) => {
               const doc = metadata.get(id);
+              const thumbnailUrl = doc?.thumbnailSize ? await objectStorage.download(user, doc, true).catch(() => null) : null;
               return [id, {
                 bytes, snapshots,
-                ...(input.includeMetadata ? { name: doc?.name ?? null, modified: doc?.modified ?? modified, trashed: !!doc?.trashed } : {}),
+                ...(input.includeMetadata ? { name: doc?.name ?? null, modified: doc?.modified ?? modified, trashed: !!doc?.trashed, thumbnailUrl } : {}),
               }];
-            });
+            }));
             return respond(200, { bytes, documents: Object.fromEntries(entries) });
           }
           const deleting = input.action === 'delete';
@@ -253,11 +254,15 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
           if (deleting && (document.revision !== input.expectedRevision || document.revision === input.revision))
             return respond(409, { error: 'revision_conflict' });
 
-          const snapshots = (await objectStorage.snapshots(user, input.id)).map(({ revision, bytes, modified }) => ({
-            revision, bytes, modified,
-            current: revision === document.revision,
-            deletableAfter: revision !== document.revision && modified > 0 ? modified + SNAPSHOT_DELETE_DELAY_MS : null,
-          }));
+          const history = Array.isArray(document.retired) ? document.retired : [];
+          const retired = new Set(history.map((/** @type {{revision: string} | null} */ entry) => entry?.revision));
+          const snapshots = (await objectStorage.snapshots(user, input.id)).map(({ revision, bytes, modified }) => {
+            const current = revision === document.revision;
+            let deletableAfter = null;
+            if (!current && retired.has(revision)) deletableAfter = 0;
+            else if (!current && modified > 0) deletableAfter = modified + UNCONFIRMED_SNAPSHOT_GRACE_MS;
+            return { revision, bytes, modified, current, deletableAfter };
+          });
           if (!deleting) {
             snapshots.sort((a, b) => Number(b.current) - Number(a.current) || b.modified - a.modified);
             return respond(200, { revision: document.revision, snapshots });
@@ -268,7 +273,7 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
               return respond(409, { error: 'snapshot_recent' });
             await objectStorage.deleteSnapshot(user, input.id, input.revision);
           }
-          if (document.retired?.some((/** @type {{ revision: string }} */ entry) => entry.revision === input.revision))
+          if (retired.has(input.revision))
             await db.cleaned(user, input.id, [input.revision], signal, { includePrevious: true });
           return respond(200, { ok: true });
         }

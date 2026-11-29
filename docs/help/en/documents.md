@@ -181,7 +181,7 @@ On another device, sign in to the same account and open **My documents**. Lists 
 
 When the local model matches its recorded cloud revision, clicking the card opens the latest cloud version, or a browser copy when offline. If the versions diverge, choose the one you want in **My documents**. Rotating the camera, showing or hiding parts, and switching tabs are viewing actions. When a new revision appears, click **Update** in the editor. The selected tab stays open if it still exists, and local edits stay in the previous copy.
 
-The card shows the document’s cloud snapshot size next to its cloud status. That size includes thumbnails and the named versions and branches inside each archive. The sync panel and upload dialog show total usage. **Cloud snapshots** in **Versions and cloud…** shows individual sizes and lets you delete any previous revision after the upload window closes. The current revision is protected.
+The card shows the document’s cloud snapshot size next to its cloud status. That size includes thumbnails and the named versions and branches inside each archive. The sync panel and upload dialog show total usage. **Cloud snapshots** in **Versions and cloud…** shows individual sizes. You can delete a published snapshot as soon as a new revision replaces it. The current revision is protected.
 
 Saving checks both the revision and metadata baseline. A concurrent edit, rename, or move stops an outdated save with a conflict. Open the cloud version first; if replacement is intended, enable **Update existing cloud versions**. Old copies without a recorded baseline also require explicit confirmation.
 
@@ -191,7 +191,7 @@ Saving checks both the revision and metadata baseline. A concurrent edit, rename
 
 Local saving stays fast and works offline. Uploads start after 30 seconds without edits, at most once a minute per document, with at least 15 seconds between uploads overall. Continuous editing makes the queue check the document after 2 minutes. One project uploads at a time; browser tabs coordinate the queue. Closing the app stops background uploads. On the next launch, unsent changes rejoin the queue.
 
-The cloud icon beside your account opens queue status, errors, the last successful sync time, and retry actions. Click the **Used in cloud** value to see individual document sizes and sort by size, update date, or name. Network failures retry with an increasing delay. Edits made during an upload remain queued for another snapshot. Named versions and branches also count as changes.
+The cloud icon beside your account opens queue status, errors, the last successful sync time, and retry actions. Click the **Used in cloud** value to see document thumbnails and sizes and sort by size, update date, or name. Click a name to highlight its card in its folder or the trash. Network failures retry with an increasing delay. Edits made during an upload remain queued for another snapshot. Named versions and branches also count as changes.
 
 When another device changes a cloud document, a clean closed local copy updates during a list check. An open model is never silently replaced: a notice offers the newer cloud version. Concurrent local and cloud edits pause automatic upload for that document. Open the cloud version or explicitly confirm replacement through a manual upload. Uploading a separate copy creates another document and does not itself resolve the original conflict.
 
