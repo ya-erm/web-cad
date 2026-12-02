@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { LengthUnit } from '../core/types';
 import { useEditor } from '../store/editorStore';
-import { activeAssembly, activeStudio, useDoc } from '../store/docStore';
-import { kernel } from '../kernel/client';
+import { measureSelection } from '../store/measureSelection';
+import { activeAssembly, activeStudio, activeTab, useDoc } from '../store/docStore';
 import type { MeasureResult } from '../kernel/protocol';
 import { formatNumber, LENGTH_FACTOR } from '../core/expr';
 import { download, exportAssembly, exportParts, safeName, type ExportKind } from './exporting';
@@ -183,21 +183,21 @@ export function MeasurePanel() {
   const build = useEditor((s) => s.build);
   const doc = useDoc((s) => s.doc);
   const studio = activeStudio(doc);
+  const tabId = activeTab(doc)?.id;
   const [res, setRes] = useState<MeasureResult | null>(null);
   useEffect(() => {
-    if (!studio || editing || !selection.length || selection.length > 200) {
-      setRes(null);
-      return;
-    }
+    setRes(null);
+    if (!tabId || !build || editing || !selection.length || selection.length > 200) return;
+    // Selecting a whole instance in the assembly opens its placement properties.
+    if (build.instances && selection.some((r) => r.kind === 'part')) return;
     let cancelled = false;
-    kernel()
-      .measure({ studioKey: studio.id, refs: selection })
+    measureSelection(build, tabId, selection)
       .then((r) => !cancelled && setRes(r))
       .catch(() => !cancelled && setRes(null));
     return () => {
       cancelled = true;
     };
-  }, [selection, editing, build, studio?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selection, editing, build, tabId]);
   if (!res || !res.items.length || !doc) return null;
   // the kernel gives the mass in g of cm³ (density 1): the part's own density, steel without a material
   const partId = selection[0]?.kind === 'part' ? selection[0].partId : null;

@@ -9,8 +9,8 @@ import { setRotationMode, useEditor } from '../store/editorStore';
 import { startRebuildLoop } from '../store/rebuild';
 import { Viewport } from '../ui/Viewport';
 import { ContextMenu, MeasureRows } from '../ui/Overlays';
-import { measureSelection } from './measure';
-import type { Measured } from './meshMeasure';
+import { measureSelection } from '../store/measureSelection';
+import { measureMesh, overallSize, type Measured } from './meshMeasure';
 import { TooltipLayer } from '../ui/Tooltip';
 import { Icon } from '../ui/icons';
 import { handleViewerKey } from '../ui/keyboard';
@@ -64,11 +64,17 @@ function MeasureHint() {
 function MeasureResults() {
   const selection = useEditor((s) => s.selection);
   const build = useEditor((s) => s.build);
+  const tabId = useDoc((s) => activeTab(s.doc)?.id);
   const units = useViewer((s) => s.units);
   const [res, setRes] = useState<Measured | null>(null);
   useEffect(() => {
     let cancelled = false;
-    measureSelection(selection)
+    async function measure() {
+      if (!build) return null;
+      if (!selection.length) return overallSize(build.parts);
+      return tabId ? measureSelection(build, tabId, selection) : measureMesh(selection, build.parts);
+    }
+    measure()
       .then((r) => !cancelled && setRes(r))
       .catch((e) => {
         console.warn('The embedded viewer could not measure the selection', e);
@@ -77,7 +83,7 @@ function MeasureResults() {
     return () => {
       cancelled = true;
     };
-  }, [selection, build]);
+  }, [selection, build, tabId]);
   if (!res || !res.items.length) return null;
   return (
     <MeasureRows

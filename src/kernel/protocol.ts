@@ -204,6 +204,8 @@ export interface BuildResult {
   timeMs: number;
   /** Assemblies, exploded view: line segments (x1,y1,z1,x2,y2,z2…) from where parts stand to where they are shown. */
   trails?: number[];
+  /** Visible assembly instances, with the placements used for this build (including exploded views). */
+  instances?: PlacedPart[];
 }
 
 /** Counts operations, not elapsed time: individual geometry operations have very different costs. */
@@ -315,6 +317,8 @@ export interface MeasureRequest {
   reqId: number;
   studioKey: string;
   refs: SelRef[];
+  /** Measure in assembly coordinates using just the instances touched by the selection. */
+  instances?: PlacedPart[];
 }
 
 export interface MeasureResult {

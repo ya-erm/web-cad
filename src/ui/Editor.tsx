@@ -670,6 +670,7 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
               </ErrorBoundary>
               <ErrorBoundary scope="panel" name="Assembly dialogs" onReset={closePanels}>
                 <InstancePanel />
+                <MeasurePanel />
                 <MateDialog />
                 <RelationDialog />
                 <AnimateDialog />

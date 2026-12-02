@@ -29,6 +29,10 @@ caption: Base <1> is fixed (the lock in its row). Pin <1> sits in the bore and i
 width: 900
 ```
 
+## Measurements {#measure}
+
+Click an edge in the assembly to see its length in the bottom-right corner. For a circle or arc, the panel also shows the radius and diameter. Click a second entity to measure the distance between them, even on different instances. Values use the document units. Click empty space to clear the selection.
+
 ## Export {#export}
 
 **Export** in the top-right corner writes the assembly to STEP, STL, OBJ or 3MF — the selected instances or all shown ones, where they stand. See [Exporting an assembly](import-export#export-assembly).

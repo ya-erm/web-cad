@@ -3,7 +3,7 @@
 // so selection, highlighting and the camera work as in a Part Studio.
 
 import type { AssemblyInstance, AssemblyTab, Vec3 } from '../core/types';
-import type { BuildResult, EdgeInfo, FaceInfo, MateResult, PartMesh } from '../kernel/protocol';
+import type { BuildResult, EdgeInfo, FaceInfo, MateResult, PartMesh, PlacedPart } from '../kernel/protocol';
 import { sourceKey, variantStudio } from '../core/config';
 import { expandAssembly } from './expand';
 
@@ -154,6 +154,7 @@ export function parseInstanceConnector(planeId: string): { instance: string; fea
 /** The instances of an assembly as a build result (missing sources are skipped and reported). */
 export function composeAssembly(tab: AssemblyTab, sources: AssemblySources): { build: BuildResult; missing: string[] } {
   const parts: PartMesh[] = [];
+  const instances: PlacedPart[] = [];
   const mates: MateResult[] = [];
   // sub-assemblies show as their parts (`X/inner`); one whose assembly is gone is missing
   const missing: string[] = tab.instances.filter((i) => i.assemblyId && !sources.get(i.assemblyId)?.assembly).map((i) => i.id);
@@ -168,6 +169,7 @@ export function composeAssembly(tab: AssemblyTab, sources: AssemblySources): { b
     m.hidden = !!inst.hidden;
     parts.push(m);
     if (inst.hidden) continue;
+    instances.push({ id: inst.id, studioKey: sourceKey(inst), partId: inst.partId, name: inst.name, position: inst.position, rotation: inst.rotation });
     // the part's own mate connectors travel with the instance (an open composite's: its bodies')
     const owners = new Set([inst.partId, ...(src.composite && !src.composite.closed ? src.composite.members.map((m) => m.id) : [])]);
     for (const mc of sources.get(sourceKey(inst))?.mates ?? []) {
@@ -182,7 +184,7 @@ export function composeAssembly(tab: AssemblyTab, sources: AssemblySources): { b
     }
   }
   return {
-    build: { type: 'build', reqId: 0, parts, sketches: [], planes: [], mates, curves: [], statuses: {}, partOrder: parts.map((p) => p.id), timeMs: 0 },
+    build: { type: 'build', reqId: 0, parts, instances, sketches: [], planes: [], mates, curves: [], statuses: {}, partOrder: parts.map((p) => p.id), timeMs: 0 },
     missing,
   };
 }

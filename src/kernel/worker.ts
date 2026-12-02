@@ -89,7 +89,9 @@ async function handle(req: WorkerRequest) {
       return;
     }
     case 'measure': {
-      const r = builderFor(req.studioKey).measure(req.refs);
+      const builder = req.instances ? new StudioBuilder() : builderFor(req.studioKey);
+      if (req.instances) builder.place(req.instances, (key) => builders.get(key));
+      const r = builder.measure(req.refs);
       post({ type: 'measure', reqId: req.reqId, ...r });
       return;
     }
