@@ -31,8 +31,11 @@ import {
   moveSubfolder,
   pickFolder,
   readFolderFile,
+  removeFolderEntry,
   sameStamp,
+  savedFileLink,
   savedFolders,
+  unlinkFiles,
   within,
   writeFolderFile,
   type FileLink,
@@ -185,7 +188,7 @@ export async function checkLinked() {
     const was = stamps.get(doc.id);
     const now = await fileStamp(f.dir, l.name);
     if (!was) return void stamps.set(doc.id, now);
-    const busy = () => useDoc.getState().saving || !!useEditor.getState().editing || useDoc.getState().doc !== doc;
+    const busy = () => useDoc.getState().saving || !!useEditor.getState().editing || useDoc.getState().doc !== doc || useFolder.getState().links[doc.id] !== l;
     if (sameStamp(was, now) || busy()) return;
     const { doc: fromFile, versions } = readProject(JSON.parse(await readFolderFile(f.dir, l.name)), doc.name);
     // edited meanwhile: the next check
@@ -231,11 +234,42 @@ export async function refreshFolder(id: string) {
 }
 
 let started = false;
+let folderChanges: BroadcastChannel | undefined;
+
+/** Keep a queued autosave from writing a file after its deletion in this or another tab. */
+const withFolderWrite = (folderId: string, write: () => Promise<void>) => navigator.locks.request(`webcad-folder:${folderId}`, write);
+
+interface RemovedFiles {
+  folderId: string;
+  path: string;
+  kind: 'file' | 'dir';
+  docIds: string[];
+}
+
+const matchesRemoval = (l: FileLink, { folderId, path, kind }: RemovedFiles) => l.folder === folderId && (kind === 'dir' ? within(l.name, path) : l.name === path);
+
+function dropFileLinks(removal: RemovedFiles) {
+  if (!removal.docIds.length) return;
+  const { links, writeError } = useFolder.getState();
+  const next = { ...links };
+  for (const id of removal.docIds) {
+    if (!links[id] || !matchesRemoval(links[id], removal)) continue;
+    delete next[id];
+    stamps.delete(id);
+    writtenThumbs.delete(id);
+  }
+  useFolder.setState({ links: next, writeError: writeError && !next[writeError] ? null : writeError });
+}
 
 /** Load the folders added before and start writing linked documents to their files. */
 export async function startFolder() {
   if (started || !folderSupported()) return;
   started = true;
+  folderChanges = new BroadcastChannel('webcad-folder-changes');
+  folderChanges.onmessage = ({ data }: MessageEvent<RemovedFiles>) => {
+    dropFileLinks(data);
+    void refreshFolder(data.folderId);
+  };
   const saved = await savedFolders();
   const folders = await Promise.all(saved.map(async ({ id, dir }) => ({ id, dir, access: await folderAccess(dir).catch(() => false), files: [], dirs: [] })));
   useFolder.setState({ folders, links: await folderLinks(), ready: true });
@@ -286,16 +320,60 @@ export async function removeFolder(id: string) {
   }));
 }
 
+/** Remove an entry from disk and unlink its browser documents, which keep their local copies. */
+export async function deleteFromFolder(folderId: string, path: string, kind: 'file' | 'dir') {
+  const f = folderOf(folderId);
+  if (!f?.access) throw new Error(t('The browser asks again for access to the folder'));
+  const removal: RemovedFiles = { folderId, path, kind, docIds: [] };
+  try {
+    await withFolderWrite(folderId, async () => {
+      const links = Object.entries(await folderLinks()).filter(([, l]) => matchesRemoval(l, removal));
+      const unlink = async (docIds: string[]) => {
+        await unlinkFiles(docIds);
+        removal.docIds = docIds;
+        dropFileLinks(removal);
+      };
+      try {
+        await removeFolderEntry(f.dir, path, kind);
+      } catch (e) {
+        // Recursive removal can fail after deleting some of the files. Detach only those that are gone.
+        const docIds: string[] = [];
+        for (const [id, l] of links) {
+          try {
+            await fileStamp(f.dir, l.name);
+          } catch (error) {
+            if (error instanceof DOMException && error.name === 'NotFoundError') docIds.push(id);
+          }
+        }
+        await unlink(docIds);
+        throw e;
+      }
+      await unlink(links.map(([id]) => id));
+    });
+  } finally {
+    folderChanges?.postMessage(removal);
+    await refreshFolder(folderId);
+  }
+}
+
 /**
  * Write a document to its file (if it is linked and its folder is allowed). A document renamed since its file got
  * its name renames the file too.
  */
 export async function writeLinked(doc: CadDocument) {
   const l = useFolder.getState().links[doc.id];
+  if (l) await withFolderWrite(l.folder, () => writeLinkedFile(doc, l.folder));
+}
+
+async function writeLinkedFile(doc: CadDocument, folderId: string) {
+  const l = useFolder.getState().links[doc.id];
   const f = l && folderOf(l.folder);
-  if (!l || !f) return;
+  if (!l || !f || l.folder !== folderId) return;
   if (!f.access) return useFolder.setState({ writeError: doc.id });
   try {
+    // The other tab may have committed the unlink before its notification reaches this one.
+    const saved = await savedFileLink(doc.id);
+    if (saved?.folder !== l.folder || saved.name !== l.name) return;
     // changed by another program since this tab wrote or read it (not read again: the document was being edited) —
     // that file is kept beside this one, not overwritten
     const was = stamps.get(doc.id);

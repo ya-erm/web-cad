@@ -281,6 +281,11 @@ const RU: Record<string, string> = {
   'Show in the folder': 'Показать в папке',
   'New folder': 'Новая папка',
   'Empty folder': 'Пустая папка',
+  'Delete file': 'Удалить файл',
+  'Delete folder': 'Удалить папку',
+  'This file will be permanently deleted from disk.': 'Файл будет удалён с диска без возможности восстановления.',
+  'This folder and all its contents, including non-WebCAD files, will be permanently deleted from disk.':
+    'Папка и всё её содержимое, включая файлы других форматов, будут удалены с диска без возможности восстановления.',
   'Move to folder': 'Переместить в папку',
   'Move to folder…': 'Переместить в папку…',
   Move: 'Переместить',

@@ -2679,6 +2679,18 @@ body.panel-resizing-y * {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.folder-delete-dialog {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.folder-delete-dialog:not([open]) {
+  display: none;
+}
+.folder-delete-dialog::backdrop {
+  background: rgba(20, 30, 40, 0.35);
+}
 
 .modal-backdrop {
   position: fixed;

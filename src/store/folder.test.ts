@@ -17,6 +17,7 @@ import {
   movedPath,
   moveSubfolder,
   readFolderFile,
+  removeFolderEntry,
   sameStamp,
   within,
   writeFolderFile,
@@ -225,6 +226,25 @@ describe('a folder on the computer', () => {
     const again = parseProject(projectText({ ...doc, modified: 500, activeTab: 'other' }), 'x');
     expect(sameContent(again, doc)).toBe(true);
     expect(sameContent(parseProject(projectText({ ...doc, name: 'Bracket 2' }), 'x'), doc)).toBe(false);
+  });
+
+  it('removes a project file and recursively removes a subfolder, including other files', async () => {
+    const disk = build({ Parts: { 'A.webcad.json': file('{}'), Small: { 'notes.txt': file('notes') } }, 'B.webcad.json': file('{}') });
+    const dir = fakeFolder(disk);
+    await removeFolderEntry(dir, 'Parts/A.webcad.json', 'file');
+    await removeFolderEntry(dir, 'Parts/A.webcad.json', 'file');
+    expect(show(disk)).toEqual({ Parts: { Small: { 'notes.txt': 'notes' } }, 'B.webcad.json': '{}' });
+    await removeFolderEntry(dir, 'Parts', 'dir');
+    expect(show(disk)).toEqual({ 'B.webcad.json': '{}' });
+    await expect(removeFolderEntry(dir, '', 'dir')).rejects.toThrow(TypeError);
+  });
+
+  it('leaves an entry of a different kind in place when the card is stale', async () => {
+    const disk = build({ Parts: { 'A.webcad.json': file('{}') }, 'B.webcad.json': file('{}') });
+    const dir = fakeFolder(disk);
+    await expect(removeFolderEntry(dir, 'Parts', 'file')).rejects.toMatchObject({ name: 'TypeMismatchError' });
+    await expect(removeFolderEntry(dir, 'B.webcad.json', 'dir')).rejects.toMatchObject({ name: 'TypeMismatchError' });
+    expect(show(disk)).toEqual({ Parts: { 'A.webcad.json': '{}' }, 'B.webcad.json': '{}' });
   });
 
   for (const move of [true, false])

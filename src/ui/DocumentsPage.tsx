@@ -5,6 +5,7 @@ import {
   allowFolder,
   createInFolder,
   createSubfolder,
+  deleteFromFolder,
   moveFolderDir,
   moveFolderDoc,
   openFolderFile,
@@ -195,6 +196,52 @@ function MoveDialog({ what, onClose, run }: { what: Moving; onClose: () => void;
   );
 }
 
+function DeleteFolderEntryDialog({ path, kind, onClose, onDelete }: { path: string; kind: 'file' | 'dir'; onClose: () => void; onDelete: () => Promise<void> }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="modal folder-delete-dialog"
+      aria-labelledby="folder-delete-title"
+      aria-describedby="folder-delete-description"
+      aria-busy={busy}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+    >
+      <div className="modal-header" id="folder-delete-title">
+        {t(kind === 'dir' ? 'Delete folder' : 'Delete file')}
+      </div>
+      <div className="modal-body" id="folder-delete-description">
+        <strong>{path}</strong>
+        {t(kind === 'dir'
+          ? 'This folder and all its contents, including non-WebCAD files, will be permanently deleted from disk.'
+          : 'This file will be permanently deleted from disk.')}
+      </div>
+      <div className="modal-footer">
+        <button className="btn" disabled={busy} onClick={onClose}>{t('Cancel')}</button>
+        <button
+          className="btn danger"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void onDelete();
+          }}
+        >
+          {t('Delete permanently')}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 // --- folders on the computer ---------------------------------------------------------------------------------
 
 /** Before any folder is added: what a folder on the computer is, and the button to add one. */
@@ -267,6 +314,7 @@ function FolderView({
   const docs = useDoc((s) => s.docs);
   /** The card being renamed: `file:<path>` or `dir:<path>`. */
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ path: string; kind: 'file' | 'dir' } | null>(null);
   const { id: folderId, dir, access } = folder;
   const files = folder.files.filter((f) => dirOf(f.name) === path);
   const subs = subfoldersOf(folder, path);
@@ -377,6 +425,7 @@ function FolderView({
                   { label: t('Open'), icon: 'folder', action: () => onGo(p) },
                   { label: t('Rename'), icon: 'rename', action: () => setRenaming(key) },
                   { label: t('Move to folder…'), icon: 'folder', action: () => onMove({ kind: 'dir', folder: folderId, path: p }) },
+                  { label: t('Delete folder'), icon: 'trash', danger: true, action: () => setDeleting({ path: p, kind: 'dir' }) },
                 ];
                 return (
                   <div
@@ -426,6 +475,7 @@ function FolderView({
                     icon: 'copy',
                     action: () => void run(() => onCopy(folderId, f.name)),
                   },
+                  { label: t('Delete file'), icon: 'trash', danger: true, action: () => setDeleting({ path: f.name, kind: 'file' }) },
                 ];
                 return (
                   <div
@@ -465,6 +515,17 @@ function FolderView({
             </div>
           )}
         </>
+      )}
+      {deleting && (
+        <DeleteFolderEntryDialog
+          path={`${dir.name}/${deleting.path}`}
+          kind={deleting.kind}
+          onClose={() => setDeleting(null)}
+          onDelete={async () => {
+            await run(() => deleteFromFolder(folderId, deleting.path, deleting.kind));
+            setDeleting(null);
+          }}
+        />
       )}
     </>
   );

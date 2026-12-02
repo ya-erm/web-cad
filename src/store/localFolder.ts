@@ -115,6 +115,23 @@ export async function folderLinks(): Promise<Record<string, FileLink>> {
 
 export const linkFile = (docId: string, link: FileLink) => idb('links', 'readwrite', (s) => s.put(link, docId));
 
+export async function savedFileLink(docId: string): Promise<FileLink | undefined> {
+  const link = await idb<FileLink | string | undefined>('links', 'readonly', (s) => s.get(docId));
+  return typeof link === 'string' ? { folder: OLD_FOLDER, name: link } : link;
+}
+
+export async function unlinkFiles(docIds: string[]): Promise<void> {
+  if (!docIds.length) return;
+  const database = await db();
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction('links', 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    const links = tx.objectStore('links');
+    for (const id of docIds) links.delete(id);
+  });
+}
+
 /**
  * Whether the folder may be read and written now; with `ask` the browser asks the user (only from a click or
  * a key press — a remembered folder needs it again after the browser restarts).
@@ -228,6 +245,21 @@ export function byPath(a: string, b: string): number {
 
 export async function readFolderFile(dir: FileSystemDirectoryHandle, path: string): Promise<string> {
   return (await (await fileHandle(dir, path)).getFile()).text();
+}
+
+/** Remove the selected entry from disk. A subfolder includes its entire contents. */
+export async function removeFolderEntry(root: FileSystemDirectoryHandle, path: string, kind: 'file' | 'dir'): Promise<void> {
+  const name = baseOf(path);
+  if (!name) throw new TypeError('An entry inside the folder is required');
+  try {
+    const parent = await subdir(root, dirOf(path));
+    // A stale card may point to a different kind of entry now.
+    if (kind === 'dir') await parent.getDirectoryHandle(name);
+    else await parent.getFileHandle(name);
+    await parent.removeEntry(name, { recursive: kind === 'dir' });
+  } catch (e) {
+    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+  }
 }
 
 /** How a file is now: when it was last changed and its size (another program's change shows in them). */
