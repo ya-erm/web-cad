@@ -147,7 +147,7 @@ export function splitPieces(target: Shape3D, tool: R.AnyShape): Shape3D[] {
  * outside the shells; a shape that is one body — itself.
  */
 export function bodiesOf(shape: Shape3D): Shape3D[] {
-  if (!(shape instanceof R.Compound)) return [shape];
+  if (!(shape instanceof R.Compound || shape instanceof R.CompSolid)) return [shape];
   const oc = R.getOC();
   const ta = oc.TopAbs_ShapeEnum;
   const out: Shape3D[] = [];

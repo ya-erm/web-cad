@@ -893,6 +893,21 @@ function FileField() {
             });
           }}
         />
+        {draft.params.format === 'step' && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!draft.params.composite}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                update((f) => {
+                  if (f.type === 'import') f.params.composite = checked;
+                });
+              }}
+            />{' '}
+            {t('Import as one composite part')}
+          </label>
+        )}
       </div>
     </div>
   );

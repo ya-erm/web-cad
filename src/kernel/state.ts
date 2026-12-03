@@ -106,6 +106,8 @@ export interface BuildState {
   surfaceOrder: string[];
   /** Parts brought from another Part Studio (Derived): their names and colours there. */
   derived: Map<string, { name: string; color?: string }>;
+  /** Names and body colors from STEP, including the members of closed composites. */
+  imported: Map<string, { name?: string; color?: string }>;
   /** Cosmetic threads of tapped holes (and their copies). */
   threads: Map<string, ThreadState>;
   /** The Hole features' holes (and their copies). */
@@ -131,6 +133,7 @@ export function emptyState(): BuildState {
     partOrder: [],
     surfaceOrder: [],
     derived: new Map(),
+    imported: new Map(),
     threads: new Map(),
     holes: new Map(),
     composites: new Map(),
@@ -151,6 +154,7 @@ export function cloneState(s: BuildState): BuildState {
     partOrder: s.partOrder,
     surfaceOrder: s.surfaceOrder,
     derived: new Map(s.derived),
+    imported: new Map(s.imported),
     threads: new Map(s.threads),
     holes: new Map(s.holes),
     composites: new Map(s.composites),

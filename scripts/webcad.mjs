@@ -34,17 +34,18 @@ Live (the app must be open in a browser tab served by \`npm run dev\` or \`npm r
                                   screenshot of the graphics area (view: iso, top, front, right, fit…); an
                                   assembly's exploded view by name, exploded that far
   export <stl|step|webcad|pdf|svg|dxf> <out> [--drawing "<name>"]
-                                  export the open document; pdf / svg / dxf — a drawing (the active one by default)
+                                  project format follows the output extension (.webcad or .webcad.json)
+                                  pdf / svg / dxf — a drawing (the active one by default)
   call <method> [json args…]      any window.webcad method
 
 ${CLOUD_USAGE}
 
 Headless (no browser):
-  build <ops.json> [--doc in.webcad.json] [--out out.webcad.json] [--stl f.stl] [--step f.step]
+  build <ops.json> [--doc in.webcad] [--out out.webcad] [--stl f.stl] [--step f.step]
         [--pdf f.pdf] [--svg f.svg] [--dxf f.dxf] [--drawing "<name>"] [--lang ru|en] [--name "Doc name"]
-                                  run ops on a document file and print the report; the .webcad.json
-                                  can be imported in the app (Documents → Import); --pdf / --svg / --dxf —
-                                  a drawing of it (the active one, else the first; or --drawing); --lang — the
+                                  .webcad and .webcad.json are supported for --doc and --out. Use [] to convert.
+                                  --pdf / --svg / --dxf export a drawing (active, first, or named with --drawing).
+                                  --lang selects the
                                   language of its title block, section letters, callouts (default: the system's)
 
 Environment: WEBCAD_URL (default http://localhost:5173, then :4173)
@@ -145,11 +146,25 @@ async function headless(args) {
   if (lang === 'ru' || lang === 'en') h.setLang(lang);
   else if (lang !== undefined) throw new Error('--lang ru | en');
   const wasm = resolve(ROOT, 'node_modules/replicad-opencascadejs/dist/replicad_single.wasm');
-  const doc = docPath ? JSON.parse(readFileSync(resolve(docPath), 'utf8')) : h.emptyDocument(name ?? 'Agent model');
+  const doc = docPath ? h.decodeProject(readFileSync(resolve(docPath))) : h.emptyDocument(name ?? 'Agent model');
   const s = await h.openHeadless(doc, wasm);
-  const report = await s.run(Array.isArray(ops) ? ops : ops.ops);
-  if (report.applied) {
-    if (outPath) writeFileSync(resolve(outPath), JSON.stringify(s.doc));
+  const operations = Array.isArray(ops) ? ops : ops.ops;
+  const report = await s.run(operations);
+  if (report.applied || (report.ok && operations.length === 0)) {
+    if (outPath) {
+      let output;
+      if (h.projectExtension(outPath) === h.ARCHIVE_EXT) {
+        let preview;
+        if (s.doc.thumbnail?.startsWith('data:image/') && !s.doc.thumbnail.startsWith('data:image/webp;base64,')) {
+          const { default: sharp } = await import('sharp');
+          preview = await sharp(Buffer.from(s.doc.thumbnail.split(',')[1], 'base64')).webp({ quality: 90 }).toBuffer();
+        }
+        output = h.archiveProject(s.doc, preview);
+      } else {
+        output = JSON.stringify(s.doc);
+      }
+      writeFileSync(resolve(outPath), output);
+    }
     if (stl) writeFileSync(resolve(stl), await s.exportStl());
     if (step) writeFileSync(resolve(step), await s.exportStep());
     for (const [format, file] of Object.entries(sheets)) if (file) writeFileSync(resolve(file), await s.exportDrawing(format, drawing));
@@ -224,7 +239,8 @@ async function main() {
     case 'export': {
       const drawing = flag(args, '--drawing');
       if (!args[0] || !args[1]) throw new Error('export <stl|step|webcad|pdf|svg|dxf> <out> [--drawing "<name>"]');
-      const r = await call('export', args[0], ...(drawing !== undefined ? [drawing] : []));
+      const format = args[0] === 'webcad' && /\.webcad$/i.test(args[1]) ? 'webcad-archive' : args[0];
+      const r = await call('export', format, ...(drawing !== undefined ? [drawing] : []));
       writeFileSync(resolve(args[1]), Buffer.from(r.base64, 'base64'));
       return out(`saved ${resolve(args[1])} (${r.mime})`);
     }

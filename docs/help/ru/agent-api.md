@@ -25,10 +25,12 @@ npm run agent -- status                 # открытые вкладки WebCAD
 npm run agent -- create "Пластина"      # новый документ во вкладке
 npm run agent -- run '[{"op":"sketch","shapes":[{"type":"rect","center":true,"w":40,"h":30}]},{"op":"extrude","depth":10}]'
 npm run agent -- shot plate.png iso     # снимок графической области
-npm run agent -- build ops.json --out model.webcad.json --stl model.stl   # без браузера
+npm run agent -- build ops.json --out model.webcad --stl model.stl        # без браузера
 npm run agent -- run '[{"op":"drawing","of":"Part Studio 1"}]'           # чертёж со стандартными видами
 npm run agent -- export pdf plate.pdf   # чертёж в PDF
 ```
+
+`build --doc` читает `.webcad` и `.webcad.json`. Для `build --out` и `export webcad` укажите расширение нужного формата. Пустой список операций `[]` позволяет преобразовать файл проекта.
 
 На открытой странице те же методы доступны в консоли как `window.webcad`.
 

@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { ConfigurationFields } from '../ui/ConfigurationFields';
 import type { AssemblyInstance, AssemblyTab, CadDocument, PartStudioTab, SelRef, Vec3 } from '../core/types';
 import type { PartMesh } from '../kernel/protocol';
-import { activeAssembly, hiddenIn, useDoc, withAssembly } from '../store/docStore';
+import { activeAssembly, hiddenIn, setInstanceHidden, useDoc, withAssembly } from '../store/docStore';
 import { sameRef, useEditor } from '../store/editorStore';
 import { uid } from '../core/ids';
 import { LENGTH_FACTOR, formatNumber } from '../core/expr';
@@ -82,13 +82,6 @@ function updateInstances(ids: string[], fn: (i: AssemblyInstance) => void, key?:
     key,
     lead,
   );
-}
-
-function toggleInstanceVisibility(id: string) {
-  useDoc.getState().update((d) => withAssembly(d, (a) => {
-    const instance = a.instances.find((i) => i.id === id);
-    if (instance) instance.hidden = !instance.hidden;
-  }), { view: true });
 }
 
 export function deleteInstances(ids: string[]) {
@@ -368,7 +361,7 @@ export function InstanceList() {
             },
           },
           { label: inst.fixed ? t('Unfix') : t('Fix instance'), icon: 'lock', action: () => updateInstances([inst.id], (i) => void (i.fixed = !inst.fixed)) },
-          { label: inst.hidden ? t('Show') : t('Hide'), icon: inst.hidden ? 'eye' : 'eyeOff', action: () => toggleInstanceVisibility(inst.id) },
+          { label: inst.hidden ? t('Show') : t('Hide'), icon: inst.hidden ? 'eye' : 'eyeOff', action: () => setInstanceHidden(inst.id, !inst.hidden) },
           {
             label: inst.assemblyId ? t('Open sub-assembly') : t('Edit source Part Studio'),
             icon: inst.assemblyId ? 'assembly' : 'partStudio',
@@ -477,7 +470,7 @@ export function InstanceList() {
                   className={'eye' + (inst.hidden ? ' off' : '')}
                   onClick={(e) => {
                     e.stopPropagation();
-                    toggleInstanceVisibility(inst.id);
+                    setInstanceHidden(inst.id, !inst.hidden);
                   }}
                 >
                   <Icon name={inst.hidden ? 'eyeOff' : 'eye'} size={14} />

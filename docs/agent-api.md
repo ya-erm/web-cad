@@ -10,9 +10,9 @@
 | --- | --- | --- |
 | **CLI, живой режим** | приложение открыто во вкладке браузера (`npm run dev` / `npm run serve`) — пользователь видит изменения | `npm run agent -- run ops.json` |
 | **`window.webcad`** | есть доступ к странице (консоль, browser automation) | `await webcad.run([...])` |
-| **CLI, headless** | без браузера: проверить модель, получить STEP/STL или файл документа | `npm run agent -- build ops.json --out m.webcad.json --stl m.stl` |
+| **CLI, headless** | без браузера: проверить модель, получить STEP/STL или файл документа | `npm run agent -- build ops.json --out m.webcad --stl m.stl` |
 
-Файл `.webcad.json` импортируется в приложении: «Документы → Импорт».
+Файлы `.webcad` и `.webcad.json` открываются через **Документы → Импорт проекта**.
 
 ## Быстрый старт
 
@@ -50,9 +50,11 @@ shot <out.png> [view] [--exploded "<имя>"] [--amount 0…1]
 export <stl|step|webcad|pdf|svg|dxf> <out> [--drawing "<имя>"]
                           pdf / svg / dxf — чертёж (активный, иначе первый)
 call <method> [json args…]
-build <ops.json> [--doc in.webcad.json] [--out out.webcad.json] [--stl f] [--step f]
+build <ops.json> [--doc in.webcad] [--out out.webcad] [--stl f] [--step f]
       [--pdf f] [--svg f] [--dxf f] [--drawing "<имя>"] [--lang ru|en] [--name n]
 ```
+
+`build --doc` читает оба формата проектов. Для `build --out` и `export webcad` формат выбирается расширением выходного файла. `build '[]' --doc in.webcad.json --out out.webcad` преобразует проект без изменения модели.
 
 `run` применяет все операции **одним шагом отмены**. По умолчанию он атомарный: если какая-то
 операция не разобрана (ошибка запроса, нет фичи) или фича не построилась ядром, документ не
@@ -533,7 +535,7 @@ npm run agent -- export pdf /tmp/plate.pdf     # активный чертёж; 
 `run(ops, {atomic})`, `query(q)`, `measure(q)`, `animate(q)`, `feature(name)`, `undo()`, `redo()`, `cancelEdit()`,
 `view(name)`, `section({plane, offset?, flip?} | null)` (сечение по top / front / right),
 `screenshot({view, exploded?, amount?})` (PNG data URL; `exploded` — разнесённый вид открытой сборки по имени),
-`export(format, drawing?)` (`{fileName, mime, base64}`; `pdf` / `svg` / `dxf` — чертёж), `versions()`, `help()`.
+`export(format, drawing?)` возвращает `{fileName, mime, base64}`. Формат `webcad-archive` записывает `.webcad`, `webcad` — `.webcad.json`. Для чертежей доступны `pdf`, `svg` и `dxf`. Также доступны `versions()` и `help()`.
 Из CLI: `npm run agent -- call section '{"plane":"front","offset":5}'`.
 
 Если в приложении открыт диалог фичи или эскиз, изменения отклоняются: завершите правку или

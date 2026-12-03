@@ -1,6 +1,5 @@
 // Headless agent API for Node: runs ops with the OpenCascade kernel in-process (no browser),
-// e.g. from scripts/webcad.mjs or tests. Documents are plain CadDocument JSON (.webcad.json),
-// the same format the app imports / exports.
+// e.g. from scripts/webcad.mjs or tests. Both project file formats decode to the same CadDocument.
 
 import { setOC } from 'replicad';
 import opencascade from 'replicad-opencascadejs';
@@ -289,5 +288,6 @@ export async function openHeadless(doc: CadDocument, wasmPath: string): Promise<
 }
 
 export { runOps };
+export { archiveProject, decodeProject, projectExtension, ARCHIVE_EXT } from '../core/projectFile';
 // the language of the sheets drawn (title block, section letters, callouts): the app's own choice
 export { setLang } from '../i18n';

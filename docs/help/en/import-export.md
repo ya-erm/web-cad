@@ -14,11 +14,11 @@ width: 460
 3. In the **Export parts** dialog (the **Parts** tab), choose the **Format**, **Resolution** (for mesh formats), and **Units**. They are remembered for the next export.
 4. Click **Export**; the browser downloads the file.
 
-The **WebCAD project** tab of the same dialog saves the whole document instead of geometry. See [Project files](documents#project-files).
+The **WebCAD project** tab saves the whole document as `.webcad` or `.webcad.json`. See [Project files](documents#project-files).
 
 | Format | What is saved |
 |---|---|
-| **STEP (.step)** | Exact solid geometry (B-rep). Suitable for exchange with other CAD systems. |
+| **STEP (.step)** | Exact geometry (B-rep), placements, names, and body and face colors. |
 | **STL binary (.stl)**, **STL ASCII (.stl)** | A triangle mesh for 3D printing. |
 | **OBJ (.obj)** | A triangle mesh with normals; each part is a separate object. |
 | **3MF (.3mf)** | A mesh with part colors and units, for 3D printing. |
@@ -51,6 +51,6 @@ Drawing sheets are exported to **PDF**, **SVG**, and **DXF** with the **Export**
 ## Import {#import}
 
 - **STEP** and **STL** files are imported into a Part Studio with the [Import](import) feature. Imported bodies become parts and can be used in subsequent features.
-- A whole WebCAD project (`.webcad.json`) is opened with the **Import project** button on the documents page. See [Documents and tabs](documents#project-files).
+- Use **Import project** on the documents page to open `.webcad` or `.webcad.json`. See [Documents and tabs](documents#project-files).
 
 > **Limitation.** Other formats (IGES, Parasolid, native formats of other CAD systems) are not supported yet.

@@ -7,7 +7,8 @@ import type { MeasureResult } from '../kernel/protocol';
 import { formatNumber, LENGTH_FACTOR } from '../core/expr';
 import { download, exportAssembly, exportParts, safeName, type ExportKind } from './exporting';
 import { useAssembly } from '../assembly/sources';
-import { exportProjectText } from '../store/folderStore';
+import { exportProjectFile } from '../store/folderStore';
+import { ARCHIVE_EXT, JSON_EXT, PROJECT_MIME } from '../core/projectFile';
 import { useVersions } from '../store/versions';
 import { contentHash, versionOfContent, withVersionName } from '../core/versions';
 import { Icon, type IconName } from './icons';
@@ -273,18 +274,27 @@ export function ExportDialog() {
   const [busy, setBusy] = useState(false);
   // the "WebCAD project" tab, chosen for this opening of the dialog only: it opens on the geometry
   const [projectFor, setProjectFor] = useState<object | null>(null);
-  if (!open || (!studio && !asm) || !doc) return null;
+  const [projectFormat, setProjectFormat] = useState<typeof ARCHIVE_EXT | typeof JSON_EXT>(ARCHIVE_EXT);
+  if (!open || !doc) return null;
   const close = () => useEditor.setState({ exportOpen: null });
   // an assembly exports its instances (the selected ones, else the shown ones) where they stand
   const instances = asm ? asm.instances.filter((i) => (open.partIds.length ? open.partIds.includes(i.id) : !i.hidden)) : [];
   const parts = asm ? instances : (build?.parts ?? []).filter((p) => (open.partIds.length ? open.partIds.includes(p.id) : !p.hidden));
   // the whole document for WebCAD (tabs, feature history), not geometry for other programs
-  const project = projectFor === open;
+  const project = projectFor === open || (!studio && !asm);
   const run = async () => {
     if (project) {
-      // with its versions and its picture
-      download(await exportProjectText(doc), `${safeName(doc.name)}.webcad.json`, 'application/json');
-      return close();
+      setBusy(true);
+      try {
+        const name = `${safeName(doc.name)}${projectFormat}`;
+        download(await exportProjectFile(doc, name), name, projectFormat === ARCHIVE_EXT ? PROJECT_MIME : 'application/json');
+        close();
+      } catch (e) {
+        useEditor.getState().showToast(String((e as Error).message ?? e), 'error');
+      } finally {
+        setBusy(false);
+      }
+      return;
     }
     try {
       localStorage.setItem(EXPORT_PREFS, JSON.stringify({ kind, res, unit }));
@@ -320,19 +330,24 @@ export function ExportDialog() {
         </div>
         <div className="modal-body">
           {/* what goes out: geometry for other programs or the document itself for WebCAD */}
-          <div className="segmented export-what">
+          {(studio || asm) && <div className="segmented export-what">
             <button className={project ? '' : 'on'} onClick={() => setProjectFor(null)}>
               <Icon name={asm ? 'assembly' : 'partItem'} size={16} /> {asm ? t('Assembly') : t('Parts')}
             </button>
             <button className={project ? 'on' : ''} onClick={() => setProjectFor(open)}>
               <Icon name="document" size={16} /> {t('WebCAD project')}
             </button>
-          </div>
+          </div>}
           {project ? (
             <>
               <div className="fd-row">
                 <label>{t('Format')}</label>
-                <div className="fd-control export-format">{t('WebCAD project (.webcad.json)')}</div>
+                <div className="fd-control">
+                  <select value={projectFormat} onChange={(e) => setProjectFormat(e.target.value as typeof projectFormat)}>
+                    <option value={ARCHIVE_EXT}>{t('WebCAD project (.webcad)')}</option>
+                    <option value={JSON_EXT}>{t('WebCAD project (.webcad.json)')}</option>
+                  </select>
+                </div>
               </div>
               <div className="fd-hint">{t('The whole document — every tab with its feature history — to open again in WebCAD (Import project).')}</div>
             </>

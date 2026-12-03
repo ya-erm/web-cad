@@ -259,8 +259,8 @@ async function run() {
     if (mySeq !== seq) return;
     studioOrder.set(studio.id, res.partOrder);
     // Assign palette colours for parts that were new in this build.
-    for (const p of res.parts) if (!studio.parts[p.id]?.color && !p.derived) p.color = partColorFor(studio, p.id, res.partOrder);
-    if (res.preview) for (const p of res.preview.parts) if (!studio.parts[p.id]?.color && !p.derived) p.color = partColorFor(studio, p.id, res.partOrder);
+    for (const p of res.parts) if (!studio.parts[p.id]?.color && !p.derived && !p.importedColor) p.color = partColorFor(studio, p.id, res.partOrder);
+    if (res.preview) for (const p of res.preview.parts) if (!studio.parts[p.id]?.color && !p.derived && !p.importedColor) p.color = partColorFor(studio, p.id, res.partOrder);
     useEditor.setState({ build: res, building: false, loadingPreview: null, buildProgress: null });
     if (!ed) void saveBuildPreview(doc, res);
     rebuilt({ ok: true });

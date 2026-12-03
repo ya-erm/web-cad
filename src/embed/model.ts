@@ -1,11 +1,11 @@
 // The document the embedded viewer shows for a file: a STEP or STL file — a Part Studio of one Import feature (as
-// importing it into a new document would make), a project file (.webcad.json) — its document as it is. The document
+// importing it into a new document would make), a project file (.webcad or .webcad.json) — its document as it is. The document
 // stays in memory: it is never saved.
 
 import type { CadDocument, DocTab, LengthUnit, ProjectVersion } from '../core/types';
 import { uid } from '../core/ids';
 import { newDocument } from '../store/docStore';
-import { readProject } from '../store/folderStore';
+import { decodeProject, readProject } from '../core/projectFile';
 import { t } from '../i18n';
 import type { EmbedFile } from './protocol';
 import { EmbedError } from './session';
@@ -30,7 +30,7 @@ export function openingTab(doc: Pick<CadDocument, 'tabs' | 'activeTab'>): DocTab
 /** A file's name without its extension and characters that are not shown (a fallback when nothing is left). */
 export function modelTitle(fileName: string): string {
   const shown = [...fileName].filter((c) => c >= ' ' && c !== '\u007f').join('');
-  const s = shown.replace(/\.(webcad\.json|json|step|stp|stl)$/i, '').trim();
+  const s = shown.replace(/\.(webcad(?:\.json)?|json|step|stp|stl)$/i, '').trim();
   return s || 'Model';
 }
 
@@ -105,7 +105,7 @@ function wellFormed(doc: CadDocument): boolean {
 function projectModel(bytes: Uint8Array, title: string): ViewModel {
   let read: ReturnType<typeof readProject>;
   try {
-    read = readProject(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), title);
+    read = readProject(decodeProject(bytes), title);
   } catch {
     throw invalid('The file is not a WebCAD project');
   }

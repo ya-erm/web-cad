@@ -660,6 +660,8 @@ export interface ImportParams {
   format: 'step' | 'stl';
   /** base64 encoded file content */
   data: string;
+  /** Group a STEP file's bodies as one closed composite part. */
+  composite?: boolean;
   /**
    * An STL's faces recognised — planes, cylinders, cones, spheres built as such instead of its triangles (on unless
    * false).
@@ -1224,7 +1226,7 @@ export interface DocumentVersion {
 }
 
 /**
- * A version as the project file (.webcad.json) keeps it — its name and content (the history stays in the browser).
+ * A named version as a project file keeps it, with its name and content.
  * Or a workspace (branch) the document is not in (`kind: 'workspace'`, its id and the version it came from): the
  * file has these apart, in `workspaces`.
  */

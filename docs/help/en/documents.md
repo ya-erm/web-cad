@@ -30,7 +30,7 @@ Previews are optional local cache data, separate from the project file. If a pre
 | Rename | **Rename** in the document menu; `Enter` saves, `Esc` cancels. In an open document, you can change the name directly in the top bar. |
 | Duplicate | **Duplicate** in the document menu. |
 | Move to trash | **Move to trash** in the document menu. The document leaves the list and can be restored — right away too, with **Restore** in the notice in the middle of the header (it closes with its cross or by itself after a few seconds). |
-| Import project | The **Import project** button opens a `.webcad.json` file as a new document. |
+| Import project | The **Import project** button opens a `.webcad` or `.webcad.json` file as a new document. |
 | Folder on this computer | Documents as files of a folder, saved by themselves (Chrome, Edge), see [below](#folder). |
 | Language | The **RU \| EN** switch on the right of the header; the choice is kept in the browser and the page reloads. Until you choose, WebCAD takes the language from the browser's languages (Russian or English; any other gives English). |
 
@@ -98,16 +98,18 @@ Reorder tabs by dragging in the bottom strip or in **All tabs**. With a mouse, d
 
 You can save the whole document (all tabs, feature history, settings, [versions](versions#file), its card's picture) to a file and open it in another browser or on another computer:
 
-1. In the open document, click **Export** at the top right, choose the **WebCAD project** tab at the top of the dialog, and click **Export**. A `<name>.webcad.json` file downloads.
+1. In the open document, click **Export** at the top right, choose the **WebCAD project** tab, select `.webcad` or `.webcad.json`, and click **Export**.
 2. On the **Documents** page, click **Import project** and select that file.
 
 > **Tip.** Project files are an easy way to make a backup: local documents are stored in this browser, see [Offline use and storage](offline). To have the files kept up to date by themselves, work in a [folder on your computer](#folder).
+A `.webcad` ZIP archive contains a JSON project description, a WebP preview when available, and source geometry files such as STEP or STL. Identical attachments are stored once, even when several features or saved versions refer to them. The `.webcad.json` format keeps this data in one JSON file.
+
 
 Exporting geometry to STEP, STL, and other formats is described in [Import and export](import-export).
 
 ## Folder on this computer {#folder}
 
-In Chrome and Edge, WebCAD can work right in a folder on your computer: its documents are project files `*.webcad.json` that are saved automatically. Such a folder is easy to copy, back up, keep in Git or in a cloud folder (Dropbox, Google Drive and the like).
+In Chrome and Edge, WebCAD can work right in a folder on your computer. New projects are saved as `.webcad`. An existing linked file is updated in its own `.webcad` or `.webcad.json` format.
 
 1. On the documents page, click **Folder on this computer** at the left, then **Choose folder…**, and let the browser view and edit the files in it.
 2. The cards show the WebCAD files of the folder with pictures of their models: a project file keeps its card's picture, so it shows even before the document has been opened in this browser. Click a card to open the document.
@@ -117,7 +119,7 @@ You can add several folders: they are listed at the left under **Folders on this
 
 ### Subfolders {#subfolders}
 
-A folder can have subfolders nested to any depth — WebCAD finds `*.webcad.json` files at every level (up to 16). Hidden folders (`.git`, `.vscode` and the like) and `node_modules` are not looked into.
+WebCAD finds `.webcad` and `.webcad.json` files in subfolders up to 16 levels deep. Hidden folders (`.git`, `.vscode` and the like) and `node_modules` are not looked into.
 
 - At the left, each folder shows its tree: an arrow opens and closes a branch, a click on a name opens that subfolder. The open branches are remembered. Long names are shortened with an ellipsis while folder icons keep the same size.
 - An open subfolder shows the way to it at the top (**Folder › Parts › Fasteners**): a click on any step goes back to that level. Below are the subfolders as tiles with the number of documents in each (nested ones included) and the cards of the documents of this level. A click on a tile opens the subfolder.

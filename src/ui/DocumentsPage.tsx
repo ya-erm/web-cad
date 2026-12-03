@@ -9,7 +9,7 @@ import {
   moveFolderDir,
   moveFolderDoc,
   openFolderFile,
-  readProject,
+  readProjectFile,
   refreshFolder,
   removeFolder,
   renameFolderDoc,
@@ -263,7 +263,7 @@ function FolderIntro({ onAdded }: { onAdded: (id: string) => void }) {
       <h3>{t('Work in a folder on this computer')}</h3>
       <div className="folder-hint">
         {t(
-          'Choose a folder: its WebCAD documents are files (*.webcad.json) that you can copy, back up or keep in Git or a cloud folder. Changes are saved to the files as you work. You can add several folders.',
+          'Choose a folder to open and save .webcad and .webcad.json projects on this computer. Changes are saved to the files as you work. You can add several folders.',
         )}
       </div>
       <div style={{ marginTop: 16 }}>
@@ -1057,13 +1057,13 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           <input
             ref={fileRef}
             type="file"
-            accept=".json,.webcad.json"
+            accept=".webcad,.webcad.json,.json"
             style={{ display: 'none' }}
             onChange={async (e) => {
               const f = e.target.files?.[0];
               if (!f) return;
               try {
-                const { doc, versions, thumbnail } = readProject(JSON.parse(await f.text()), f.name.replace(/(\.webcad)?\.json$/i, ''));
+                const { doc, versions, thumbnail } = await readProjectFile(f);
                 // a copy: its versions come as copies too (its Derived features that use them — with them); its picture
                 const copies = copiedVersionIds(versions);
                 const id = await importDocument(withCopiedVersions(doc, copies), thumbnail);

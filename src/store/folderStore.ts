@@ -4,11 +4,13 @@
 // wins. Several folders can be added; subfolders are made, renamed and moved, files are moved between them.
 
 import { create } from 'zustand';
-import type { CadDocument, ProjectVersion } from '../core/types';
+import type { CadDocument } from '../core/types';
 import { docId } from '../core/ids';
+import { ARCHIVE_EXT, archiveProject, decodeProject, projectData, projectExtension, projectPreview, projectText, projectTitle, readProject } from '../core/projectFile';
+import { renameVersionSources } from '../core/derived';
 import * as db from './persistence';
 import { useDoc } from './docStore';
-import { fileVersions, importVersions, useVersions } from './versions';
+import { fileVersions, importVersions, useVersions, withCopiedVersions } from './versions';
 import { useEditor } from './editorStore';
 import { getEngine } from '../viewport/engineRef';
 import { t } from '../i18n';
@@ -30,7 +32,7 @@ import {
   movedPath,
   moveSubfolder,
   pickFolder,
-  readFolderFile,
+  openFolderEntry,
   removeFolderEntry,
   sameStamp,
   savedFileLink,
@@ -77,48 +79,62 @@ export const useFolder = create<FolderState>(() => ({ folders: [], links: {}, wr
 const folderOf = (id: string) => useFolder.getState().folders.find((f) => f.id === id);
 const setFolder = (id: string, patch: Partial<Folder>) => useFolder.setState((s) => ({ folders: s.folders.map((f) => (f.id === id ? { ...f, ...patch } : f)) }));
 
-/**
- * The text of a project file: the document as JSON (indented, so that it reads and compares well), with its
- * versions (`versions`, oldest first; the history stays in the browser), the workspaces it is not in
- * (`workspaces`: the ones `versions` has with `kind: 'workspace'`) and its card's picture (`thumbnail`, last: a
- * folder shows it before the file is opened in the browser).
- */
-export function projectText(doc: CadDocument, versions: ProjectVersion[] = [], thumbnail?: string): string {
-  const named = versions.filter((v) => v.kind !== 'workspace');
-  const workspaces = versions.flatMap(({ kind, ...w }) => (kind === 'workspace' ? [w] : []));
-  return JSON.stringify({ ...doc, ...(named.length ? { versions: named } : {}), ...(workspaces.length ? { workspaces } : {}), ...(thumbnail ? { thumbnail } : {}) }, null, 1);
+export { projectText, readProject };
+
+async function encodeFile(name: string, doc: CadDocument, versions: Awaited<ReturnType<typeof fileVersions>>, thumbnail?: string) {
+  if (projectExtension(name) !== ARCHIVE_EXT) return projectText(doc, versions, thumbnail);
+  let preview: Uint8Array | undefined;
+  if (thumbnail && !thumbnail.startsWith('data:image/webp;base64,')) {
+    const image = await createImageBitmap(await (await fetch(thumbnail)).blob());
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext('2d')!.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+      if (blob?.type !== 'image/webp') throw new Error('Could not encode the project preview as WebP');
+      preview = new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      image.close();
+    }
+  }
+  return archiveProject(projectData(doc, versions, thumbnail), preview);
 }
 
-/**
- * A document, its versions (and workspaces: `kind: 'workspace'`) and its card's picture from a project file
- * (already parsed JSON); throws on anything else.
- */
-export function readProject(raw: unknown, title: string): { doc: CadDocument; versions: ProjectVersion[]; thumbnail?: string } {
-  const { versions, workspaces, thumbnail, ...doc } = (raw ?? {}) as CadDocument & { versions?: ProjectVersion[]; workspaces?: ProjectVersion[]; thumbnail?: unknown };
-  if (!raw || typeof raw !== 'object' || !Array.isArray(doc.tabs) || !doc.units) throw new Error('Invalid project file');
-  const now = Date.now();
+async function fileContent(doc: CadDocument, name: string) {
+  return encodeFile(name, doc, await fileVersions(doc.id), await db.getThumbnail(doc.id));
+}
+
+export async function readProjectFile(file: File, title = projectTitle(file.name)) {
+  return readProject(decodeProject(new Uint8Array(await file.arrayBuffer())), title);
+}
+
+/** A linked copy can be reopened before it has saved its own document and version IDs back to disk. */
+function projectForLinkedDocument(project: ReturnType<typeof readProject>, id: string) {
+  if (project.doc.id === id) return project;
+  const copies = new Map(project.versions.filter((v) => v?.id && v.kind !== 'workspace').map((v) => [v.id, `${id}:${v.id}`]));
   return {
-    doc: { ...doc, id: typeof doc.id === 'string' && doc.id ? doc.id : docId(), name: doc.name || title, created: doc.created ?? now, modified: doc.modified ?? now, version: 1 },
-    versions: [...(Array.isArray(versions) ? versions : []), ...(Array.isArray(workspaces) ? workspaces.map((w) => ({ ...w, kind: 'workspace' as const })) : [])],
-    ...(typeof thumbnail === 'string' && thumbnail.startsWith('data:image/') ? { thumbnail } : {}),
+    ...project,
+    doc: { ...withCopiedVersions(project.doc, copies), id },
+    versions: project.versions.map((v) => v && Array.isArray(v.tabs) ? {
+      ...v,
+      id: v.kind === 'workspace' ? v.id : (copies.get(v.id) ?? v.id),
+      tabs: renameVersionSources(v.tabs, copies),
+      ...(v.base ? { base: copies.get(v.base) ?? v.base } : {}),
+    } : v),
   };
-}
-
-/** A document's project file text as the browser has it: with its versions and its card's picture. */
-async function fileText(doc: CadDocument): Promise<string> {
-  return projectText(doc, await fileVersions(doc.id), await db.getThumbnail(doc.id));
 }
 
 /**
  * The open document's project file (to export): with its versions and its picture — made now from the graphics
  * area when it shows the document's model (a Part Studio, an assembly), else the one it has.
  */
-export async function exportProjectText(doc: CadDocument): Promise<string> {
+export async function exportProjectFile(doc: CadDocument, name: string) {
   const open = useDoc.getState().doc;
   const shows = open?.id === doc.id && open.tabs.find((x) => x.id === open.activeTab)?.type !== 'drawing';
-  const fresh = shows && !useDoc.getState().readOnly ? getEngine()?.thumbnail() : '';
+  const fresh = shows && !useDoc.getState().readOnly && !useEditor.getState().building ? getEngine()?.thumbnail() : '';
   if (fresh) await db.saveThumbnail(doc.id, fresh);
-  return fileText(doc);
+  return fileContent(doc, name);
 }
 
 /** The pictures of a folder's files by `path|modified|size` (a file read again only when it changed). */
@@ -140,7 +156,8 @@ async function withThumbnails(dir: FileSystemDirectoryHandle, files: FolderFile[
   const read = async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
       try {
-        fileThumbs.set(thumbKey(f), readProject(JSON.parse(await readFolderFile(dir, f.name)), f.title).thumbnail ?? null);
+        const file = await openFolderEntry(dir, f.name);
+        fileThumbs.set(thumbKey(f), projectPreview(new Uint8Array(await file.arrayBuffer())) ?? null);
       } catch {
         fileThumbs.set(thumbKey(f), null);
       }
@@ -190,14 +207,19 @@ export async function checkLinked() {
     if (!was) return void stamps.set(doc.id, now);
     const busy = () => useDoc.getState().saving || !!useEditor.getState().editing || useDoc.getState().doc !== doc || useFolder.getState().links[doc.id] !== l;
     if (sameStamp(was, now) || busy()) return;
-    const { doc: fromFile, versions } = readProject(JSON.parse(await readFolderFile(f.dir, l.name)), doc.name);
+    const project = await readProjectFile(await openFolderEntry(f.dir, l.name), doc.name);
+    const { doc: fromFile, versions, thumbnail } = projectForLinkedDocument(project, doc.id);
     // edited meanwhile: the next check
     if (busy()) return;
     stamps.set(doc.id, now);
-    if (sameContent(fromFile, doc)) return;
+    if (sameContent(fromFile, doc)) {
+      await importVersions(doc.id, versions, true);
+      if (thumbnail) await db.saveThumbnail(doc.id, thumbnail);
+      return;
+    }
     // the tab open stays open if the file still has it
     const next = { ...fromFile, id: doc.id, activeTab: fromFile.tabs.some((x) => x.id === doc.activeTab) ? doc.activeTab : fromFile.activeTab };
-    await db.saveDocument(next);
+    await db.saveDocument(next, thumbnail);
     await importVersions(doc.id, versions, true);
     await useDoc.getState().openDocument(doc.id);
     useEditor.getState().showToast(t('The file was changed by another program: the document is read again'), 'info');
@@ -382,17 +404,17 @@ async function writeLinkedFile(doc: CadDocument, folderId: string) {
     const dir = dirOf(l.name);
     let kept = '';
     if (was && now && !sameStamp(was, now)) {
-      kept = freeFileName(`${l.title ?? doc.name} (${t('changed outside')})`, namesIn(f, dir));
-      await writeFolderFile(f.dir, joinPath(dir, kept), await readFolderFile(f.dir, l.name));
+      kept = freeFileName(`${l.title ?? doc.name} (${t('changed outside')})`, namesIn(f, dir), projectExtension(l.name));
+      await writeFolderFile(f.dir, joinPath(dir, kept), await openFolderEntry(f.dir, l.name));
     }
     let name = l.name;
     if (l.title !== doc.name) {
       if (l.title !== undefined)
-        name = await moveFolderFile(f.dir, l.name, joinPath(dir, freeFileName(doc.name, namesIn(f, dir).filter((n) => n !== baseOf(l.name)))));
+        name = await moveFolderFile(f.dir, l.name, joinPath(dir, freeFileName(doc.name, namesIn(f, dir).filter((n) => n !== baseOf(l.name)), projectExtension(l.name))));
       await link(doc.id, { ...l, name, title: doc.name });
     }
     const thumbnail = await db.getThumbnail(doc.id);
-    await writeFolderFile(f.dir, name, projectText(doc, await fileVersions(doc.id), thumbnail));
+    await writeFolderFile(f.dir, name, await encodeFile(name, doc, await fileVersions(doc.id), thumbnail));
     writtenThumbs.set(doc.id, thumbnail);
     await remember(doc.id, f.dir, name);
     if (kept) useEditor.getState().showToast(`${t('Another program changed the file at the same time: its version is kept as')} «${kept}»`, 'info');
@@ -441,15 +463,16 @@ export async function renameFolderDoc(folderId: string, name: string, title: str
   title = title.trim();
   if (!f?.access || !title) return;
   const docId = linkedTo(folderId, name);
-  const { doc: fromFile, versions, thumbnail } = readProject(JSON.parse(await readFolderFile(f.dir, name)), title);
+  const project = await readProjectFile(await openFolderEntry(f.dir, name), title);
+  const { doc: fromFile, versions, thumbnail } = projectForLinkedDocument(project, docId ?? project.doc.id);
   const local = docId ? await db.loadDocument(docId) : undefined;
   const file = f.files.find((x) => x.name === name);
   const doc = { ...(local && file && local.modified > file.modified ? local : fromFile), name: title };
   const dir = dirOf(name);
-  const to = await moveFolderFile(f.dir, name, joinPath(dir, freeFileName(title, namesIn(f, dir).filter((n) => n !== baseOf(name)))));
+  const to = await moveFolderFile(f.dir, name, joinPath(dir, freeFileName(title, namesIn(f, dir).filter((n) => n !== baseOf(name)), projectExtension(name))));
   // its versions and picture: the browser's (with the file's versions), or the file's own when it is not open here
   if (docId) await importVersions(docId, versions, true);
-  await writeFolderFile(f.dir, to, docId ? await fileText({ ...doc, id: docId }) : projectText(doc, versions, thumbnail));
+  await writeFolderFile(f.dir, to, docId ? await fileContent({ ...doc, id: docId }, to) : await encodeFile(to, doc, versions, thumbnail));
   if (docId) {
     await link(docId, { folder: folderId, name: to, title });
     await remember(docId, f.dir, to);
@@ -467,24 +490,25 @@ export async function openFolderFile(folderId: string, name: string): Promise<st
   if (!f) throw new Error('No folder');
   const { links } = useFolder.getState();
   const file = f.files.find((x) => x.name === name);
-  const { doc: fromFile, versions, thumbnail } = readProject(JSON.parse(await readFolderFile(f.dir, name)), baseOf(name).replace(/\.webcad\.json$/i, ''));
+  const project = await readProjectFile(await openFolderEntry(f.dir, name), projectTitle(baseOf(name)));
   const linkedId = linkedTo(folderId, name);
   const local = linkedId ? await db.loadDocument(linkedId) : undefined;
+  const taken = !linkedId && (!!(await db.loadDocument(project.doc.id)) || links[project.doc.id] !== undefined);
+  const id = linkedId ?? (taken ? docId() : project.doc.id);
+  const { doc: fromFile, versions, thumbnail } = projectForLinkedDocument(project, id);
   let doc: CadDocument;
   if (local && file && local.modified > file.modified + 1000) {
     // changed here while the folder could not be written: the browser's copy goes to the file (versions of both)
     doc = local;
     await importVersions(doc.id, versions, true);
-    await writeFolderFile(f.dir, name, await fileText(doc));
+    await writeFolderFile(f.dir, name, await fileContent(doc, name));
   } else {
     // the file is the main copy. Not linked yet: a document with its id that is already in the browser (of another
     // file, or the browser's own) is not overwritten — this one gets a new id
-    const taken = !linkedId && (!!(await db.loadDocument(fromFile.id)) || links[fromFile.id] !== undefined);
-    doc = { ...fromFile, id: linkedId ?? (taken ? docId() : fromFile.id) };
+    doc = fromFile;
     // the file's picture, until the document makes its own here
     await db.saveDocument(doc, (await db.getThumbnail(doc.id)) ? undefined : thumbnail);
-    // its versions: the file's own document keeps their ids, a new one gets copies
-    await importVersions(doc.id, versions, doc.id === fromFile.id || doc.id === linkedId);
+    await importVersions(doc.id, versions, true);
   }
   // a document of a folder is never in the browser's trash
   if (useDoc.getState().docs.find((d) => d.id === doc.id)?.trashed) await db.setTrashed(doc.id, null);
@@ -505,8 +529,8 @@ export async function saveToFolder(docId: string, folderId: string, dir = ''): P
   const f = folderOf(folderId);
   const doc = await db.loadDocument(docId);
   if (!f?.access || !doc) return null;
-  const name = joinPath(dir, freeFileName(doc.name, namesIn(f, dir)));
-  await writeFolderFile(f.dir, name, await fileText(doc));
+  const name = joinPath(dir, freeFileName(doc.name, namesIn(f, dir), ARCHIVE_EXT));
+  await writeFolderFile(f.dir, name, await fileContent(doc, name));
   await link(doc.id, { folder: folderId, name, title: doc.name });
   await db.changeLibrary({ kind: 'document', id: doc.id, folderId: '' });
   await remember(doc.id, f.dir, name);
@@ -572,7 +596,7 @@ export async function moveFolderDoc(folderId: string, name: string, toFolderId: 
   if (!f?.access || !g?.access) return name;
   if (toFolderId === folderId && dirOf(name) === toDir) return name;
   const file = f.files.find((x) => x.name === name);
-  const to = await moveFolderFile(f.dir, name, joinPath(toDir, freeFileName(file?.title ?? baseOf(name).replace(/\.webcad\.json$/i, ''), namesIn(g, toDir))), g.dir);
+  const to = await moveFolderFile(f.dir, name, joinPath(toDir, freeFileName(file?.title ?? projectTitle(baseOf(name)), namesIn(g, toDir), projectExtension(name))), g.dir);
   await relink(folderId, name, to, toFolderId);
   await refreshFolder(folderId);
   if (toFolderId !== folderId) await refreshFolder(toFolderId);

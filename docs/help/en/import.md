@@ -1,6 +1,6 @@
 # Import
 
-Adds bodies from STEP or STL files to the Part Studio. Each solid body in the file becomes a separate part.
+Adds bodies from STEP or STL files to the Part Studio.
 
 **Toolbar:** **Import**
 
@@ -8,10 +8,16 @@ Adds bodies from STEP or STL files to the Part Studio. Each solid body in the fi
 
 1. Click **Import**.
 2. Click the **STEP / STL…** button in the **File** field and select a `.step`, `.stp` or `.stl` file.
-3. For an STL, keep or clear **Recognize surfaces** (see below).
+3. For STEP, choose whether to import separate bodies or a single composite part. For STL, keep or clear **Recognize surfaces**.
 4. Wait for the preview and click ✓ (`Enter`).
 
 The feature name is taken from the file name.
+
+## Importing STEP {#step}
+
+By default, each body in the STEP file becomes a separate part or surface. WebCAD reads names, body and face colors, body placements, and exact geometry such as cylinders.
+
+Select **Import as one composite part** to select and move all the bodies together or insert them into an assembly as one instance. A circuit board, its connectors, and its components keep their colors and placements within the composite. STEP export preserves the individual bodies' colors, names, and placements.
 
 ## Recognizing STL surfaces {#recognize}
 
@@ -28,8 +34,6 @@ An STL holds triangles only. With **Recognize surfaces** checked (the default), 
 - The file is stored inside the document, so the document and the project file grow by its size. You do not need to select the file again after reloading.
 - An STL (binary or text) is split into bodies along the edges its triangles share: each closed body becomes a part, an open mesh a surface. Parts that touch along an edge or a face in the file (an assembly saved as one STL, for example) stay separate parts.
 - You can apply any features to imported parts: fillets, holes, Boolean operations and so on.
-
-> **Limitation.** Only STEP and STL are supported. Part colors and names from the file are not transferred.
 
 ## See also {#see-also}
 

@@ -9,6 +9,7 @@ import { FeatureError, bboxOf, bodiesOf, compoundOf, isSurface, prism, type Shap
 import { rotationMatrix } from '../assembly/compose';
 import { applyFeature, type SourceBuild, type SourceLookup } from './features';
 import { exportMesh, meshedForExport, meshPart, topologyOf } from './meshing';
+import { copyFaceColors, faceColorsOf, mapFaceColors } from './faceColors';
 import type {
   BuildProgress,
   BuildRequest,
@@ -83,6 +84,8 @@ export class StudioBuilder {
   partName(st: BuildState, id: string): string {
     const m = this.meta[id];
     if (m?.name) return m.name;
+    const imported = st.imported.get(id);
+    if (imported?.name) return imported.name;
     const d = st.derived.get(id);
     if (d) return d.name;
     // surfaces and composites are counted apart (Onshape: "Surface 1", "Composite part 1"), parts without them
@@ -110,6 +113,8 @@ export class StudioBuilder {
   ownColor(st: BuildState, id: string): string | undefined {
     const m = this.meta[id];
     if (m?.color) return m.color;
+    const imported = st.imported.get(id);
+    if (imported?.color) return imported.color;
     const d = st.derived.get(id);
     return d ? d.color : m?.autoColor;
   }
@@ -127,6 +132,8 @@ export class StudioBuilder {
   private meshOf(st: BuildState, id: string, shape: Shape3D, quality: number): PartMesh {
     const m = meshPart(id, shape, { name: this.partName(st, id), color: this.ownColor(st, id) || DEFAULT_PART_COLOR, hidden: !!this.meta[id]?.hidden }, quality);
     if (st.derived.has(id)) m.derived = true;
+    if (st.imported.get(id)?.color) m.importedColor = true;
+    m.faceColors = faceColorsOf(shape);
     if (isSurface(shape)) m.surface = true;
     const c = st.composites.get(id);
     if (c) m.composite = { closed: c.closed, members: c.members.map((p) => ({ id: p, name: this.partName(st, p) })) };
@@ -264,12 +271,14 @@ export class StudioBuilder {
   // -------------------------------------------------------------------------
 
   /** The parts asked for (an open composite: the compound of its bodies), by default the parts not hidden. */
-  shapesFor(partIds: string[]): { id: string; name: string; color: string; shape: Shape3D }[] {
+  shapesFor(partIds: string[]): ExportedPart[] {
     const st = this.current;
     const ids = partIds.length ? partIds : [...st.parts.keys()].filter((id) => !this.meta[id]?.hidden);
     return ids.flatMap((id) => {
       const shape = partShape(st, id);
-      return shape ? [{ id, name: this.partName(st, id), color: this.partColor(id), shape }] : [];
+      if (!shape) return [];
+      const item = { id, name: this.partName(st, id), color: this.partColor(id), shape };
+      return [{ ...item, members: st.composites.get(id)?.closed && st.imported.has(id) ? this.compositeItems(item) : undefined }];
     });
   }
 
@@ -277,21 +286,39 @@ export class StudioBuilder {
    * The parts to export: a composite as its bodies (Onshape) — an open one's under their own names, a closed one's
    * under the names they had (when it still has as many), else "Composite part 1 (2)".
    */
-  exportItems(partIds: string[]): { id: string; name: string; color: string; shape: Shape3D }[] {
+  exportItems(partIds: string[]): ExportedPart[] {
     const st = this.current;
     return this.shapesFor(partIds).flatMap((it) => {
       const c = st.composites.get(it.id);
       if (!c) return [it];
       if (!c.closed) return this.shapesFor(c.members.filter((m) => st.parts.has(m)));
-      // (its bodies come solids first, then surfaces: the members in that order)
-      const bodies = bodiesOf(it.shape);
-      const members = [...c.members.filter((m) => !st.surfaceOrder.includes(m)), ...c.members.filter((m) => st.surfaceOrder.includes(m))];
-      return bodies.map((shape, i) => ({
-        ...it,
+      return it.members ?? this.compositeItems(it);
+    });
+  }
+
+  private compositeItems(it: ExportedPart): ExportedPart[] {
+    const st = this.current;
+    const c = st.composites.get(it.id)!;
+    const bodies = bodiesOf(it.shape);
+    const members = [...c.members.filter((m) => !st.surfaceOrder.includes(m)), ...c.members.filter((m) => st.surfaceOrder.includes(m))];
+    mapFaceColors(bodies.filter((shape) => shape !== it.shape), [{ shape: it.shape }]);
+    return bodies.map((shape, i) => {
+      const member = bodies.length === members.length ? members[i] : undefined;
+      const color = (member && st.imported.get(member)?.color) || it.color;
+      return {
         id: `${it.id}/${i}`,
-        name: bodies.length === members.length ? this.partName(st, members[i]) : `${it.name} (${i + 1})`,
+        name: member ? this.partName(st, member) : `${it.name} (${i + 1})`,
+        color,
         shape,
-      }));
+      };
+    });
+  }
+
+  stepItems(partIds: string[]): Exported[] {
+    return this.shapesFor(partIds).flatMap((it) => {
+      const composite = this.current.composites.get(it.id);
+      if (!composite || it.members) return [it];
+      return composite.closed ? this.compositeItems(it) : this.shapesFor(composite.members.filter((id) => this.current.parts.has(id)));
     });
   }
 
@@ -310,7 +337,9 @@ export class StudioBuilder {
       if (!src || !shape) continue;
       const owners = new Set([p.partId, ...(openComposite(src.current, p.partId)?.members ?? [])]);
       const id = p.id ?? p.name;
-      st.parts.set(id, { id, shape: placedShape(shape, p) });
+      const placed = placedShape(shape, p);
+      copyFaceColors(shape, placed);
+      st.parts.set(id, { id, shape: placed });
       st.partOrder.push(id);
       meta[id] = { name: p.name, color: src.partColor(p.partId) };
       // p' = Rz·Ry·Rx·p + t
@@ -326,7 +355,7 @@ export class StudioBuilder {
   }
 
   async exportStep(partIds: string[], unit: 'mm' | 'in' = 'mm'): Promise<Uint8Array> {
-    return stepOf(this.exportItems(partIds), unit);
+    return stepOf(this.stepItems(partIds), unit);
   }
 
   async exportStl(partIds: string[], tolerance: number, angularTolerance: number, binary: boolean): Promise<Uint8Array> {
@@ -1160,16 +1189,13 @@ export async function blobToBytes(blob: Blob): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-type Exported = { name: string; color: string; shape: Shape3D };
+type Exported = { name: string; color: string; shape: Shape3D; members?: Exported[] };
+type ExportedPart = Exported & { id: string; members?: ExportedPart[] };
 
 /** STEP of named, coloured shapes (an assembly of parts in the file). */
 export async function stepOf(items: Exported[], unit: 'mm' | 'in' = 'mm'): Promise<Uint8Array> {
   if (!items.length) throw new Error('No parts to export');
-  const blob = R.exportSTEP(
-    items.map((it) => ({ shape: it.shape, name: it.name, color: it.color })),
-    { unit: unit === 'in' ? 'INCH' : 'MM', modelUnit: 'MM' },
-  );
-  return blobToBytes(blob);
+  return writeStep(unit, ({ addPart }) => items.forEach(addPart));
 }
 
 /** STL of shapes as one mesh. */
@@ -1192,66 +1218,129 @@ export async function assemblyStepOf(
   unit: 'mm' | 'in' = 'mm',
 ): Promise<Uint8Array> {
   if (!assemblies[0]?.components.length) throw new Error('No parts to export');
+  return writeStep(unit, ({ addPart, assembly, addComponent }) => {
+    type Label = ReturnType<typeof addPart>;
+    const parts = new Map<string, Label>();
+    const partLabel = (studioKey: string, partId: string): Label => {
+      const key = `${studioKey}|${partId}`;
+      let label = parts.get(key);
+      if (label) return label;
+      const it = part(studioKey, partId);
+      if (!it) throw new Error('A part of the assembly is not built');
+      label = addPart(it);
+      parts.set(key, label);
+      return label;
+    };
+    const made = new Map<number, Label>();
+    const assemblyLabel = (k: number, path: number[]): Label => {
+      const done = made.get(k);
+      if (done) return done;
+      if (path.includes(k)) throw new Error('An assembly contains itself');
+      const a = assemblies[k];
+      const label = assembly(a.name);
+      for (const c of a.components) {
+        const child = c.assembly !== undefined ? assemblyLabel(c.assembly, [...path, k]) : partLabel(c.studioKey ?? '', c.partId ?? '');
+        addComponent(label, child, c.name, c);
+      }
+      made.set(k, label);
+      return label;
+    };
+    assemblyLabel(0, []);
+  });
+}
+
+function stepDocument(r: ReturnType<typeof R.GCWithScope>) {
   const oc = R.getOC();
-  const r = R.GCWithScope();
   const text = (s: string) => r(new oc.TCollection_ExtendedString(s, true));
   const doc = r(new oc.TDocStd_Document(text('XmlOcaf')));
-  oc.XCAFDoc_ShapeTool.SetAutoNaming(false);
-  const main = doc.Main();
-  const tool = oc.XCAFDoc_DocumentTool.ShapeTool(main);
-  const colors = oc.XCAFDoc_DocumentTool.ColorTool(main);
+  const main = r(doc.Main());
+  const tool = r(oc.XCAFDoc_DocumentTool.ShapeTool(main));
+  const colors = r(oc.XCAFDoc_DocumentTool.ColorTool(main));
+  const identity = r(new oc.TopLoc_Location());
   type Label = ReturnType<typeof tool.NewShape>;
-  const parts = new Map<string, Label>();
-  const partLabel = (studioKey: string, partId: string): Label => {
-    const key = `${studioKey}|${partId}`;
-    let label = parts.get(key);
-    if (label) return label;
-    const it = part(studioKey, partId);
-    if (!it) throw new Error('A part of the assembly is not built');
-    label = tool.AddShape(it.shape.wrapped, false, true);
-    oc.TDataStd_Name.Set(label, text(it.name));
-    const hex = it.color.replace('#', '');
-    const c = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-    colors.SetColor(label, r(new oc.Quantity_ColorRGBA(c[0], c[1], c[2], 1)), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
-    parts.set(key, label);
+  const palette = new Map<string, InstanceType<typeof oc.Quantity_Color>>();
+  function setColor(label: Label, hex: string) {
+    let c = palette.get(hex);
+    if (!c) {
+      c = r(new oc.Quantity_Color());
+      if (!oc.Quantity_Color.ColorFromHex(hex, c)) return;
+      palette.set(hex, c);
+    }
+    colors.SetColor(label, c, oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+  }
+  function assembly(name: string) {
+    const label = r(tool.NewShape());
+    r(oc.TDataStd_Name.Set(label, text(name)));
     return label;
-  };
-  const made = new Map<number, Label>();
-  const assemblyLabel = (k: number, path: number[]): Label => {
-    const done = made.get(k);
-    if (done) return done;
-    if (path.includes(k)) throw new Error('An assembly contains itself');
-    const a = assemblies[k];
-    const label = tool.NewShape();
-    oc.TDataStd_Name.Set(label, text(a.name));
-    for (const c of a.components) {
-      const child = c.assembly !== undefined ? assemblyLabel(c.assembly, [...path, k]) : partLabel(c.studioKey ?? '', c.partId ?? '');
+  }
+  function addComponent(parent: Label, child: Label, name: string, placement?: Pick<PlacedPart, 'position' | 'rotation'>) {
+    let loc = r(new oc.TopLoc_Location());
+    if (placement) {
       // p' = Rz·Ry·Rx·p + t, as the assembly places the instance
-      const M = rotationMatrix(c.rotation);
-      const t = c.position;
+      const M = rotationMatrix(placement.rotation);
+      const t = placement.position;
       const trsf = r(new oc.gp_Trsf());
       trsf.SetValues(M[0], M[1], M[2], t[0], M[3], M[4], M[5], t[1], M[6], M[7], M[8], t[2]);
-      oc.TDataStd_Name.Set(tool.AddComponent(label, child, r(new oc.TopLoc_Location(trsf))), text(c.name));
+      loc = r(new oc.TopLoc_Location(trsf));
     }
-    made.set(k, label);
+    r(oc.TDataStd_Name.Set(r(tool.AddComponent(parent, child, loc)), text(name)));
+  }
+  function addPart(it: Exported): Label {
+    const label = assembly(it.name);
+    if (it.members?.length) {
+      for (const member of it.members) addComponent(label, addPart(member), member.name);
+      return label;
+    }
+    // XDE associates styles with definition topology. Bake a leaf's existing location into its exact B-rep;
+    // the outer assembly still stores its own instance placements separately.
+    const location = r(it.shape.wrapped.Location());
+    let shape = it.shape;
+    if (!location.IsIdentity()) {
+      const local = r(it.shape.wrapped.Located(identity));
+      const world = r(new oc.BRepBuilderAPI_Transform(local, r(location.Transformation()), true, false));
+      shape = r(R.cast(r(world.Shape())) as Shape3D);
+    }
+    tool.SetShape(label, shape.wrapped);
+    setColor(label, it.color);
+    const faceColors = faceColorsOf(it.shape);
+    if (faceColors) topologyOf(shape).faces.forEach((face, i) => {
+      const color = faceColors[i];
+      if (!color || color === it.color) return;
+      const sub = r(tool.AddSubShape(label, face.wrapped));
+      if (!sub.IsNull()) setColor(sub, color);
+    });
     return label;
-  };
-  assemblyLabel(0, []);
-  tool.UpdateAssemblies();
-  oc.Interface_Static.SetCVal('xstep.cascade.unit', 'MM');
-  oc.Interface_Static.SetCVal('write.step.unit', unit === 'in' ? 'INCH' : 'MM');
-  const session = r(new oc.XSControl_WorkSession());
-  const writer = r(new oc.STEPCAFControl_Writer(session, false));
-  writer.SetColorMode(true);
-  writer.SetNameMode(true);
-  oc.Interface_Static.SetIVal('write.surfacecurve.mode', 1);
-  oc.Interface_Static.SetIVal('write.precision.mode', 0);
-  oc.Interface_Static.SetIVal('write.step.assembly', 1);
-  oc.Interface_Static.SetIVal('write.step.schema', 5);
-  if (!writer.Perform(doc, '/assembly.step', r(new oc.Message_ProgressRange()))) throw new Error('Writing the STEP file failed');
-  const file = oc.FS.readFile('/assembly.step') as Uint8Array;
-  oc.FS.unlink('/assembly.step');
-  return new Uint8Array(file);
+  }
+  return { doc, tool, addPart, assembly, addComponent };
+}
+
+function writeStep(unit: 'mm' | 'in', populate: (step: ReturnType<typeof stepDocument>) => void): Uint8Array {
+  const oc = R.getOC();
+  const [r, dispose] = R.localGC();
+  const autoNaming = oc.XCAFDoc_ShapeTool.AutoNaming();
+  oc.XCAFDoc_ShapeTool.SetAutoNaming(false);
+  const file = '/webcad-export.step';
+  try {
+    const step = stepDocument(r);
+    populate(step);
+    step.tool.UpdateAssemblies();
+    const session = r(new oc.XSControl_WorkSession());
+    const writer = r(new oc.STEPCAFControl_Writer(session, false));
+    writer.SetColorMode(true);
+    writer.SetNameMode(true);
+    oc.Interface_Static.SetCVal('xstep.cascade.unit', 'MM');
+    oc.Interface_Static.SetCVal('write.step.unit', unit === 'in' ? 'INCH' : 'MM');
+    oc.Interface_Static.SetIVal('write.surfacecurve.mode', 1);
+    oc.Interface_Static.SetIVal('write.precision.mode', 0);
+    oc.Interface_Static.SetIVal('write.step.assembly', 1);
+    oc.Interface_Static.SetIVal('write.step.schema', 5);
+    if (!writer.Perform(step.doc, file, r(new oc.Message_ProgressRange()))) throw new Error('Writing the STEP file failed');
+    return new Uint8Array(oc.FS.readFile(file) as Uint8Array);
+  } finally {
+    try { oc.FS.unlink(file); } catch { /* The writer may have failed before opening the file. */ }
+    oc.XCAFDoc_ShapeTool.SetAutoNaming(autoNaming);
+    dispose();
+  }
 }
 
 /**

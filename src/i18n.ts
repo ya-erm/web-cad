@@ -430,8 +430,8 @@ const RU: Record<string, string> = {
     'Весь документ — все вкладки с историей фич — чтобы снова открыть его в WebCAD (Импорт проекта).',
   'Add folder…': 'Добавить папку…',
   'Remove folder from the list': 'Убрать папку из списка',
-  'Choose a folder: its WebCAD documents are files (*.webcad.json) that you can copy, back up or keep in Git or a cloud folder. Changes are saved to the files as you work. You can add several folders.':
-    'Выберите папку: документы WebCAD в ней — это файлы *.webcad.json, их можно копировать, архивировать, хранить в Git или облачной папке. Изменения сохраняются в файлы прямо во время работы. Папок можно добавить несколько.',
+  'Choose a folder to open and save .webcad and .webcad.json projects on this computer. Changes are saved to the files as you work. You can add several folders.':
+    'Выберите папку, чтобы открывать и сохранять проекты .webcad и .webcad.json на компьютере. Изменения сохраняются в файлы во время работы. Можно добавить несколько папок.',
   'Works offline. Documents are stored in this browser; those of the folders are also saved to their files.':
     'Работает офлайн. Документы хранятся в этом браузере, а документы папок — ещё и в их файлах.',
   'Recently opened': 'Недавние',
@@ -461,6 +461,8 @@ const RU: Record<string, string> = {
   'Documents in the trash can be restored. Deleting them from the trash removes them permanently.':
     'Документы в корзине можно восстановить. Удаление из корзины — окончательное.',
   Deleted: 'Удалён',
+  'WebCAD project (.webcad)': 'Проект WebCAD (.webcad)',
+  'Import as one composite part': 'Импортировать как одну составную деталь',
   'Works offline. Your documents are stored only in this browser.':
     'Работает офлайн. Документы хранятся только в этом браузере.',
   // top bar

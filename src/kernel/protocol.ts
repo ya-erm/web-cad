@@ -58,6 +58,10 @@ export interface PartMesh {
   hidden: boolean;
   /** Brought from another Part Studio (Derived): its colour is the source's, not a palette colour. */
   derived?: boolean;
+  /** Body color read from STEP. */
+  importedColor?: boolean;
+  /** STEP face colors in face order. Faces without an entry use the body color. */
+  faceColors?: (string | undefined)[];
   /** A surface body (faces with no solid): no volume, listed under Surfaces. */
   surface?: boolean;
   /**

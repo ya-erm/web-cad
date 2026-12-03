@@ -99,7 +99,7 @@ A version can be the source of a [Derived](derived#versions) feature: the parts 
 
 ## Versions in the project file {#file}
 
-A `.webcad.json` project file keeps the document together with its versions (the `versions` field; the history stays in the browser) and its [workspaces](#branches): the open one is the document itself (with its `workspace` field), the others are in the `workspaces` field:
+A `.webcad` or `.webcad.json` project file keeps the document, its named versions, and its [workspaces](#branches). Automatic snapshots stay in the browser.
 
 - A project **Export** saves the versions and workspaces to the file; **Import project** makes a copy of the document with copies of its versions and branches ([Derived](derived#versions) features taking parts from the document's versions, and branches made from those versions, move to their copies).
 - A document of a [folder on the computer](documents#folder) writes its versions and workspaces to its file on every save, and when a version is made or deleted, a branch is made or another one is opened. A file opened from a folder adds the versions the browser does not have yet, and the workspaces that are newer in the file (a copy of the file on another computer, in Git or a cloud folder comes with its versions and branches).

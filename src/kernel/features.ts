@@ -65,6 +65,8 @@ import {
   worldGeometryForRef,
 } from './refs';
 import { adoptThreads, openComposite, partShape, removePart, setPart, setSurface, type BuildState, type HoleState, type PartState, type ThreadState } from './state';
+import { copyFaceColors, mapFaceColors, setFaceColors } from './faceColors';
+import { readStep } from './stepImport';
 import type { HoleCallout } from './protocol';
 import { standardHole, type ThreadSpec } from '../core/holes';
 import { pathFrames } from './paths';
@@ -2108,9 +2110,25 @@ function buildTransform(ctx: Ctx, f: FeatureOf<'transform'>): FeatureOutput {
   const threads = threadsOf(st, parts.map((q) => q.id));
   for (const part of parts) {
     const res = x(part.shape);
+    copyFaceColors(part.shape, res);
     if (p.copy) {
       const id = newPartId(st, `${part.id}@${ctx.fid}`);
       setPart(st, id, res);
+      const imported = st.imported.get(part.id);
+      if (imported) st.imported.set(id, { color: imported.color });
+      const composite = st.composites.get(part.id);
+      if (imported && composite?.closed) {
+        const members = composite.members.map((member, i) => {
+          const copy = `${id}.body.${i}`;
+          const appearance = st.imported.get(member);
+          if (appearance) st.imported.set(copy, appearance);
+          if (st.surfaceOrder.includes(member)) st.surfaceOrder = [...st.surfaceOrder, copy];
+          st.partOrder = [...st.partOrder, copy];
+          return copy;
+        });
+        st.composites.set(id, { ...composite, members, featureId: ctx.fid });
+        st.compositeOrder = [...st.compositeOrder, id];
+      }
       copyThreads(st, threads, part.id, id, x, ctx.fid, 1);
     } else {
       setPart(st, part.id, res);
@@ -2253,6 +2271,7 @@ function buildCompositePart(ctx: Ctx, f: FeatureOf<'compositePart'>): FeatureOut
     return {};
   }
   const shape = compoundOf(parts.map((p) => p.shape));
+  if (parts.length > 1) mapFaceColors([shape], parts.map((p) => ({ shape: p.shape, color: st.imported.get(p.id)?.color })));
   for (const m of members) {
     adoptThreads(st, m, id);
     for (const [k, mc] of st.mates) if (mc.owner === m) st.mates.set(k, { ...mc, owner: id });
@@ -2270,14 +2289,19 @@ function buildCompositePart(ctx: Ctx, f: FeatureOf<'compositePart'>): FeatureOut
 function dissolveComposite(ctx: Ctx, id: string) {
   const { st } = ctx;
   const c = st.composites.get(id)!;
-  const bodies = bodiesOf(st.parts.get(id)!.shape);
+  const shape = st.parts.get(id)!.shape;
+  const bodies = bodiesOf(shape);
   st.parts.delete(id);
   st.composites.delete(id);
   // its bodies come solids first, then surfaces: the members in that order
   const members = [...c.members.filter((m) => !st.surfaceOrder.includes(m)), ...c.members.filter((m) => st.surfaceOrder.includes(m))];
   const same = bodies.length === members.length && members.every((m, i) => !st.parts.has(m) && isSurface(bodies[i]) === st.surfaceOrder.includes(m));
   const ids = bodies.map((_, i) => (same ? members[i] : newPartId(st, `${id}~${ctx.fid}.${i}`)));
-  bodies.forEach((b, i) => (isSurface(b) && !st.partOrder.includes(ids[i]) ? setSurface(st, ids[i], b) : setPart(st, ids[i], b)));
+  mapFaceColors(bodies.filter((b) => b !== shape), [{ shape }]);
+  bodies.forEach((b, i) => {
+    if (isSurface(b) && !st.surfaceOrder.includes(ids[i])) setSurface(st, ids[i], b);
+    else setPart(st, ids[i], b);
+  });
   // which body a point is in (its box; else the first)
   const boxes = bodies.map((b) => bboxOf(b));
   const bodyAt = (p: Vec3) => ids[Math.max(0, boxes.findIndex(([lo, hi]) => p.every((v, k) => v >= lo[k] - 1e-6 && v <= hi[k] + 1e-6)))];
@@ -2306,17 +2330,29 @@ async function buildImport(ctx: Ctx, f: FeatureOf<'import'>): Promise<FeatureOut
     });
     return p.recognize !== false && bodies.some((b) => b.closed && !b.recognized) ? { warning: 'Some parts keep their triangles: their surfaces were not recognized' } : {};
   }
-  const shape = await R.importSTEP(new Blob([base64ToBytes(p.data) as BlobPart]));
-  let solids = solidsOf(shape);
-  if (!solids.length) {
-    // shells only: try to make a solid of them
-    try {
-      solids = [R.makeSolid([shape as R.Shell])];
-    } catch {
-      fail('Imported file contains no solids');
-    }
+  const { st, fid } = ctx;
+  const { bodies, name } = readStep(base64ToBytes(p.data));
+  // Keep the solid used by existing imports of a STEP file containing just one closed shell.
+  const shell = bodies.length === 1 ? bodies[0].shape : undefined;
+  if (shell instanceof R.Shell && shell.wrapped.Closed()) bodies[0].shape = R.makeSolid([shell]);
+  const ids = bodies.map((b, i) => {
+    const id = newPartId(st, p.composite ? `${fid}.body.${i}` : `${fid}.${i}`);
+    setFaceColors(b.shape, b.faceColors);
+    if (b.name || b.color) st.imported.set(id, { name: b.name, color: b.color });
+    if (isSurface(b.shape)) setSurface(st, id, b.shape);
+    else setPart(st, id, b.shape);
+    return id;
+  });
+  if (p.composite) {
+    const id = newPartId(st, `${fid}.0`);
+    const shape = compoundOf(bodies.map((b) => b.shape));
+    if (bodies.length > 1) mapFaceColors([shape], bodies);
+    ids.forEach((member) => removePart(st, member));
+    setPart(st, id, shape);
+    st.compositeOrder = [...st.compositeOrder, id];
+    st.composites.set(id, { featureId: fid, members: ids, closed: true });
+    st.imported.set(id, { name: name ?? f.name, color: bodies.length === 1 ? bodies[0].color : undefined });
   }
-  solids.forEach((s, i) => setPart(ctx.st, newPartId(ctx.st, `${ctx.fid}.${i}`), s));
   return {};
 }
 
@@ -2358,7 +2394,9 @@ function buildDerived(ctx: Ctx, f: FeatureOf<'derived'>): FeatureOutput {
     }
     // a copy: the source's shapes stay its own
     const pid = `${ctx.fid}.${id}`;
-    setPart(ctx.st, pid, place(shape.clone() as Shape3D));
+    const placed = place(shape.clone() as Shape3D);
+    copyFaceColors(shape, placed);
+    setPart(ctx.st, pid, placed);
     ctx.st.derived.set(pid, { name: src.name(id), color: src.color(id) });
     // with its cosmetic threads
     for (const [k, t] of src.state.threads)

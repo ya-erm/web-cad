@@ -1,8 +1,9 @@
 // A folder on the computer as a place for documents (Chrome / Edge: File System Access API): the chosen folder is
-// remembered between sessions (its handle in IndexedDB), its project files (`*.webcad.json`) — at every level of
+// remembered between sessions (its handle in IndexedDB), its .webcad and .webcad.json files — at every level of
 // its subfolders — are listed, read and written in place; subfolders are made, renamed and moved.
 
 import { t } from '../i18n';
+import { JSON_EXT, projectExtension, projectTitle } from '../core/projectFile';
 import { embedMode, storageBlocked } from '../embed/mode';
 
 /** Parts of the File System Access API that TypeScript's DOM library does not describe yet. */
@@ -13,8 +14,8 @@ type Permissioned = FileSystemHandle & {
 };
 type DirectoryPicker = (o?: { id?: string; mode?: 'read' | 'readwrite'; startIn?: FileSystemHandle | string }) => Promise<FileSystemDirectoryHandle>;
 
-/** Project files of a folder end with this. */
-export const PROJECT_EXT = '.webcad.json';
+/** Legacy extension used by callers that request a JSON project name. */
+export const PROJECT_EXT = JSON_EXT;
 
 /** Whether this browser can work with a folder (Chrome, Edge; not Firefox or Safari). */
 export const folderSupported = () => typeof window !== 'undefined' && 'showDirectoryPicker' in window;
@@ -220,9 +221,9 @@ export async function listFolder(root: FileSystemDirectoryHandle): Promise<Folde
         if (!skipDir(h.name) && depth < MAX_DEPTH) subs.push(h as FileSystemDirectoryHandle);
         continue;
       }
-      if (!h.name.toLowerCase().endsWith(PROJECT_EXT)) continue;
+      if (!projectExtension(h.name)) continue;
       const f = await (h as FileSystemFileHandle).getFile();
-      files.push({ name: joinPath(path, h.name), title: h.name.slice(0, -PROJECT_EXT.length), modified: f.lastModified, size: f.size });
+      files.push({ name: joinPath(path, h.name), title: projectTitle(h.name), modified: f.lastModified, size: f.size });
     }
     for (const s of subs) dirs.push(joinPath(path, s.name));
     // a subfolder that cannot be read (removed just now, no access) is listed empty, the rest as they are
@@ -244,7 +245,11 @@ export function byPath(a: string, b: string): number {
 }
 
 export async function readFolderFile(dir: FileSystemDirectoryHandle, path: string): Promise<string> {
-  return (await (await fileHandle(dir, path)).getFile()).text();
+  return (await openFolderEntry(dir, path)).text();
+}
+
+export async function openFolderEntry(dir: FileSystemDirectoryHandle, path: string): Promise<File> {
+  return (await fileHandle(dir, path)).getFile();
 }
 
 /** Remove the selected entry from disk. A subfolder includes its entire contents. */
@@ -276,9 +281,9 @@ export async function fileStamp(dir: FileSystemDirectoryHandle, path: string): P
 export const sameStamp = (a: FileStamp, b: FileStamp) => a.modified === b.modified && a.size === b.size;
 
 /** Write a file of the folder (its subfolder is made if it is not there). */
-export async function writeFolderFile(dir: FileSystemDirectoryHandle, path: string, text: string): Promise<void> {
+export async function writeFolderFile(dir: FileSystemDirectoryHandle, path: string, data: string | Blob | Uint8Array<ArrayBuffer>): Promise<void> {
   const w = await (await fileHandle(dir, path, true)).createWritable();
-  await w.write(text);
+  await w.write(data);
   await w.close();
 }
 
@@ -305,7 +310,8 @@ export async function moveFolderFile(root: FileSystemDirectoryHandle, from: stri
       // not for this file system: copy
     }
   if (sameRoot && from.toLowerCase() === to.toLowerCase()) return from;
-  await writeFolderFile(toRoot, to, await (await h.getFile()).text());
+  const file = await h.getFile();
+  await writeFolderFile(toRoot, to, file);
   await (await subdir(root, dirOf(from))).removeEntry(baseOf(from));
   return to;
 }
@@ -370,8 +376,8 @@ function freeName(base: string, ext: string, taken: string[]): string {
 }
 
 /** A file name for a document that is not taken in the folder: "Bracket.webcad.json", "Bracket (2).webcad.json"… */
-export function freeFileName(title: string, taken: string[]): string {
-  return freeName(title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Document', PROJECT_EXT, taken);
+export function freeFileName(title: string, taken: string[], extension: string = PROJECT_EXT): string {
+  return freeName(title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Document', extension, taken);
 }
 
 /**

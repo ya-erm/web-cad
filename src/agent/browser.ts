@@ -20,7 +20,8 @@ import { LENGTH_FACTOR } from '../core/expr';
 import { activeAssembly, activeStudio, useDoc, withStudio } from '../store/docStore';
 import { useEditor, type ViewCommand } from '../store/editorStore';
 import * as db from '../store/persistence';
-import { exportProjectText } from '../store/folderStore';
+import { exportProjectFile } from '../store/folderStore';
+import { ARCHIVE_EXT, JSON_EXT, PROJECT_MIME } from '../core/projectFile';
 import { getEngine } from '../viewport/engineRef';
 import { buildStudio } from '../assembly/sources';
 import { addSubassemblies, applySolve } from '../assembly/mates';
@@ -234,7 +235,7 @@ Methods:
   section({plane, offset?, flip?})  section view by top | front | right (null = off)
   screenshot({view?, exploded?, amount?})
                                     PNG data URL of the graphics area (an assembly's exploded view by name, 0…1)
-  export(format, drawing?)          stl | step | webcad; a drawing (by name; default the active one): pdf | svg | dxf
+  export(format, drawing?)          stl | step | webcad | webcad-archive; a drawing (by name): pdf | svg | dxf
                                     → { fileName, mime, base64 }
 Ops reference with examples: docs/agent-api.md in the WebCAD repository.`;
 
@@ -451,15 +452,17 @@ export const webcadApi = {
     }
   },
 
-  async export(format: 'stl' | 'step' | 'webcad' | 'pdf' | 'svg' | 'dxf' = 'stl', drawing?: string) {
+  async export(format: 'stl' | 'step' | 'webcad' | 'webcad-archive' | 'pdf' | 'svg' | 'dxf' = 'stl', drawing?: string) {
     const open = useDoc.getState().doc;
     if (!open) throw new AgentError('No document is open: call open(idOrName) or create(name) first');
     const safe = open.name.replace(/[^\p{L}\p{N}._ -]+/gu, '_');
-    if (format === 'webcad') {
+    if (format === 'webcad' || format === 'webcad-archive') {
       // the project file with the document's versions and its picture (of the model as the app has built it)
       await waitFor(() => !useEditor.getState().building, 'the model to rebuild', 30000);
-      const bytes = new TextEncoder().encode(await exportProjectText(useDoc.getState().doc ?? open));
-      return { fileName: `${safe}.webcad.json`, mime: 'application/json', base64: toBase64(bytes) };
+      const fileName = `${safe}${format === 'webcad-archive' ? ARCHIVE_EXT : JSON_EXT}`;
+      const file = await exportProjectFile(useDoc.getState().doc ?? open, fileName);
+      const bytes = typeof file === 'string' ? new TextEncoder().encode(file) : file;
+      return { fileName, mime: format === 'webcad-archive' ? PROJECT_MIME : 'application/json', base64: toBase64(bytes) };
     }
     if (format === 'pdf' || format === 'svg' || format === 'dxf') {
       // a drawing: the one named, the active one, else the first
@@ -472,7 +475,7 @@ export const webcadApi = {
       const bytes = typeof file.data === 'string' ? new TextEncoder().encode(file.data) : file.data;
       return { fileName: `${safe} — ${dw.name}.${file.ext}`, mime: file.mime, base64: toBase64(bytes) };
     }
-    if (format !== 'stl' && format !== 'step') throw new AgentError('format: stl | step | webcad | pdf | svg | dxf');
+    if (format !== 'stl' && format !== 'step') throw new AgentError('format: stl | step | webcad | webcad-archive | pdf | svg | dxf');
     const asm = activeAssembly(open);
     if (asm) {
       // the assembly (STEP: with its product tree), every Part Studio built by the app's kernel

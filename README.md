@@ -40,7 +40,7 @@ npm run serve        # локальный сервер dist/: http://localhost:4
 
 ## Возможности
 
-- **Документы**: список, создание, переименование, дублирование, удаление, импорт и экспорт проекта (`.webcad.json`), работа в папках на компьютере (Chrome, Edge).
+- **Документы**: список, создание, переименование, дублирование, удаление, импорт и экспорт проекта (`.webcad` и `.webcad.json`), работа в папках на компьютере (Chrome, Edge).
 - **Part Studio**:
   - дерево фич с откатом (rollback bar), отключением фич, переименованием, папками и перетаскиванием;
   - список деталей с цветами и скрытием;
@@ -66,7 +66,7 @@ npm run serve        # локальный сервер dist/: http://localhost:4
   - размеры, примечания;
   - экспорт в PDF, SVG, DXF.
 - **Экспорт**: STEP, STL (бинарный и ASCII), OBJ, 3MF; DXF эскиза.
-- **Встроенный просмотр** (`#/embed`): разрешённый сайт показывает в iframe модель STEP, STL или `.webcad.json`, переданную через `postMessage` (WebCAD Embed Protocol v1, `src/embed/`), — только просмотр, без доступа к документам браузера.
+- **Встроенный просмотр** (`#/embed`): разрешённый сайт показывает в iframe модель STEP, STL, `.webcad` или `.webcad.json`, переданную через `postMessage` (WebCAD Embed Protocol v1, `src/embed/`), — только просмотр, без доступа к документам браузера.
 
 ## Управление
 
@@ -90,7 +90,7 @@ npm run serve        # локальный сервер dist/: http://localhost:4
 npm run agent -- create "Пластина"
 npm run agent -- run '[{"op":"sketch","shapes":[{"type":"rect","center":true,"w":40,"h":30}]},{"op":"extrude","depth":10},{"op":"fillet","edges":{"dir":"z"},"radius":3}]'
 npm run agent -- shot plate.png iso
-npm run agent -- build ops.json --out model.webcad.json --stl model.stl   # headless
+npm run agent -- build ops.json --out model.webcad --stl model.stl        # headless
 ```
 
 Облачные операции: `cloud list`, `cloud upload-file`, `cloud download`, `cloud sync-file` с `WEBCAD_API_TOKEN_FILE` (токен выпускается в меню аккаунта). В странице то же доступно как `window.webcad`. Справочник: [docs/agent-api.md](docs/agent-api.md).

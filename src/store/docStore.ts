@@ -314,6 +314,13 @@ export function withAssembly(d: Draft<CadDocument>, fn: (a: Draft<AssemblyTab>) 
   if (t && t.type === 'assembly') fn(t);
 }
 
+export function setInstanceHidden(id: string, hidden: boolean) {
+  useDoc.getState().update((d) => withAssembly(d, (a) => {
+    const instance = a.instances.find((i) => i.id === id);
+    if (instance) instance.hidden = hidden;
+  }), { view: true });
+}
+
 /** Mutate the active part studio inside an update(). */
 export function withStudio(d: Draft<CadDocument>, fn: (s: Draft<PartStudioTab>) => void) {
   const t = d.tabs.find((x) => x.id === d.activeTab);

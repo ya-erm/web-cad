@@ -14,7 +14,7 @@ import { edgeGeometry, type WorldGeom } from '../sketch/useGeometry';
 import type { BuildResult, PartMesh, SketchResult, ThreadResult } from '../kernel/protocol';
 import { edgeSig, faceSig, vertexSig } from '../kernel/sigs';
 import { useEditor, refKey, sameRef, type EditorState } from '../store/editorStore';
-import { activeAssembly, activeStudio, activeTab, hiddenIn, useDoc } from '../store/docStore';
+import { activeAssembly, activeStudio, activeTab, hiddenIn, setInstanceHidden, useDoc } from '../store/docStore';
 import { assemblyDragEnd, assemblyDragMove, assemblyDragStart, dragInstance } from '../assembly/drag';
 import { mateDialogOpen, selectedInstances, selectedUnits } from '../assembly/AssemblyUI';
 import { angleAbout, closestOnAxis, placedTriad, rayPlane, TRIAD, TRIAD_AXES, triadStep, wrapAngle, type TriadFrame, type TriadHandle } from '../assembly/triad';
@@ -93,6 +93,7 @@ interface PartGeo {
   faceBase: number;
   edgeBase: number;
   vertexBase: number;
+  paint?: { faceColors: PartMesh['faceColors']; color: string };
   /** Shown by the scene being made. */
   used: boolean;
 }
@@ -101,6 +102,22 @@ function disposePartGeo(c: PartGeo) {
   c.geo.dispose();
   c.eg.dispose();
   c.vg.dispose();
+}
+
+function colorPartGeometry(geometry: THREE.BufferGeometry, part: PartMesh) {
+  if (!part.faceColors) {
+    geometry.deleteAttribute('color');
+    return;
+  }
+  const colors = new Float32Array(part.positions.length);
+  const color = new THREE.Color();
+  for (let i = 0; i < part.faceRanges.length / 2; i++) {
+    color.set(part.faceColors[i] ?? part.color);
+    const start = part.faceRanges[i * 2];
+    const end = start + part.faceRanges[i * 2 + 1];
+    for (let j = start; j < end; j++) color.toArray(colors, part.indices[j] * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
 /** Entity id of a whole curve feature (helix) referenced as { kind: 'sketchEntity', sketchId: featureId }. */
@@ -866,6 +883,10 @@ export class Engine {
       c = { key: p.meshKey ?? '', geo, eg, vg, faceOf, edgeOf, faceBase: -1, edgeBase: -1, vertexBase: -1, used: false };
       if (p.meshKey) this.partGeos.set(p.id, c);
     }
+    if (c.paint?.faceColors !== p.faceColors || (p.faceColors && c.paint?.color !== p.color)) {
+      colorPartGeometry(c.geo, p);
+      c.paint = p.faceColors ? { faceColors: p.faceColors, color: p.color } : undefined;
+    }
     if (c.faceBase !== faceBase) {
       c.geo.setAttribute('pickId', new THREE.BufferAttribute(Float32Array.from(c.faceOf, (f) => faceBase + f), 1));
       c.faceBase = faceBase;
@@ -898,7 +919,8 @@ export class Engine {
     // a part changed by the previewed feature is faded; a see-through one (its appearance) shows the parts inside
     const alpha = faded ? 0.25 : Math.min(1, Math.max(0.1, opacity));
     const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(p.color),
+      color: new THREE.Color(p.faceColors ? '#ffffff' : p.color),
+      vertexColors: !!p.faceColors,
       roughness: 0.62,
       metalness: 0.05,
       side: THREE.DoubleSide,
@@ -983,7 +1005,7 @@ export class Engine {
       }
       po.material.side = planes ? THREE.FrontSide : THREE.DoubleSide;
       if (planes && !po.cap) {
-        const color = po.material.color.clone().multiplyScalar(0.62);
+        const color = new THREE.Color(po.data.color).multiplyScalar(0.62);
         po.cap = new THREE.Mesh(po.mesh.geometry, new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, clippingPlanes: planes }));
         // the part's geometry: disposed with the part, not with its cap
         po.cap.userData.sharedGeometry = true;
@@ -1146,9 +1168,10 @@ export class Engine {
       geo.setAttribute('position', new THREE.BufferAttribute(p.positions, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(p.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(p.indices, 1));
+      colorPartGeometry(geo, p);
       const mesh = new THREE.Mesh(
         geo,
-        new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.6, transparent: true, opacity: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(p.faceColors ? '#ffffff' : p.color), vertexColors: !!p.faceColors, roughness: 0.6, transparent: true, opacity: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
       );
       mesh.userData.previewPart = true;
       const segs: number[] = [];
@@ -2460,11 +2483,17 @@ export class Engine {
         const pid = ref.partId;
         items.push({
           label: t('Hide'), icon: 'eyeOff',
-          action: () =>
-            useDoc.getState().update((d) => {
+          action: () => {
+            const doc = useDoc.getState();
+            if (activeAssembly(doc.doc)) {
+              setInstanceHidden(topInstance(pid), true);
+              return;
+            }
+            doc.update((d) => {
               const s = d.tabs.find((tb) => tb.id === d.activeTab);
               if (s && s.type === 'partStudio') s.parts[pid] = { ...(s.parts[pid] ?? {}), hidden: true };
-            }, { view: true }),
+            }, { view: true });
+          },
         });
         items.push({ label: t('Mass properties'), icon: 'massProps', action: () => ed.setSelection([{ kind: 'part', partId: pid }]) });
         items.push({ label: t('Material…'), icon: 'massProps', action: () => useEditor.setState({ materialOpen: { partIds: [pid] } }) });
