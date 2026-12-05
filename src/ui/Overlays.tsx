@@ -6,6 +6,8 @@ import { activeAssembly, activeStudio, activeTab, useDoc } from '../store/docSto
 import type { MeasureResult } from '../kernel/protocol';
 import { formatNumber, LENGTH_FACTOR } from '../core/expr';
 import { download, exportAssembly, exportParts, safeName, type ExportKind } from './exporting';
+import { sourceKey, sourceMesh } from '../assembly/compose';
+import { findInstance } from '../assembly/expand';
 import { useAssembly } from '../assembly/sources';
 import { exportProjectFile } from '../store/folderStore';
 import { ARCHIVE_EXT, JSON_EXT, PROJECT_MIME } from '../core/projectFile';
@@ -265,6 +267,8 @@ function exportPrefs(): { kind: ExportKind; res: string; unit: 'mm' | 'in' } {
 export function ExportDialog() {
   const open = useEditor((s) => s.exportOpen);
   const build = useEditor((s) => s.build);
+  const building = useEditor((s) => s.building);
+  const sources = useAssembly((s) => s.sources);
   const doc = useDoc((s) => s.doc);
   const studio = activeStudio(doc);
   const asm = activeAssembly(doc);
@@ -277,12 +281,21 @@ export function ExportDialog() {
   const [projectFormat, setProjectFormat] = useState<typeof ARCHIVE_EXT | typeof JSON_EXT>(ARCHIVE_EXT);
   if (!open || !doc) return null;
   const close = () => useEditor.setState({ exportOpen: null });
+  const instanceId = 'instanceId' in open ? open.instanceId : undefined;
+  const instance = asm && instanceId ? findInstance(asm, sources, instanceId) : undefined;
+  const sourcePart = instance && !instance.assemblyId ? sourceMesh(sources, instance) : undefined;
+  const partIds = 'partIds' in open ? open.partIds : [];
+  const assemblyToExport = instanceId ? null : asm;
   // an assembly exports its instances (the selected ones, else the shown ones) where they stand
-  const instances = asm ? asm.instances.filter((i) => (open.partIds.length ? open.partIds.includes(i.id) : !i.hidden)) : [];
-  const parts = asm ? instances : (build?.parts ?? []).filter((p) => (open.partIds.length ? open.partIds.includes(p.id) : !p.hidden));
+  const instances = assemblyToExport?.instances.filter((i) => (partIds.length ? partIds.includes(i.id) : !i.hidden)) ?? [];
+  const parts = instanceId
+    ? (sourcePart ? [sourcePart] : [])
+    : asm ? instances : (build?.parts ?? []).filter((p) => (partIds.length ? partIds.includes(p.id) : !p.hidden));
   // the whole document for WebCAD (tabs, feature history), not geometry for other programs
-  const project = projectFor === open || (!studio && !asm);
+  const project = !instanceId && (projectFor === open || (!studio && !asm));
+  const canExport = project || (parts.length > 0 && (!instanceId || (!!build && !building)));
   const run = async () => {
+    if (!canExport) return;
     if (project) {
       setBusy(true);
       try {
@@ -309,8 +322,9 @@ export function ExportDialog() {
       const version = viewing?.version.kind === 'version' ? viewing.version : versionOfContent(versions, contentHash(doc));
       const name = withVersionName(parts.length === 1 ? parts[0].name : asm ? `${doc.name} — ${asm.name}` : doc.name, version?.name);
       const opts = { tolerance: tol, angularTolerance: ang, unit, baseName: name };
-      if (asm) await exportAssembly(asm, useAssembly.getState().sources, instances.map((i) => i.id), kind as ExportKind, opts);
-      else if (studio) await exportParts(studio.id, parts.map((p) => p.id), kind as ExportKind, opts);
+      if (instance && sourcePart) await exportParts(sourceKey(instance), [instance.partId], kind, opts);
+      else if (assemblyToExport) await exportAssembly(assemblyToExport, sources, instances.map((i) => i.id), kind, opts);
+      else if (studio) await exportParts(studio.id, parts.map((p) => p.id), kind, opts);
       close();
     } catch (e) {
       useEditor.getState().showToast(String((e as Error).message ?? e), 'error');
@@ -322,7 +336,7 @@ export function ExportDialog() {
     <div className="modal-backdrop" onPointerDown={close}>
       <div className="modal" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <Icon name="export" /> &nbsp;{project ? t('Export project') : asm ? t('Export assembly') : t('Export parts')}
+          <Icon name="export" /> &nbsp;{project ? t('Export project') : instanceId ? t('Export part model') : asm ? t('Export assembly') : t('Export parts')}
           <span className="spacer" />
           <button className="icon-btn" onClick={close}>
             <Icon name="close" size={18} />
@@ -330,7 +344,7 @@ export function ExportDialog() {
         </div>
         <div className="modal-body">
           {/* what goes out: geometry for other programs or the document itself for WebCAD */}
-          {(studio || asm) && <div className="segmented export-what">
+          {!instanceId && (studio || asm) && <div className="segmented export-what">
             <button className={project ? '' : 'on'} onClick={() => setProjectFor(null)}>
               <Icon name={asm ? 'assembly' : 'partItem'} size={16} /> {asm ? t('Assembly') : t('Parts')}
             </button>
@@ -391,7 +405,7 @@ export function ExportDialog() {
                 </div>
               </div>
               <div style={{ color: 'var(--text-2)' }}>
-                {asm ? t('Instances') : t('Parts')}: {parts.map((p) => p.name).join(', ') || '—'}
+                {assemblyToExport ? t('Instances') : t('Parts')}: {parts.map((p) => p.name).join(', ') || '—'}
               </div>
             </>
           )}
@@ -400,7 +414,7 @@ export function ExportDialog() {
           <button className="btn" onClick={close}>
             {t('Cancel')}
           </button>
-          <button className="btn primary" disabled={busy || (!project && !parts.length)} onClick={run}>
+          <button className="btn primary" disabled={busy || !canExport} onClick={run}>
             {busy ? <div className="spinner" /> : <Icon name="download" size={16} />} {t('Export')}
           </button>
         </div>

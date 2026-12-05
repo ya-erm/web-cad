@@ -22,7 +22,8 @@ The **Instances** list on the left shows all instances; their names are the part
 - **Select:** click a row in the list or the part in the graphics area; `Shift` adds to the selection.
 - **Rename:** double-click the name or choose **Rename** in the menu (right-click).
 - **Hide / Show:** use the eye icon in the row or the list’s context menu. In the graphics area, right-click a face, edge, or vertex and choose **Hide**. If the geometry belongs to a sub-assembly, the entire sub-assembly instance is hidden. To show it again, click its eye icon in the **Instances** list.
-- **Edit source Part Studio:** the menu item switches to the tab where the part is built.
+- **Edit part:** right-click a part in the list or on its geometry, including inside a sub-assembly. WebCAD opens the source Part Studio, selects the part, and scrolls the **Parts** list to it. If the part only exists in another configuration, choose that configuration above the feature list.
+- **Export part model:** right-click a part in the list or its geometry, including parts inside sub-assemblies. The [export dialog](import-export#export-assembly-part) saves the part in the selected instance's configuration.
 - **Delete:** the trash button in the toolbar, the `Del` key or the menu item.
 
 At the top of the list, the **Default geometry** group (collapsed; click its header to open it) holds the assembly's **Origin** and its planes **Top**, **Front**, **Right**. In an assembly the planes are hidden at first — only the origin is shown, so they do not get in the way of the parts; the eye in a row shows or hides it in the graphics area (the origin too). The assembly keeps this choice. The planes and the origin are only references to look at: mates are made between the instances' faces, edges and connectors.

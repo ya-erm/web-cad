@@ -588,6 +588,7 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   const readOnly = useDoc((s) => s.readOnly);
   const tab = activeTab(doc);
   const tabId = tab?.id;
+  const docId = doc?.id;
   useEffect(() => {
     startRebuildLoop();
     const onKey = (e: KeyboardEvent) => handleKey(e);
@@ -621,17 +622,21 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
     };
   }, []);
   useEffect(() => {
-    useEditor.setState({ editing: null, sketch: null, selection: [], hover: null, build: null, loadingPreview: null, buildProgress: null, activeField: null });
+    const { partToReveal } = useEditor.getState();
+    useEditor.setState({
+      editing: null, sketch: null, selection: [], hover: null, hoverList: null, build: null, loadingPreview: null, buildProgress: null, activeField: null,
+      partToReveal: partToReveal?.docId === docId && partToReveal?.studioId === tabId ? partToReveal : null,
+    });
     // continue an unfinished sketch / feature dialog after a reload
     restoreDraft();
     startDraftPersistence();
     requestRebuild();
-  }, [tabId]);
+  }, [docId, tabId]);
   if (!doc || !tab) return null;
   const back = () => {
     const e = getEngine();
     if (e && useEditor.getState().build && !useEditor.getState().building && !useDoc.getState().readOnly) void saveThumbnail(doc.id, e.thumbnail()).then(() => syncThumbnail(doc.id));
-    useEditor.setState({ editing: null, sketch: null, selection: [], build: null, loadingPreview: null, buildProgress: null });
+    useEditor.setState({ editing: null, sketch: null, selection: [], build: null, loadingPreview: null, buildProgress: null, partToReveal: null });
     onBack();
   };
   return (

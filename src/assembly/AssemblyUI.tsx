@@ -5,14 +5,14 @@ import { create } from 'zustand';
 import { ConfigurationFields } from '../ui/ConfigurationFields';
 import type { AssemblyInstance, AssemblyTab, CadDocument, PartStudioTab, SelRef, Vec3 } from '../core/types';
 import type { PartMesh } from '../kernel/protocol';
-import { activeAssembly, hiddenIn, setInstanceHidden, useDoc, withAssembly } from '../store/docStore';
-import { sameRef, useEditor } from '../store/editorStore';
+import { activeAssembly, hiddenIn, setInstanceHidden, studioById, useDoc, withAssembly } from '../store/docStore';
+import { sameRef, useEditor, type ContextMenuItem } from '../store/editorStore';
 import { uid } from '../core/ids';
 import { LENGTH_FACTOR, formatNumber } from '../core/expr';
 import { Icon } from '../ui/icons';
 import { t, tIn } from '../i18n';
 import { buildStudioParts, useAssembly } from './sources';
-import { composeAssembly, insertPosition, instanceName, parseInstanceConnector } from './compose';
+import { composeAssembly, insertPosition, instanceName, parseInstanceConnector, sourceMesh } from './compose';
 import {
   animatableMotions,
   applySolve,
@@ -39,6 +39,30 @@ import type { AssemblyGroup, AssemblyMate, AssemblyMateType, MateEnd, MateLimits
 import { requestRebuild } from '../store/rebuild';
 
 const useInsert = create<{ open: boolean }>(() => ({ open: false }));
+
+export function assemblyPartMenuItems(instanceId: string, exportDisabled = false): ContextMenuItem[] {
+  const { doc, update } = useDoc.getState();
+  const asm = activeAssembly(doc);
+  const instance = asm && findInstance(asm, useAssembly.getState().sources, instanceId);
+  const studio = instance && !instance.assemblyId ? studioById(doc, instance.studioId) : null;
+  return [
+    {
+      label: t('Edit part'),
+      icon: 'edit',
+      disabled: !studio,
+      action: doc && instance && studio ? () => {
+        useEditor.setState({ partToReveal: { docId: doc.id, studioId: studio.id, partId: instance.partId } });
+        update((d) => void (d.activeTab = studio.id), { view: true });
+      } : undefined,
+    },
+    {
+      label: t('Export part model'),
+      icon: 'export',
+      disabled: exportDisabled,
+      action: exportDisabled ? undefined : () => useEditor.setState({ exportOpen: { instanceId } }),
+    },
+  ];
+}
 
 /** Instances referenced by the selection (faces, edges, vertices or whole instances). */
 export function selectedInstances(selection: SelRef[]): string[] {
@@ -206,6 +230,12 @@ function SubRows({ sub, path, depth, acting, open, toggle }: { sub: AssemblyTab;
               onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? ed().select(ref) : ed().setSelection([ref]))}
               onMouseEnter={() => ed().setListHover([ref])}
               onMouseLeave={() => ed().setListHover(null)}
+              onContextMenu={c.assemblyId ? undefined : (e) => {
+                e.preventDefault();
+                useEditor.setState({
+                  contextMenu: { x: e.clientX, y: e.clientY, items: assemblyPartMenuItems(id, !sourceMesh(sources, c)) },
+                });
+              }}
             >
               <span
                 className="tree-toggle"
@@ -362,13 +392,12 @@ export function InstanceList() {
           },
           { label: inst.fixed ? t('Unfix') : t('Fix instance'), icon: 'lock', action: () => updateInstances([inst.id], (i) => void (i.fixed = !inst.fixed)) },
           { label: inst.hidden ? t('Show') : t('Hide'), icon: inst.hidden ? 'eye' : 'eyeOff', action: () => setInstanceHidden(inst.id, !inst.hidden) },
-          {
-            label: inst.assemblyId ? t('Open sub-assembly') : t('Edit source Part Studio'),
-            icon: inst.assemblyId ? 'assembly' : 'partStudio',
-            action: () => useDoc.getState().update((d) => void (d.activeTab = inst.studioId), { view: true }),
-          },
           ...(inst.assemblyId
             ? [
+                {
+                  label: t('Open sub-assembly'), icon: 'assembly',
+                  action: () => useDoc.getState().update((d) => void (d.activeTab = inst.studioId), { view: true }),
+                },
                 {
                   // flexible (Onshape): its parts move here as its own mates allow; rigid again: they go back
                   label: inst.flexible ? t('Make rigid') : t('Make flexible'),
@@ -382,7 +411,7 @@ export function InstanceList() {
                     }),
                 },
               ]
-            : []),
+            : assemblyPartMenuItems(inst.id, !sourceMesh(sources, inst))),
           { separator: true, label: '' },
           { label: t('Delete'), icon: 'trash', danger: true, action: () => deleteInstances([inst.id]) },
         ],

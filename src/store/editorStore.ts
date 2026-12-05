@@ -208,7 +208,9 @@ export interface EditorState {
   viewCmd: { id: number; cmd: ViewCommand } | null;
   measure: MeasureResult | null;
   contextMenu: ContextMenuState | null;
-  exportOpen: { partIds: string[] } | null;
+  /** Source part to select and reveal when its Part Studio finishes building. */
+  partToReveal: { docId: string; studioId: string; partId: string } | null;
+  exportOpen: { partIds: string[] } | { instanceId: string } | null;
   /** The material dialog, for these parts. */
   materialOpen: { partIds: string[] } | null;
   toast: { id: number; text: string; kind: 'info' | 'error' } | null;
@@ -413,6 +415,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
   viewCmd: null,
   measure: null,
   contextMenu: null,
+  partToReveal: null,
   exportOpen: null,
   materialOpen: null,
   toast: null,

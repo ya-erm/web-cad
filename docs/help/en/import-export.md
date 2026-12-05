@@ -40,6 +40,10 @@ An open [exploded view](assembly-exploded#exploded) does not affect the export: 
 
 The file is named "Document — Assembly" (or after the instance when there is one), with the version's name as [for parts](#export-parts): "Document — Assembly 1 v3.step".
 
+### Exporting one part from an assembly {#export-assembly-part}
+
+Right-click a part in the **Instances** list or the graphics area and choose **Export part model**. You can pick a part inside a sub-assembly. The dialog offers STEP, STL, OBJ, and 3MF. The file contains the part in the selected instance's configuration, in the source Part Studio's coordinate system.
+
 ## Exporting a sketch to DXF {#export-dxf}
 
 Right-click a sketch in the [feature list](feature-list) → **Export DXF**. Construction geometry is saved with a separate line style. The file units are millimeters (or inches if they are the document units).

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEditor, sameRef } from '../store/editorStore';
 import { activeStudio, useDoc, withStudio } from '../store/docStore';
 import { uid } from '../core/ids';
@@ -33,14 +33,28 @@ function setPartsHidden(ids: string[], hidden: boolean) {
 export function PartsList() {
   const build = useEditor((s) => s.build);
   const selection = useEditor((s) => s.selection);
+  const partToReveal = useEditor((s) => s.partToReveal);
   const doc = useDoc((s) => s.doc);
   const studio = activeStudio(doc);
+  const revealId = partToReveal && partToReveal.docId === doc?.id && partToReveal.studioId === studio?.id ? partToReveal.partId : undefined;
+  const revealRow = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [name, setName] = useState('');
   // composite parts shown with their bodies
   const [expanded, setExpanded] = useState<string[]>([]);
   const parts = build?.parts ?? [];
   const ed = useEditor.getState;
+
+  useEffect(() => {
+    if (!revealId || !build || ed().partToReveal !== partToReveal) return;
+    if (revealRow.current) {
+      revealRow.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      useEditor.setState({ partToReveal: null, selection: [{ kind: 'part', partId: revealId }], measure: null });
+    } else {
+      useEditor.setState({ partToReveal: null });
+      ed().showToast('The part is unavailable with the current Part Studio settings');
+    }
+  }, [build, partToReveal, revealId]);
 
   /** A feature of the Part Studio, inserted at the rollback bar. */
   const insertFeature = <T extends 'deletePart'>(type: T, params: FeatureParamsMap[T]) => {
@@ -185,6 +199,7 @@ export function PartsList() {
             head,
             <div
               key={p.id}
+              ref={p.id === revealId ? revealRow : undefined}
               className={'tree-item' + (sel ? ' selected' : '')}
               // with a feature dialog open: into its active field when it takes parts (Merge scope, Boolean tools …)
               onClick={() => ed().pickIntoField(ref, 'part') || ed().select(ref)}

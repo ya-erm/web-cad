@@ -16,7 +16,7 @@ import { edgeSig, faceSig, vertexSig } from '../kernel/sigs';
 import { useEditor, refKey, sameRef, type EditorState } from '../store/editorStore';
 import { activeAssembly, activeStudio, activeTab, hiddenIn, setInstanceHidden, useDoc } from '../store/docStore';
 import { assemblyDragEnd, assemblyDragMove, assemblyDragStart, dragInstance } from '../assembly/drag';
-import { mateDialogOpen, selectedInstances, selectedUnits } from '../assembly/AssemblyUI';
+import { assemblyPartMenuItems, mateDialogOpen, selectedInstances, selectedUnits } from '../assembly/AssemblyUI';
 import { angleAbout, closestOnAxis, placedTriad, rayPlane, TRIAD, TRIAD_AXES, triadStep, wrapAngle, type TriadFrame, type TriadHandle } from '../assembly/triad';
 import { useDragPreview } from '../assembly/drag';
 import { animationOpen } from '../assembly/AnimateUI';
@@ -2497,6 +2497,7 @@ export class Engine {
         });
         items.push({ label: t('Mass properties'), icon: 'massProps', action: () => ed.setSelection([{ kind: 'part', partId: pid }]) });
         items.push({ label: t('Material…'), icon: 'massProps', action: () => useEditor.setState({ materialOpen: { partIds: [pid] } }) });
+        if (activeAssembly(useDoc.getState().doc)) items.push(...assemblyPartMenuItems(pid));
       }
       items.push({ separator: true, label: '' });
     }

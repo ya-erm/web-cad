@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Engine } from './engine';
 import type { AssemblyInstance, SelRef } from '../core/types';
 import { vertexSig } from '../kernel/sigs';
-import { activeAssembly, activeStudio, newAssemblyTab, newDocument, useDoc } from '../store/docStore';
+import { activeAssembly, activeStudio, newAssemblyTab, newDocument, newPartStudio, useDoc } from '../store/docStore';
 import { useEditor } from '../store/editorStore';
+import { useAssembly } from '../assembly/sources';
 import { t } from '../i18n';
 
-function hideFromViewport(partId: string) {
+function viewportMenu(partId: string) {
   const ref: SelRef = { kind: 'vertex', partId, index: 0, sig: vertexSig([0, 0, 0]) };
   // Exercise the real viewport menu without creating a WebGL renderer.
   const engine = Object.assign(Object.create(Engine.prototype) as { onContextMenu(event: MouseEvent): void }, {
@@ -15,14 +16,80 @@ function hideFromViewport(partId: string) {
     sketchEditor: { active: false },
   });
   engine.onContextMenu({ clientX: 0, clientY: 0 } as MouseEvent);
-  const action = useEditor.getState().contextMenu?.items.find((item) => item.label === t('Hide'))?.action;
+  return useEditor.getState().contextMenu?.items ?? [];
+}
+
+function hideFromViewport(partId: string) {
+  const action = viewportMenu(partId).find((item) => item.label === t('Hide'))?.action;
   expect(action).toBeTypeOf('function');
   action?.();
 }
 
 afterEach(() => {
   useDoc.setState({ doc: null, readOnly: false });
-  useEditor.setState({ contextMenu: null, selection: [] });
+  useEditor.setState({ contextMenu: null, exportOpen: null, partToReveal: null, selection: [] });
+  useAssembly.setState({ sources: new Map() });
+});
+
+describe('viewport context menu export', () => {
+  it('passes the picked leaf path to the part model export dialog', () => {
+    const doc = newDocument('Model');
+    const sub = newAssemblyTab('Sub-assembly');
+    const asm = newAssemblyTab();
+    sub.instances = [{ id: 'leaf', name: 'Leaf', studioId: activeStudio(doc)!.id, partId: 'body', position: [0, 0, 0], rotation: [0, 0, 0] }];
+    asm.instances = [{ id: 'outer', name: 'Sub', studioId: sub.id, assemblyId: sub.id, partId: '', position: [0, 0, 0], rotation: [0, 0, 0] }];
+    doc.tabs.push(sub, asm);
+    doc.activeTab = asm.id;
+    useDoc.setState({ doc, readOnly: true });
+
+    const exportItem = viewportMenu('outer/leaf').find((item) => item.label === t('Export part model'));
+    expect(exportItem?.action).toBeTypeOf('function');
+    exportItem?.action?.();
+
+    expect(useEditor.getState().exportOpen).toEqual({ instanceId: 'outer/leaf' });
+  });
+
+  it('offers the assembly command only in an assembly', () => {
+    useDoc.setState({ doc: newDocument('Model'), readOnly: true });
+
+    expect(viewportMenu('body').some((item) => item.label === t('Export part model'))).toBe(false);
+  });
+});
+
+describe('viewport context menu editing', () => {
+  it('opens the source Part Studio and targets the picked part inside a sub-assembly', () => {
+    const doc = newDocument('Model');
+    const studio = newPartStudio('Source');
+    studio.configChoice = { size: 'default' };
+    const sub = newAssemblyTab('Sub-assembly');
+    const asm = newAssemblyTab();
+    sub.instances = [{ id: 'leaf', name: 'Leaf', studioId: studio.id, partId: 'body', position: [0, 0, 0], rotation: [0, 0, 0], configuration: { size: 'large' } }];
+    asm.instances = [{ id: 'outer', name: 'Sub', studioId: sub.id, assemblyId: sub.id, partId: '', position: [0, 0, 0], rotation: [0, 0, 0] }];
+    doc.tabs.push(studio, sub, asm);
+    doc.activeTab = asm.id;
+    useDoc.setState({ doc, readOnly: true });
+    useAssembly.setState({ sources: new Map([[sub.id, { assembly: sub, parts: new Map(), mates: [] }]]) });
+
+    const edit = viewportMenu('outer/leaf').find((item) => item.label === t('Edit part'));
+    expect(edit?.action).toBeTypeOf('function');
+    edit?.action?.();
+
+    expect(activeStudio(useDoc.getState().doc)).toBe(studio);
+    expect(useEditor.getState().partToReveal).toEqual({ docId: doc.id, studioId: studio.id, partId: 'body' });
+  });
+
+  it('disables the action if the source Part Studio is missing', () => {
+    const doc = newDocument('Model');
+    const asm = newAssemblyTab();
+    asm.instances = [{ id: 'leaf', name: 'Leaf', studioId: 'missing', partId: 'body', position: [0, 0, 0], rotation: [0, 0, 0] }];
+    doc.tabs.push(asm);
+    doc.activeTab = asm.id;
+    useDoc.setState({ doc });
+
+    const edit = viewportMenu('leaf').find((item) => item.label === t('Edit part'));
+    expect(edit?.disabled).toBe(true);
+    expect(edit?.action).toBeUndefined();
+  });
 });
 
 describe('viewport context menu visibility', () => {
