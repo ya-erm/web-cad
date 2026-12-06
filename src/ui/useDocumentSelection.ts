@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { t } from '../i18n';
+import type { ContextMenuItem } from '../store/editorStore';
 
 type SelectionItem = { id: string; name: string };
 
@@ -12,15 +14,23 @@ export function useDocumentSelection<T extends SelectionItem>(scope: string, ite
   const update = (change: (ids: Set<string>) => Set<string>) => {
     setSelection((current) => current.scope === scope ? { scope, ids: change(current.ids) } : current);
   };
+  const toggle = (id: string) => update((previous) => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   return {
     selected,
     count: items.length,
+    active: selected.length > 0,
     has: (id: string) => ids.has(id),
-    toggle: (id: string) => update((previous) => {
-      const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+    toggle,
+    menuItem: (id: string, disabled: boolean): ContextMenuItem => ({
+      label: t(ids.has(id) ? 'Deselect item' : 'Select item'),
+      icon: ids.has(id) ? 'close' : 'check',
+      disabled,
+      action: () => { if (!disabled) toggle(id); },
     }),
     selectAll: () => update(() => new Set(items.map((item) => item.id))),
     clear: () => update(() => new Set()),

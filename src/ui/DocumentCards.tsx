@@ -17,7 +17,8 @@ export function openCardMenu(e: React.MouseEvent, owner: string, items: ContextM
     y = r.bottom + 4;
   }
   menuOwner = owner;
-  useEditor.setState({ contextMenu: { x, y, items } });
+  const keyboardTrigger = e.type === 'click' && e.detail === 0 ? e.currentTarget as HTMLElement : undefined;
+  useEditor.setState({ contextMenu: { x, y, items, keyboardTrigger } });
 }
 
 /** The "⋯" button in the corner of a card (on hover): the same menu as a right click on the card. */
@@ -98,6 +99,21 @@ export function FolderCardMeta({ name, count, children }: { name: string; count:
         </div>
       )}
       <div className="doc-date">{count ? `${t('Documents')}: ${count}` : t('Empty folder')}</div>
+    </div>
+  );
+}
+
+export function DocumentCardLocation({ icon, label, title = label, children }: {
+  icon: 'cloud' | 'folder' | 'document';
+  label: string;
+  title?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="doc-date doc-location">
+      <Icon name={icon} size={12} />
+      <span className="doc-location-label" title={title}>{label}</span>
+      {children}
     </div>
   );
 }

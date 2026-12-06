@@ -9,20 +9,16 @@ export function DocumentSelectionToolbar({
   busy?: boolean;
   children: ReactNode;
 }) {
-  if (!selection.count) return null;
   const count = selection.selected.length;
+  if (!count) return null;
   return (
     <div className="docs-selection">
+      <span role="status">{t('Selected: {count}').replace('{count}', String(count))}</span>
       <button className="btn small" disabled={busy || count === selection.count} onClick={selection.selectAll}>
         {t('Select all')}
       </button>
-      {count > 0 && (
-        <>
-          <span role="status">{t('Selected: {count}').replace('{count}', String(count))}</span>
-          <button className="btn small" disabled={busy} onClick={selection.clear}>{t('Clear selection')}</button>
-          {children}
-        </>
-      )}
+      <button className="btn small" disabled={busy} onClick={selection.clear}>{t('Clear selection')}</button>
+      {children}
     </div>
   );
 }

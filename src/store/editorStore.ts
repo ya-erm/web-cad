@@ -168,6 +168,7 @@ export interface ContextMenuState {
   x: number;
   y: number;
   items: ContextMenuItem[];
+  keyboardTrigger?: HTMLElement;
   palette?: {
     colors: string[];
     onPick: (color: string) => void;

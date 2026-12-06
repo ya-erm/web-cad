@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useDoc } from '../store/docStore';
 import {
   addFolder,
@@ -25,7 +26,7 @@ import { copiedVersionIds, importVersions, withCopiedVersions } from '../store/v
 import { baseOf, dirOf, folderSupported, within, type FileLink } from '../store/localFolder';
 import { folderPreview } from './folderPreview';
 import { useEditor, type ContextMenuItem } from '../store/editorStore';
-import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta } from './DocumentCards';
+import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta, DocumentCardLocation } from './DocumentCards';
 import { ConfirmDocumentDeletion, DocumentSelect, DocumentSelectionToolbar } from './DocumentSelection';
 import { useDocumentSelection } from './useDocumentSelection';
 import { Icon } from './icons';
@@ -250,6 +251,7 @@ function FolderIntro({ onAdded }: { onAdded: (id: string) => void }) {
 function FolderView({
   folder,
   path,
+  selectionHeading,
   onGo,
   onOpen,
   onRemoved,
@@ -260,6 +262,7 @@ function FolderView({
 }: {
   folder: Folder;
   path: string;
+  selectionHeading: HTMLElement | null;
   onGo: (path: string) => void;
   onOpen: (id: string) => void;
   onRemoved: () => void;
@@ -333,7 +336,7 @@ function FolderView({
         {access && (
           <>
             <button className="btn small primary" onClick={() => void create()}>
-              <Icon name="plus" size={14} /> {t('New document in the folder')}
+              <Icon name="plus" size={14} /> {t('New document')}
             </button>
             <button className="btn small" onClick={() => void newFolder()}>
               <Icon name="folder" size={14} /> {t('New folder')}
@@ -378,11 +381,14 @@ function FolderView({
         </div>
       ) : (
         <>
-          <DocumentSelectionToolbar selection={selection} busy={deletingBusy}>
-            <button className="btn small danger" disabled={deletingBusy} onClick={() => setDeleting(selection.selected)}>
-              <Icon name="trash" size={14} /> {t('Delete selected')}
-            </button>
-          </DocumentSelectionToolbar>
+          {selectionHeading && createPortal(
+            <DocumentSelectionToolbar selection={selection} busy={deletingBusy}>
+              <button className="btn small danger" disabled={deletingBusy} onClick={() => setDeleting(selection.selected)}>
+                <Icon name="trash" size={14} /> {t('Delete selected')}
+              </button>
+            </DocumentSelectionToolbar>,
+            selectionHeading,
+          )}
           {subs.length > 0 && (
             <div className="folder-grid">
               {subs.map((p) => {
@@ -390,6 +396,7 @@ function FolderView({
                 const preview = folderPreview(folder.files, p);
                 const { count } = preview;
                 const menu = (): ContextMenuItem[] => [
+                  selection.menuItem(key, deletingBusy || renaming === key),
                   { label: t('Open'), icon: 'folder', action: () => onGo(p) },
                   { label: t('Rename'), icon: 'rename', action: () => setRenaming(key) },
                   { label: t('Move to folder…'), icon: 'folder', action: () => onMove({ kind: 'dir', folder: folderId, path: p }) },
@@ -407,7 +414,9 @@ function FolderView({
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, `${folderId}:${key}`, menu())}
                     {...drop.props(folder, p)}
                   >
-                    <DocumentSelect name={baseOf(p)} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={renaming === key} />
+                    {selection.active && (
+                      <DocumentSelect name={baseOf(p)} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={renaming === key} />
+                    )}
                     <FolderPreview shown={preview.shown.map((f) => thumb(f.name))} more={preview.more} />
                     <FolderCardMeta name={baseOf(p)} count={count}>
                       {renaming === key ? (
@@ -432,6 +441,7 @@ function FolderView({
                 const key = `file:${f.name}`;
                 const src = thumb(f.name);
                 const menu = (): ContextMenuItem[] => [
+                  selection.menuItem(key, deletingBusy || renaming === key),
                   {
                     label: t('Open in new tab'),
                     icon: 'openInNewTab',
@@ -457,7 +467,9 @@ function FolderView({
                     onClick={() => renaming !== key && void open(f.name)}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, `${folderId}:${key}`, menu())}
                   >
-                    <DocumentSelect name={f.title} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={renaming === key} />
+                    {selection.active && (
+                      <DocumentSelect name={f.title} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={renaming === key} />
+                    )}
                     <div className="doc-thumb">
                       {src ? <img src={src} alt="" draggable={false} /> : <Icon name="partStudio" size={40} />}
                     </div>
@@ -735,10 +747,23 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
     const keys = (to ? ['', ...above] : []).map((p) => `${folderId}:${p}`);
     setExpanded((x) => (keys.every((k) => x.includes(k)) ? x : [...new Set([...x, ...keys])]));
   };
-  const linkTitle = (id: string) => {
-    const l = links[id];
-    const f = l && folders.find((x) => x.id === l.folder);
-    return f ? `${t('A file of the folder on this computer')}: ${f.dir.name}/${l.name}` : undefined;
+  const recentLocation = (doc: (typeof all)[number]) => {
+    const link = links[doc.id];
+    const folder = link && folders.find((f) => f.id === link.folder);
+    const file = folder && `${folder.dir.name}/${link.name}`;
+    const libraryPath = doc.folderId && libraryFolders.some((f) => f.id === doc.folderId)
+      ? folderTrail(libraryFolders, doc.folderId).map((f) => f.name)
+      : [];
+    return (
+      <>
+        {doc.cloudSource && <DocumentCardLocation icon="cloud" label={t('Cloud copy on this device')} />}
+        {file && <DocumentCardLocation icon="folder" label={file}
+          title={`${t('A file of the folder on this computer')}: ${file}`} />}
+        {!doc.cloudSource && !file && (
+          <DocumentCardLocation icon="document" label={[t('In this browser'), ...libraryPath].join(' / ')} />
+        )}
+      </>
+    );
   };
   const add = async () => {
     if (!folderSupported()) return navigate('folders');
@@ -771,6 +796,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const docs = view === 'trash' ? trashed : recentDocuments(all, new Set(Object.keys(links)));
   const recentSelection = useDocumentSelection(view, view === 'docs' ? docs : []);
   const [recentBusy, setRecentBusy] = useState(false);
+  const [selectionHeading, setSelectionHeading] = useState<HTMLDivElement | null>(null);
   const trashRecentSelection = () => {
     const targets = recentSelection.selected;
     setRecentBusy(true);
@@ -817,6 +843,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           { label: t('Delete permanently'), icon: 'trash', danger: true, action: () => setConfirming(d.id) },
         ]
       : [
+          recentSelection.menuItem(d.id, recentBusy || renaming === d.id),
           { label: t('Open in new tab'), icon: 'openInNewTab', action: () => openRecent(d, true) },
           { label: t('Rename'), icon: 'rename', action: () => setRenaming(d.id) },
           { label: t('Duplicate'), icon: 'copy', action: () => void duplicateDocument(d.id) },
@@ -914,21 +941,13 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={() => !d.trashed && renaming !== d.id && openRecent(d)}
             onContextMenu={(e) => renaming !== d.id && openCardMenu(e, d.id, docMenu(d))}
           >
-            <DocumentSelect name={d.name} checked={recentSelection.has(d.id)} onChange={() => recentSelection.toggle(d.id)}
-              disabled={recentBusy || renaming === d.id} />
+            {recentSelection.active && (
+              <DocumentSelect name={d.name} checked={recentSelection.has(d.id)} onChange={() => recentSelection.toggle(d.id)}
+                disabled={recentBusy || renaming === d.id} />
+            )}
             <div className="doc-thumb">
               {d.thumbnail ? <img src={d.thumbnail} alt="" draggable={false} /> : <Icon name="partStudio" size={40} />}
             </div>
-            {linkTitle(d.id) && (
-              <span className="doc-folder" title={linkTitle(d.id)}>
-                <Icon name="folder" size={13} />
-              </span>
-            )}
-            {d.cloudSource && (
-              <span className="doc-folder doc-cloud" title={t('Cloud connected')} style={linkTitle(d.id) ? { left: 32 } : undefined}>
-                <Icon name="cloud" size={13} />
-              </span>
-            )}
             <div className="doc-meta">
               {renaming === d.id ? (
                 <input
@@ -955,22 +974,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
               <div className="doc-date">
                 {d.trashed ? `${t('Deleted')}: ${fmtDate(d.trashed)}` : `${t('Modified')}: ${fmtDate(d.modified)}`}
               </div>
-              {view === 'docs' && (
-                <div className="doc-date">
-                  {d.cloudSource
-                    ? t('Cloud copy on this device')
-                    : links[d.id]
-                      ? linkTitle(d.id)
-                      : `${t('In this browser')}${
-                          d.folderId && libraryFolders.some((f) => f.id === d.folderId)
-                            ? ' / ' +
-                              folderTrail(libraryFolders, d.folderId)
-                                .map((f) => f.name)
-                                .join(' / ')
-                            : ''
-                        }`}
-                </div>
-              )}
+              {view === 'docs' && recentLocation(d)}
             </div>
             {d.trashed ? (
               <div className="doc-actions trash-actions" onClick={(e) => e.stopPropagation()}>
@@ -1130,9 +1134,18 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
               )}
             </h2>
             <span className="library-heading-slot" ref={setLibraryHeading} />
+            <div className="docs-selection-slot" ref={setSelectionHeading}>
+              {view === 'docs' && (
+                <DocumentSelectionToolbar selection={recentSelection} busy={recentBusy}>
+                  <button className="btn small danger" disabled={recentBusy} onClick={trashRecentSelection}>
+                    <Icon name="trash" size={14} /> {t('Move to trash')}
+                  </button>
+                </DocumentSelectionToolbar>
+              )}
+            </div>
             {view === 'trash' && trashed.some((d) => !d.cloudSource || d.localTrash) && (
               <button
-                className={'btn small' + (confirming === 'empty' ? ' danger' : '')}
+                className={'btn small trash-delete-local' + (confirming === 'empty' ? ' danger' : '')}
                 onClick={() =>
                   confirmThen('empty', () => {
                     void Promise.all(trashed.filter((d) => !d.cloudSource || d.localTrash).map((d) => deleteDocument(d.id)));
@@ -1158,6 +1171,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             active={view === 'library' || view === 'trash'}
             trash={view === 'trash'}
             heading={libraryHeading}
+            selectionHeading={selectionHeading}
             onOpen={onOpen}
             path={view === 'library' ? path : ''}
             onGo={(id) => navigate('library', id)}
@@ -1176,6 +1190,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
               key={JSON.stringify([shownFolder.id, shownPath])}
               folder={shownFolder}
               path={shownPath}
+              selectionHeading={selectionHeading}
               onGo={(p) => go(shownFolder.id, p)}
               onOpen={onOpen}
               onCopy={copyFromFolder}
@@ -1185,14 +1200,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
               drop={drop}
             />
           ) : view === 'docs' ? (
-            <>
-              <DocumentSelectionToolbar selection={recentSelection} busy={recentBusy}>
-                <button className="btn small danger" disabled={recentBusy} onClick={trashRecentSelection}>
-                  <Icon name="trash" size={14} /> {t('Move to trash')}
-                </button>
-              </DocumentSelectionToolbar>
-              {list}
-            </>
+            list
           ) : view === 'folders' ? (
             <FolderIntro onAdded={(id) => go(id, '')} />
           ) : null}

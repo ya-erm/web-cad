@@ -61,7 +61,7 @@ The account menu → **API tokens…** issues time-limited access for an agent w
 
 ## Trash and recovery {#trash}
 
-To act on multiple documents, check their cards or click **Select all**, then click **Restore** or **Delete permanently** above the cards. WebCAD lists the selected documents for confirmation before deleting them permanently.
+To act on multiple documents, open the first card's **⋯** menu and click **Select item**. Check the other cards or click **Select all** in the heading, then click **Restore** or **Delete permanently** in the same toolbar. WebCAD lists the selected documents for confirmation before deleting them permanently.
 
 1. Click **Trash** on the left of the Documents page.
 2. Find the document and click **Restore** to return it to **Documents**.
@@ -115,7 +115,7 @@ In Chrome and Edge, WebCAD can work right in a folder on your computer. New proj
 
 1. On the documents page, click **Folder on this computer** at the left, then **Choose folder…**, and let the browser view and edit the files in it.
 2. The cards show the WebCAD files of the folder with pictures of their models: a project file keeps its card's picture, so it shows even before the document has been opened in this browser. Click a card to open the document.
-3. **New document in the folder** creates a document as a file of the folder right away. A document of the browser goes into a folder with **Save to the folder «…»** in its card menu (one item per folder).
+3. **New document** creates a document as a file of the folder right away. A document of the browser goes into a folder with **Save to the folder «…»** in its card menu (one item per folder).
 
 You can add several folders: they are listed at the left under **Folders on this computer**, and **Add folder…** adds one more. **Remove folder from the list** on a folder's page turns it off — the files and the documents stay, but are no longer linked.
 
@@ -126,10 +126,10 @@ WebCAD finds `.webcad` and `.webcad.json` files in subfolders up to 16 levels de
 - At the left, each folder shows its tree: an arrow opens and closes a branch, a click on a name opens that subfolder. The open branches are remembered. Long names are shortened with an ellipsis while folder icons keep the same size.
 - An open subfolder shows the way to it at the top (**Folder › Parts › Fasteners**): a click on any step goes back to that level. Below are the subfolders as tiles with the number of documents in each (nested ones included) and the cards of the documents of this level. A click on a tile opens the subfolder.
 - A subfolder tile shows the pictures of its documents (nested ones included, the most recently modified first). With one document, its picture fills the tile. Two to four documents are shown in a 2 × 2 grid. With more, the grid shows three pictures and "+N" in the fourth cell, the number of the other documents. An empty subfolder shows a folder icon. The folder icon beside the caption spans two rows; the name and document count align to its right.
-- **New folder** makes a subfolder at the current level and lets you type its name right away. **New document in the folder** creates a document in the subfolder that is open.
+- **New folder** makes a subfolder at the current level and lets you type its name right away. **New document** creates a document in the open folder.
 - A subfolder tile's menu (**⋯** or a right click) has **Open**, **Rename**, **Move to folder…** and **Delete folder**. A subfolder is renamed and moved with everything in it; its documents stay linked to their files.
 - **Delete file** in a project file's card menu and **Delete folder** in a subfolder's menu ask for confirmation. Deletion is permanent and removes the entry from disk. Deleting a subfolder also removes all its contents, including non-WebCAD files. Any linked document copies already in the browser become independent of the deleted files.
-- To delete several files and subfolders at once, check their cards or click **Select all**, then click **Delete selected** and confirm. Selection applies to the open folder.
+- To delete several files and subfolders at once, click **Select item** in the first card's menu. Check the other cards or click **Select all** in the heading, then click **Delete selected** and confirm. Selection applies to the open folder.
 - **Move to folder…** in the menu of a file card or a subfolder tile opens a window with the tree: choose a place and click **Move** (or double-click the place). A file can also go into another added folder, a subfolder only within its own folder. The place where the file or subfolder already is, and the subfolder itself with what is inside it, cannot be chosen.
 - You can also just drag a file card or a subfolder tile onto a subfolder tile, onto a step of the way at the top, or onto a branch of the tree at the left — the place that takes it is highlighted. A card of a browser document in **Documents** can be dragged onto a branch of the tree too: the document is saved into that subfolder as a file (one that is a file of a folder already — its file moves there).
 - **Show in the folder** in the card menu of a linked document in **Documents** opens the subfolder with its file.
@@ -139,7 +139,7 @@ Where the browser cannot move folders on the disk, a subfolder is moved by copyi
 
 How it works:
 
-- a document opened from the folder is linked to its file: every autosave writes the file too (the file name is shown next to **Saved**), and its card in **Documents** has a folder icon;
+- a document opened from the folder is linked to its file: every autosave writes the file too (the file name is shown next to **Saved**). Its card in **Recent documents** shows the file path with a folder icon below the date;
 - **Rename** in a file's card menu (**⋯** or a right click) renames both the file and the document in it. Renaming a linked document in the editor or in **Documents** renames its file too (a file name that differs from the document's stays until the document is renamed);
 - the file is the main copy. Opened from the folder, the document is read from the file — unless the browser has newer changes that could not be written; those are written to the file;
 - if another program changes the open document's file (an editor, git, a cloud folder's sync, WebCAD in another tab), the document is read again from the file within a few seconds or when you come back to the window, with the message "The file was changed by another program: the document is read again". While a sketch or a feature dialog is open the document is not read again; if your changes get written first, the other program's file is not lost: it is kept beside as "… (changed outside)";
@@ -158,14 +158,14 @@ Updating is explicit through the menu; disk edits do not each trigger a cloud up
 
 ## My documents and folders {#libraries}
 
-In **My documents** and **Recent documents**, check multiple cards and click **Move to trash**. In **My documents**, you can also check and delete several empty folders at once.
+In **My documents** and **Recent documents**, click **Select item** in the first card's menu, check the other cards, and click **Move to trash** in the heading. In **My documents**, you can also check and delete several empty folders at once.
 
 **My documents** is one managed library. A document lives on this device and, when cloud storage is connected, has a cloud instance with a shared ID. One card shows its availability and pending cloud changes. **Recent documents** also groups known instances of the same document. The My documents and computer-folder trees remain visible when switching sections. Expanded branches are remembered in this browser; selection highlights only the current section. Click a folder in either tree to open it.
 
 Folders use the same bar and cards as computer folders:
 
 - Use the breadcrumb bar and left-hand tree to navigate nested folders.
-- **New document in the folder** creates a local document at the current location. **New folder** creates a folder with its name ready to edit. A subfolder inside a connected cloud folder is created in the cloud too.
+- **New document** creates a local document at the current location. **New folder** creates a folder with its name ready to edit. A subfolder inside a connected cloud folder is created in the cloud too.
 - Folder cards show one thumbnail, a mosaic, or **+N**. Counts include nested documents.
 - **⋯** and right-click menus offer renaming, **Move to folder…**, and deleting empty folders.
 - Drag documents or folders onto a folder, a tree item, or an ancestor breadcrumb. Self and descendant moves are rejected. The move dialog supports choosing a destination and **Move**, or double-clicking the destination.
@@ -175,7 +175,7 @@ Folder names and locations are metadata: moving or renaming them does not rebuil
 
 Linked local copies appear under one card. **Versions and cloud…** shows thumbnails, dates, sizes, cloud status, and a **Newest** label. Sizes in the version list are for compressed project archives without thumbnails. Local copies synced with the current revision use its cloud thumbnail. From this dialog you can open a version or upload a local copy. The trash button inside a row moves just that copy to the browser trash, where it can be restored. Documents with independent IDs keep separate cards.
 
-Card modification dates use local time in **DD.MM.YYYY HH:mm:ss** format, with hours from 00 to 23. A cloud badge in the upper-left corner indicates a cloud connection; the card status shows changes awaiting upload. Folder navigation updates the page address, so browser **Back** / **Forward** and the iOS back gesture traverse folders.
+Card modification dates use local time in **DD.MM.YYYY HH:mm:ss** format, with hours from 00 to 23. The row below the date shows the cloud status and any changes awaiting upload. Folder navigation updates the page address, so browser **Back** / **Forward** and the iOS back gesture traverse folders.
 
 ## Saving to the cloud {#cloud}
 

@@ -6,7 +6,7 @@ import { dirtyDocument } from '../cloud/syncCore';
 import { documentTime } from './documentTime';
 import { Icon } from './icons';
 import { createPortal } from 'react-dom';
-import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta } from './DocumentCards';
+import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta, DocumentCardLocation } from './DocumentCards';
 import { ConfirmDocumentDeletion, DocumentSelect, DocumentSelectionToolbar } from './DocumentSelection';
 import { useDocumentSelection } from './useDocumentSelection';
 import { CloudMoveDialog } from './CloudMoveDialog';
@@ -146,6 +146,7 @@ export function CloudLibrary({
   onGo,
   sidebar,
   heading,
+  selectionHeading,
   trash = false,
   active = true,
   uploadBusy = false,
@@ -159,6 +160,7 @@ export function CloudLibrary({
   onGo: (id: string) => void;
   sidebar?: HTMLElement | null;
   heading?: HTMLElement | null;
+  selectionHeading: HTMLElement | null;
   trash?: boolean;
   active?: boolean;
   uploadBusy?: boolean;
@@ -592,6 +594,7 @@ export function CloudLibrary({
     await changeLibrary({ kind: 'remove', id: f.id });
   };
   const folderMenu = (f: UnifiedFolder): ContextMenuItem[] => [
+    ...(folderIsEmpty(f.id) ? [selection.menuItem('folder:' + f.id, busy || renaming === 'folder:' + f.id)] : []),
     { label: t('Open'), icon: 'folder', action: () => onGo(f.id) },
     {
       label: t('Rename'),
@@ -668,6 +671,7 @@ export function CloudLibrary({
   const documentMenu = (d: LibraryDocument): ContextMenuItem[] =>
     trash
       ? [
+          selection.menuItem('document:' + d.id, busy),
           ...(!d.cloud?.deleting
             ? [{ label: t('Restore'), icon: 'undo', disabled: busy, action: () => void changeTrash(d, false) } as const]
             : []),
@@ -676,6 +680,7 @@ export function CloudLibrary({
             : []),
         ]
       : [
+          selection.menuItem('document:' + d.id, busy || renaming === 'document:' + d.id),
           { label: t('Open'), icon: 'document', action: () => void open(d) },
           { label: t('Open in new tab'), icon: 'openInNewTab', action: () => void open(d, { newTab: true }) },
           { label: t('Versions and cloud…'), icon: 'cloud', action: () => setVariants({ id: d.id, newTab: false }) },
@@ -771,6 +776,25 @@ export function CloudLibrary({
           heading,
         )}
       {sidebar && createPortal(<div className="library-sidebar-tree">{node('')}</div>, sidebar)}
+      {active && selectionHeading && createPortal(
+        <DocumentSelectionToolbar selection={selection} busy={busy}>
+          {trash && (
+            <button className="btn small" disabled={busy || selectedDocuments.some((d) => d.cloud?.deleting)}
+              onClick={() => void applySelection(selection.selected, 'restore')}>
+              <Icon name="undo" size={14} /> {t('Restore')}
+            </button>
+          )}
+          <button
+            className="btn small danger"
+            disabled={busy || (trash && selectedDocuments.some((d) => !canDeleteFromTrash(d)))}
+            onClick={trash || selectionHasFolders ? openSelectionConfirmation : () => void applySelection(selection.selected, 'trash')}
+          >
+            <Icon name="trash" size={14} />
+            {t(trash ? 'Delete permanently' : selectionHasFolders ? 'Delete selected' : 'Move to trash')}
+          </button>
+        </DocumentSelectionToolbar>,
+        selectionHeading,
+      )}
       {active && (
         <>
           {!trash && (
@@ -793,7 +817,7 @@ export function CloudLibrary({
               <span className="spacer" />
               <button className="btn small primary" disabled={busy} onClick={createDocument}>
                 <Icon name="plus" size={14} />
-                {t('New document in the folder')}
+                {t('New document')}
               </button>
               <button className="btn small" disabled={busy} onClick={createFolder}>
                 <Icon name="folder" size={14} />
@@ -814,22 +838,6 @@ export function CloudLibrary({
               {error}
             </div>
           )}
-          <DocumentSelectionToolbar selection={selection} busy={busy}>
-            {trash && (
-              <button className="btn small" disabled={busy || selectedDocuments.some((d) => d.cloud?.deleting)}
-                onClick={() => void applySelection(selection.selected, 'restore')}>
-                <Icon name="undo" size={14} /> {t('Restore')}
-              </button>
-            )}
-            <button
-              className="btn small danger"
-              disabled={busy || (trash && selectedDocuments.some((d) => !canDeleteFromTrash(d)))}
-              onClick={trash || selectionHasFolders ? openSelectionConfirmation : () => void applySelection(selection.selected, 'trash')}
-            >
-              <Icon name="trash" size={14} />
-              {t(trash ? 'Delete permanently' : selectionHasFolders ? 'Delete selected' : 'Move to trash')}
-            </button>
-          </DocumentSelectionToolbar>
           {children.length > 0 && (
             <div className="folder-grid">
               {children.map((f) => {
@@ -847,7 +855,7 @@ export function CloudLibrary({
                     onClick={() => renaming !== key && onGo(f.id)}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, key, folderMenu(f))}
                   >
-                    {folderIsEmpty(f.id) && (
+                    {selection.active && folderIsEmpty(f.id) && (
                       <DocumentSelect name={f.name} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={busy || renaming === key} />
                     )}
                     <FolderPreview shown={preview.shown.map((d) => d.thumbnail)} more={preview.more} />
@@ -866,6 +874,7 @@ export function CloudLibrary({
                 key = 'document:' + d.id;
               const bytes = d.cloud && storage?.userId === accountId ? storage?.usage.documents[d.cloud.id]?.bytes : undefined;
               const status = t(libraryDocumentStatus(d));
+              const cloudConnected = d.cloud || (!d.cloudDeleted && d.locals.some((local) => local.cloudSource));
               return (
                 <div
                   key={d.id}
@@ -887,7 +896,9 @@ export function CloudLibrary({
                   onClick={() => !trash && renaming !== key && void open(d)}
                   onContextMenu={(e) => renaming !== key && openCardMenu(e, key, documentMenu(d))}
                 >
-                  <DocumentSelect name={d.name} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={busy || renaming === key} />
+                  {selection.active && (
+                    <DocumentSelect name={d.name} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={busy || renaming === key} />
+                  )}
                   <div className="doc-thumb">
                     {d.thumbnail ? (
                       <img src={d.thumbnail} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" />
@@ -895,11 +906,6 @@ export function CloudLibrary({
                       <Icon name="partStudio" size={40} />
                     )}
                   </div>
-                  {(d.cloud || (!d.cloudDeleted && d.locals.some((l) => l.cloudSource))) && (
-                    <span className="doc-folder" title={t('Cloud connected')}>
-                      <Icon name="cloud" size={13} />
-                    </span>
-                  )}
                   <div className="doc-meta">
                     {renaming === key ? (
                       <RenameInput value={d.name} onDone={(value) => void rename(item, value)} />
@@ -909,11 +915,9 @@ export function CloudLibrary({
                     <div className="doc-date">
                       {t('Modified')}: {documentTime(d.modified)}
                     </div>
-                    <div className="doc-date library-document-state">
-                      <Icon name={d.cloud ? 'cloud' : 'document'} size={12} />
-                      <span className="library-document-label" title={status}>{status}</span>
+                    <DocumentCardLocation icon={cloudConnected ? 'cloud' : 'document'} label={status}>
                       {bytes !== undefined && <span className="library-document-size" title={t('Used in cloud')}>· {formatCloudSize(bytes)}</span>}
-                    </div>
+                    </DocumentCardLocation>
                     {d.locals.length > 1 && <div className="doc-date">{t('Local variants')}: {d.locals.length}</div>}
                   </div>
                   {trash && (

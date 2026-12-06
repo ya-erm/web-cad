@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LengthUnit } from '../core/types';
 import { useEditor } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
@@ -20,10 +20,16 @@ import { DEFAULT_DENSITY, massKg, partDensity } from '../core/materials';
 
 export function ContextMenu() {
   const menu = useEditor((s) => s.contextMenu);
+  const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
     const close = () => useEditor.setState({ contextMenu: null });
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      close();
+      menu.keyboardTrigger?.focus();
+    };
+    if (menu.keyboardTrigger) menuRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
     return () => {
@@ -32,10 +38,16 @@ export function ContextMenu() {
     };
   }, [menu]);
   if (!menu) return null;
+  const activate = (item: (typeof menu.items)[number]) => {
+    if (item.disabled) return;
+    useEditor.setState({ contextMenu: null });
+    menu.keyboardTrigger?.focus();
+    item.action?.();
+  };
   const x = Math.min(menu.x, window.innerWidth - 220);
   const y = Math.min(menu.y, window.innerHeight - 40 - menu.items.length * 30 - (menu.palette ? (menu.palette.opacity ? 120 : 90) : 0));
   return (
-    <div className="context-menu" style={{ left: x, top: Math.max(4, y) }} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={menuRef} className="context-menu" style={{ left: x, top: Math.max(4, y) }} onPointerDown={(e) => e.stopPropagation()}>
       {menu.items.map((it, i) =>
         it.separator ? (
           <div key={i} className="dropdown-sep" />
@@ -43,9 +55,14 @@ export function ContextMenu() {
           <div
             key={i}
             className={'dropdown-item' + (it.disabled ? ' disabled' : '') + (it.danger ? ' danger' : '')}
-            onClick={() => {
-              useEditor.setState({ contextMenu: null });
-              it.action?.();
+            role={menu.keyboardTrigger ? 'button' : undefined}
+            tabIndex={menu.keyboardTrigger && !it.disabled ? 0 : undefined}
+            aria-disabled={menu.keyboardTrigger && it.disabled ? true : undefined}
+            onClick={() => activate(it)}
+            onKeyDown={(event) => {
+              if (!menu.keyboardTrigger || (event.key !== 'Enter' && event.key !== ' ')) return;
+              event.preventDefault();
+              activate(it);
             }}
           >
             <span className="menu-icon">{it.icon && <Icon name={it.icon as IconName} size={16} />}</span>
