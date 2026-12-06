@@ -33,11 +33,17 @@ function setPartsHidden(ids: string[], hidden: boolean) {
 export function PartsList() {
   const build = useEditor((s) => s.build);
   const selection = useEditor((s) => s.selection);
+  const hoveredPartId = useEditor((s) => (s.hover && 'partId' in s.hover ? s.hover.partId : null));
   const partToReveal = useEditor((s) => s.partToReveal);
   const doc = useDoc((s) => s.doc);
   const studio = activeStudio(doc);
   const revealId = partToReveal && partToReveal.docId === doc?.id && partToReveal.studioId === studio?.id ? partToReveal.partId : undefined;
   const revealRow = useRef<HTMLDivElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const [search, setSearch] = useState<{ studioKey: string; text: string } | null>(null);
+  const studioKey = doc && studio ? `${doc.id}/${studio.id}` : null;
+  const filter = search?.studioKey === studioKey && !revealId ? search.text : null;
+  const setFilter = (text: string | null) => setSearch(studioKey && text !== null ? { studioKey, text } : null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [name, setName] = useState('');
   // composite parts shown with their bodies
@@ -47,6 +53,7 @@ export function PartsList() {
 
   useEffect(() => {
     if (!revealId || !build || ed().partToReveal !== partToReveal) return;
+    setSearch(null);
     if (revealRow.current) {
       revealRow.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       useEditor.setState({ partToReveal: null, selection: [{ kind: 'part', partId: revealId }], measure: null });
@@ -142,9 +149,12 @@ export function PartsList() {
   };
 
   // surfaces and composite parts apart, after the parts (Onshape: Parts / Surfaces / Composite parts)
-  const solids = parts.filter((p) => !p.surface && !p.composite);
-  const surfaces = parts.filter((p) => p.surface && !p.composite);
-  const composites = parts.filter((p) => p.composite);
+  const query = filter?.trim().toLowerCase();
+  const matches = query ? parts.filter((p) => p.name.toLowerCase().includes(query)) : parts;
+  const solids = matches.filter((p) => !p.surface && !p.composite);
+  const surfaces = matches.filter((p) => p.surface && !p.composite);
+  const composites = matches.filter((p) => p.composite);
+  const partCount = parts.filter((p) => p.composite ? p.composite.closed : !p.surface).length;
   const anyShown = parts.some((p) => !p.hidden);
   const group = (key: string, label: string, n: number) => (
     <div key={key} className="tree-group">
@@ -160,7 +170,7 @@ export function PartsList() {
       return (
         <div
           key={`${p.id}/${m.id}`}
-          className={'tree-item composite-member' + (own ? '' : ' consumed') + (own && selection.some((r) => sameRef(r, ref)) ? ' selected' : '')}
+          className={'tree-item composite-member' + (own ? '' : ' consumed') + (own && selection.some((r) => sameRef(r, ref)) ? ' selected' : '') + (own && hoveredPartId === m.id ? ' part-hover' : '')}
           title={own ? undefined : t('In the composite part only')}
           onClick={own ? () => ed().pickIntoField(ref, 'part') || ed().select(ref) : undefined}
           onMouseEnter={own ? () => ed().setHover(ref) : undefined}
@@ -173,19 +183,55 @@ export function PartsList() {
   return (
     <div className="panel-section parts">
       <div className="panel-header">
-        {t('Parts')} <span className="count">({solids.length + composites.filter((p) => p.composite!.closed).length})</span>
+        {t('Parts')} <span className="count">({partCount})</span>
+        <span className="spacer" />
+        <button
+          className={'icon-btn' + (filter !== null ? ' active' : '')}
+          type="button"
+          ref={searchButton}
+          style={{ width: 22, height: 22 }}
+          aria-label={t('Search parts')}
+          aria-expanded={filter !== null}
+          data-tip={t('Search parts')}
+          onClick={() => setFilter(filter === null ? '' : null)}
+        >
+          <Icon name="search" size={14} />
+        </button>
         {parts.length > 0 && (
           // all of them at once (surfaces too): hide while any is shown, else show all
-          <span
-            className="header-eye"
+          <button
+            className="icon-btn header-eye"
+            type="button"
+            aria-label={anyShown ? t('Hide all') : t('Show all')}
             title={anyShown ? t('Hide all') : t('Show all')}
             onClick={() => setPartsHidden(parts.map((part) => part.id), anyShown)}
           >
             <Icon name={anyShown ? 'eye' : 'eyeOff'} size={14} />
-          </span>
+          </button>
         )}
       </div>
+      {filter !== null && (
+        <div className="tree-search">
+          <input
+            type="search"
+            autoFocus
+            value={filter}
+            placeholder={t('Search parts')}
+            aria-label={t('Search parts')}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setFilter(null);
+                searchButton.current?.focus();
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="panel-body">
+        {query && !matches.length && <div className="tree-empty">{t('No parts found')}</div>}
         {[...solids, ...surfaces, ...composites].map((p, i) => {
           const ref = { kind: 'part' as const, partId: p.id };
           const sel = selection.some((r) => sameRef(r, ref));
@@ -200,7 +246,7 @@ export function PartsList() {
             <div
               key={p.id}
               ref={p.id === revealId ? revealRow : undefined}
-              className={'tree-item' + (sel ? ' selected' : '')}
+              className={'tree-item' + (sel ? ' selected' : '') + (hoveredPartId === p.id ? ' part-hover' : '')}
               // with a feature dialog open: into its active field when it takes parts (Merge scope, Boolean tools …)
               onClick={() => ed().pickIntoField(ref, 'part') || ed().select(ref)}
               onMouseEnter={() => ed().setHover(ref)}

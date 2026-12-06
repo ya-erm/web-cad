@@ -7,7 +7,8 @@ A part is a separate solid body in the Part Studio. Parts are created by feature
 The **Parts** list is below the feature list. The header shows the number of parts. With many parts, drag the line between the lists up to give them more room (see [Left panel size](interface#left-panel)).
 
 - Click to select a part (click again to deselect it). For a single selected part, the [measure panel](measure) shows the volume, surface area, mass, and center of mass.
-- When you hover over a part, it is highlighted in the graphics area.
+- Hover over a part in the graphics area to highlight its row. Hover over the row to highlight the part in the graphics area.
+- The **Search parts** button to the left of the eye filters the list by part, surface, or composite part name. Press `Esc` in the search field to restore the full list.
 - Double-click to rename (`Enter` saves, `Esc` cancels).
 - The eye icon at the right of the row hides or shows the part: it appears on hover, and anywhere on the row's right end works.
 - The eye in the **Parts** header hides all the parts (surfaces too) while any is shown, and shows them all when all are hidden — one undo step.

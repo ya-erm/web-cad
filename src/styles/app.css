@@ -1299,7 +1299,6 @@ body.panel-resizing-y * {
 }
 /* hide / show all the parts, at the header's right end */
 .panel-header .header-eye {
-  margin-left: auto;
   /* lined up with the rows' eyes below it (the header pads 10 px, the rows 8 − 4) */
   margin-right: -6px;
   display: flex;
@@ -1344,12 +1343,14 @@ body.panel-resizing-y * {
 .tree-item.selected {
   background: #fff1e3;
 }
-/* the feature that made the face under the cursor in the graphics area (a mark in the viewport's hover colour) */
-.tree-item.origin-hover {
+/* Mark the hovered part and the feature that made the face in the graphics area. */
+.tree-item.origin-hover,
+.tree-item.part-hover {
   background: var(--hover);
   box-shadow: inset 3px 0 0 #ffa31a;
 }
-.tree-item.selected.origin-hover {
+.tree-item.selected.origin-hover,
+.tree-item.selected.part-hover {
   background: #fff1e3;
 }
 .tree-item.editing {
@@ -1462,7 +1463,7 @@ body.panel-resizing-y * {
 .status-dot.under {
   background: #1565c0;
 }
-/* the feature list's search field, under its header */
+/* List search fields beneath their headers. */
 .tree-search {
   padding: 4px 8px 6px;
 }

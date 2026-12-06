@@ -33,9 +33,7 @@ The arc gets a coincident constraint with the start point and a tangent constrai
 
 1. Click **Center point arc**.
 2. Click the center, then the start point (it sets the radius).
-3. Click where the arc should end: only the angle matters, the radius stays the same.
-
-The arc is drawn counterclockwise from the start point to the end point.
+3. Move the pointer around the center in either direction. When the preview shows the arc you want, click the end point. The pointer sets the sweep and the start point sets the radius.
 
 ## Details {#details}
 

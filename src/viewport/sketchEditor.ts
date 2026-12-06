@@ -11,7 +11,7 @@ import { collectVariables, isDimension, makeEvalContext, sketchDims } from '../c
 import { configuredOf } from '../core/config';
 import { formatNumber, LENGTH_FACTOR, tryEvaluate } from '../core/expr';
 import { sampleEntity, sampleSpline } from '../sketch/curves';
-import { arcAngles, closestPointOnEntity, entityMap, naturalHandles, pointOf, type EntityMap } from '../sketch/curves';
+import { arcAngles, closestPointOnEntity, dist, entityMap, naturalHandles, pointOf, TAU, type EntityMap } from '../sketch/curves';
 import { extensionPoint, guideCrossing, inferDirection, quadrantPos, quadrants, type DirectionInference } from '../sketch/inference';
 import { computeRegions } from '../sketch/regions';
 import { solveSketch, frozenValues, initialVariant, measureConstraint, symmetryFit } from '../sketch/solver';
@@ -84,18 +84,37 @@ import { t } from '../i18n';
 
 type Pt = { pos: Vec2; snap: Snap };
 
+type CenterArcTool = {
+  k: 'centerArc';
+  center: Pt;
+  start: Pt;
+  radius: number;
+  startAngle: number;
+  pointerAngle: number;
+  pointerSweep: number;
+};
+
 type ToolState =
   | { k: 'idle' }
   | { k: 'line'; start: Pt; chainPoint?: string; firstPoint?: string; firstPos?: Vec2 }
   | { k: 'rect'; a: Pt }
   | { k: 'circle'; c: Pt }
   | { k: 'multi'; pts: Pt[] }
+  | CenterArcTool
   | { k: 'tarc'; start: Vec2; startPoint: string; tangent: Vec2; curveId: string }
   /** `toCurve`: a circle / arc picked with Shift — the distance to it, not to its centre. */
   | { k: 'dim'; refs: string[]; toCurve?: boolean }
   | { k: 'offset'; ids: string[] }
   /** Polygon size locked: moving the cursor (or typing) sets the number of sides (Onshape). */
   | { k: 'polySides'; c: Pt; v: Vec2; base: number; startPx: number };
+
+/** Use the sweep closest to the cursor's path, even when snapping moves the endpoint across the start ray. */
+function centerArcSweep(arc: CenterArcTool, end: Vec2) {
+  const [x, y] = arc.center.pos;
+  const endAngle = dist(arc.center.pos, end) < 1e-9 ? arc.pointerAngle : Math.atan2(end[1] - y, end[0] - x);
+  const delta = endAngle - arc.startAngle;
+  return (delta + TAU * Math.round((arc.pointerSweep - delta) / TAU)) % TAU;
+}
 
 const POLY_MIN = 3;
 const POLY_MAX = 50;
@@ -458,7 +477,7 @@ export class SketchEditor {
       circleCenter: 'Click the center, then a point on the circle.',
       circle3pt: 'Click three points on the circle.',
       arc3pt: 'Click the start, the end, then a point on the arc.',
-      arcCenter: 'Click the center, the start and the end of the arc.',
+      arcCenter: 'Click the center and start, then move around the center and click the end.',
       arcTangent: 'Start at the end of a line or arc.',
       spline: 'Click points; double-click or Enter to finish.',
       bezier: 'Click the start, two control points and the end.',
@@ -811,6 +830,7 @@ export class SketchEditor {
     }
     const p = this.toSketch(x, y);
     this.cursor = p;
+    this.trackCenterArc(p);
     const anchor = this.anchorPoint();
     const exclude = this.toolName === 'select' ? undefined : this.excludeIds();
     this.snap = this.toolName === 'select' ? null : this.computeSnap(x, y, p, exclude, anchor);
@@ -874,6 +894,8 @@ export class SketchEditor {
         return this.tool.a.pos;
       case 'circle':
         return this.tool.c.pos;
+      case 'centerArc':
+        return this.tool.start.pos;
       case 'multi':
         return this.tool.pts[this.tool.pts.length - 1]?.pos;
       default:
@@ -1136,6 +1158,54 @@ export class SketchEditor {
     this.polyTyped = '';
   }
 
+  private trackCenterArc(pointer: Vec2) {
+    const arc = this.tool;
+    if (arc.k !== 'centerArc' || dist(arc.center.pos, pointer) < this.px * 2) return;
+    const [x, y] = arc.center.pos;
+    const angle = Math.atan2(pointer[1] - y, pointer[0] - x);
+    const step = angle - arc.pointerAngle;
+    // Accumulate small rotations across the atan2 seam to preserve sweeps past 180°.
+    arc.pointerSweep += step - TAU * Math.round(step / TAU);
+    arc.pointerAngle = angle;
+  }
+
+  private placeCenterArc(point: Pt, pointer: Vec2, construction: boolean) {
+    const tool = this.tool;
+    if (tool.k === 'centerArc') {
+      this.trackCenterArc(pointer);
+      const sweep = centerArcSweep(tool, point.pos);
+      if (Math.abs(sweep) < 1e-9) return;
+      const { center, start, radius, startAngle } = tool;
+      const [x, y] = center.pos;
+      const angle = startAngle + sweep;
+      const end: Vec2 = [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+      const ccw = sweep > 0;
+      let id = '';
+      this.change((d) => {
+        const arc = ccw ? addArc(d, center.pos, start.pos, end, construction) : addArc(d, center.pos, end, start.pos, construction);
+        id = arc.id;
+        applySnap(d, arc.c, center.snap);
+        applySnap(d, ccw ? arc.p1 : arc.p2, start.snap);
+        if (point.snap.kind === 'point') applySnap(d, ccw ? arc.p2 : arc.p1, point.snap);
+      });
+      this.endTool();
+      if (id) this.offerQuick([{ type: 'radius', refs: [id] }]);
+      return;
+    }
+    if (tool.k === 'multi') {
+      const [center] = tool.pts;
+      const [x, y] = center.pos;
+      const radius = dist(center.pos, point.pos);
+      if (radius < 1e-9) return;
+      const startAngle = Math.atan2(point.pos[1] - y, point.pos[0] - x);
+      const pointerAngle = Math.atan2(pointer[1] - y, pointer[0] - x);
+      this.tool = { k: 'centerArc', center, start: point, radius, startAngle, pointerAngle, pointerSweep: 0 };
+    } else {
+      this.tool = { k: 'multi', pts: [point] };
+    }
+    this.updatePreview();
+  }
+
   /** "6 sides" next to the cursor while drawing a polygon (typed digits shown as typed). */
   private showPolySides(x: number, y: number) {
     this.sidesLabel.textContent = `${t('Sides')}: ${this.polyTyped || this.polySides}`;
@@ -1388,16 +1458,18 @@ export class SketchEditor {
         }
         return;
       }
+      case 'arcCenter':
+        this.placeCenterArc({ pos, snap }, p, cons);
+        return;
       case 'circle3pt':
       case 'arc3pt':
-      case 'arcCenter':
       case 'slot':
       case 'ellipse':
       case 'bezier':
       case 'conic':
       case 'spline': {
         const pts = this.tool.k === 'multi' ? [...this.tool.pts, { pos, snap }] : [{ pos, snap }];
-        const need: Partial<Record<SketchTool, number>> = { circle3pt: 3, arc3pt: 3, arcCenter: 3, slot: 3, ellipse: 3, bezier: 4, conic: 4 };
+        const need: Partial<Record<SketchTool, number>> = { circle3pt: 3, arc3pt: 3, slot: 3, ellipse: 3, bezier: 4, conic: 4 };
         const n = need[this.toolName];
         if (n === undefined || pts.length < n) {
           this.tool = { k: 'multi', pts };
@@ -1626,22 +1698,6 @@ export class SketchEditor {
           id = a.id;
           applySnap(d, ccw ? a.p1 : a.p2, pts[0].snap);
           applySnap(d, ccw ? a.p2 : a.p1, pts[1].snap);
-        });
-        if (id) this.offerQuick([{ type: 'radius', refs: [id] }]);
-        return;
-      }
-      case 'arcCenter': {
-        const [c, s, e] = P;
-        const r = Math.hypot(s[0] - c[0], s[1] - c[1]);
-        const ang = Math.atan2(e[1] - c[1], e[0] - c[0]);
-        const end: Vec2 = [c[0] + r * Math.cos(ang), c[1] + r * Math.sin(ang)];
-        let id = '';
-        this.change((d) => {
-          const a = addArc(d, c, s, end, cons);
-          id = a.id;
-          applySnap(d, a.c, pts[0].snap);
-          applySnap(d, a.p1, pts[1].snap);
-          if (pts[2].snap.kind === 'point') applySnap(d, a.p2, pts[2].snap);
         });
         if (id) this.offerQuick([{ type: 'radius', refs: [id] }]);
         return;
@@ -3623,6 +3679,11 @@ export class SketchEditor {
       case 'circle':
         poly(circlePts(st.c.pos, Math.hypot(c[0] - st.c.pos[0], c[1] - st.c.pos[1])));
         break;
+      case 'centerArc': {
+        const sweep = centerArcSweep(st, c);
+        if (Math.abs(sweep) >= 1e-9) poly(circlePts(st.center.pos, st.radius, st.startAngle, st.startAngle + sweep));
+        break;
+      }
       case 'tarc': {
         const g = tangentArcGeometry(st.start, st.tangent, c);
         if (g) {
@@ -3666,14 +3727,7 @@ export class SketchEditor {
             }
             break;
           case 'arcCenter':
-            if (P.length === 2) poly(circlePts(P[0], Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1])));
-            else {
-              const r = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]);
-              const a0 = Math.atan2(P[1][1] - P[0][1], P[1][0] - P[0][0]);
-              let a1 = Math.atan2(P[2][1] - P[0][1], P[2][0] - P[0][0]);
-              while (a1 < a0) a1 += Math.PI * 2;
-              poly(circlePts(P[0], r, a0, a1));
-            }
+            poly(circlePts(P[0], dist(P[0], c)));
             break;
           case 'slot':
             if (P.length === 2) seg(P[0], P[1]);

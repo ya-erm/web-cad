@@ -8,7 +8,7 @@ Adds bodies from STEP or STL files to the Part Studio.
 
 1. Click **Import**.
 2. Click the **STEP / STL…** button in the **File** field and select a `.step`, `.stp` or `.stl` file.
-3. For STEP, choose whether to import separate bodies or a single composite part. For STL, keep or clear **Recognize surfaces**.
+3. For STEP, use **Import as one composite part** below the **File** field. For STL, keep or clear **Recognize surfaces**.
 4. Wait for the preview and click ✓ (`Enter`).
 
 The feature name is taken from the file name.

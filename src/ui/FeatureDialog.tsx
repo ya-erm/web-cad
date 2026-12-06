@@ -865,51 +865,53 @@ function FileField() {
   const ref = useRef<HTMLInputElement>(null);
   if (!draft || draft.type !== 'import') return null;
   return (
-    <div className="fd-row">
-      <label>{t('File')}</label>
-      <div className="fd-control">
-        <button className="btn small" onClick={() => ref.current?.click()}>
-          <Icon name="upload" size={14} /> {draft.params.fileName || 'STEP / STL…'}
-        </button>
-        <input
-          ref={ref}
-          type="file"
-          accept=".step,.stp,.stl"
-          style={{ display: 'none' }}
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            const buf = new Uint8Array(await file.arrayBuffer());
-            let bin = '';
-            for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-            const data = btoa(bin);
-            const format = /\.stl$/i.test(file.name) ? 'stl' : 'step';
-            update((f) => {
-              if (f.type !== 'import') return;
-              f.params.fileName = file.name;
-              f.params.format = format;
-              f.params.data = data;
-              f.name = file.name.replace(/\.[^.]+$/, '');
-            });
-          }}
-        />
-        {draft.params.format === 'step' && (
-          <label>
-            <input
-              type="checkbox"
-              checked={!!draft.params.composite}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                update((f) => {
-                  if (f.type === 'import') f.params.composite = checked;
-                });
-              }}
-            />{' '}
-            {t('Import as one composite part')}
-          </label>
-        )}
+    <>
+      <div className="fd-row">
+        <label>{t('File')}</label>
+        <div className="fd-control">
+          <button className="btn small" onClick={() => ref.current?.click()}>
+            <Icon name="upload" size={14} /> {draft.params.fileName || 'STEP / STL…'}
+          </button>
+          <input
+            ref={ref}
+            type="file"
+            accept=".step,.stp,.stl"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const buf = new Uint8Array(await file.arrayBuffer());
+              let bin = '';
+              for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+              const data = btoa(bin);
+              const format = /\.stl$/i.test(file.name) ? 'stl' : 'step';
+              update((f) => {
+                if (f.type !== 'import') return;
+                f.params.fileName = file.name;
+                f.params.format = format;
+                f.params.data = data;
+                f.name = file.name.replace(/\.[^.]+$/, '');
+              });
+            }}
+          />
+        </div>
       </div>
-    </div>
+      {draft.params.format === 'step' && (
+        <label className="fd-check">
+          <input
+            type="checkbox"
+            checked={!!draft.params.composite}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              update((f) => {
+                if (f.type === 'import') f.params.composite = checked;
+              });
+            }}
+          />
+          {t('Import as one composite part')}
+        </label>
+      )}
+    </>
   );
 }
 
@@ -938,9 +940,11 @@ export function FeatureDialog() {
   };
   const p = draft.params as unknown as Record<string, unknown>;
   const rows = FORMS[draft.type] ?? [];
-  // Don't nag with "select …" errors before the user picked anything in the first field.
+  // Show preview errors after the user picks a file or supplies the first selection.
   const first = FIRST_FIELD[draft.type];
-  const hasInput = !first || ((p[first] as unknown[] | undefined)?.length ?? 0) > 0;
+  const hasInput = draft.type === 'import'
+    ? !!(draft.params.fileName || draft.params.data)
+    : !first || ((p[first] as unknown[] | undefined)?.length ?? 0) > 0;
   /** The selection fields shown with parameters `q` (of a "merge" row — its parts). */
   const selKeys = (q: Record<string, unknown>) =>
     rows.flatMap((r) => (r.when && !r.when(q) ? [] : r.kind === 'sel' ? [r.key] : r.kind === 'merge' && !q.mergeAll ? ['parts'] : []));
