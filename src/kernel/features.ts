@@ -31,6 +31,7 @@ import {
   fail,
   frameToPlane,
   fuseAll,
+  fuseWithFallback,
   isEmptyShape,
   mirrored,
   prism,
@@ -1968,7 +1969,7 @@ function buildBoolean(ctx: Ctx, f: FeatureOf<'boolean'>): FeatureOutput {
     });
     // surfaces: sewn into one along the edges where they meet (Onshape: Union of surfaces)
     if (surfaces) setPart(st, tools[0].id, sewFaces(tools.flatMap((t) => t.shape.faces)));
-    else replacePart(st, tools[0].id, fuseAll(tools.map((t) => t.shape)), ctx.fid);
+    else replacePart(st, tools[0].id, fuseAll(tools.map((t) => t.shape), fuseWithFallback), ctx.fid);
   } else if (p.op === 'subtract') {
     const targets = resolveParts(st, p.targets).filter((t) => !tools.some((x) => x.id === t.id));
     if (!targets.length) fail('Select target parts');

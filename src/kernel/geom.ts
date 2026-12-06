@@ -6,6 +6,7 @@ import * as R from 'replicad';
 import type { PlaneFrame, Vec2, Vec3 } from '../core/types';
 import { toWorld, v3 } from '../core/math';
 import type { ProfileCurve, ProfileLoop, SketchRegion } from '../sketch/regions';
+import { fatalKernelError } from './errors';
 
 export type Shape3D = R.Shape3D;
 
@@ -169,11 +170,55 @@ export function compoundOf(shapes: R.AnyShape[]): Shape3D {
   return R.makeCompound(shapes.map((s) => s.clone())) as Shape3D;
 }
 
+function isValidSolidResult(shape: Shape3D): boolean {
+  if (!solidsOf(shape).length) return false;
+  const oc = R.getOC();
+  const check = new oc.BRepCheck_Analyzer(shape.wrapped);
+  try {
+    return check.IsValid();
+  } finally {
+    check.delete();
+  }
+}
+
+/** Use the usual simplified topology when it is valid. OCCT can fail to unify faces on an otherwise valid fuse. */
+export function fuseWithFallback(a: Shape3D, b: Shape3D): Shape3D {
+  try {
+    const shape = a.fuse(b);
+    if (isValidSolidResult(shape)) return shape;
+    shape.delete();
+  } catch (e) {
+    if (fatalKernelError(e)) throw e;
+  }
+
+  const oc = R.getOC();
+  const fuse = new oc.BRepAlgoAPI_Fuse();
+  const args = new oc.NCollection_List_TopoDS_Shape();
+  const tools = new oc.NCollection_List_TopoDS_Shape();
+  try {
+    args.Append(a.wrapped);
+    tools.Append(b.wrapped);
+    fuse.SetArguments(args);
+    fuse.SetTools(tools);
+    fuse.SetNonDestructive(true);
+    fuse.Build();
+    if (!fuse.IsDone() || fuse.HasErrors()) fail('Geometry operation failed');
+    const shape = R.cast(fuse.Shape());
+    if (R.isShape3D(shape) && isValidSolidResult(shape)) return shape;
+    shape.delete();
+    fail('Geometry operation failed');
+  } finally {
+    fuse.delete();
+    args.delete();
+    tools.delete();
+  }
+}
+
 /**
  * The shapes as one: fused where their boxes meet, the groups apart put together as they are (a Boolean of each with
  * all before it would take minutes for a sketch's text — each letter a solid of its own).
  */
-export function fuseAll(shapes: Shape3D[]): Shape3D {
+export function fuseAll(shapes: Shape3D[], fusePair: (a: Shape3D, b: Shape3D) => Shape3D = (a, b) => a.fuse(b)): Shape3D {
   if (shapes.length === 0) fail('Nothing to fuse');
   if (shapes.length === 1) return shapes[0];
   const boxes = shapes.map((s) => bboxOf(s));
@@ -203,7 +248,7 @@ export function fuseAll(shapes: Shape3D[]): Shape3D {
   });
   const fused = [...groups.values()].map((group) => {
     let acc = group[0];
-    for (let i = 1; i < group.length; i++) acc = acc.fuse(group[i]);
+    for (let i = 1; i < group.length; i++) acc = fusePair(acc, group[i]);
     return acc;
   });
   return compoundOf(fused);

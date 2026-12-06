@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import opencascade from 'replicad-opencascadejs';
 import * as R from 'replicad';
@@ -81,6 +81,28 @@ describe('Boolean results without a second unification pass', () => {
     const [a, b, c, apart] = tools();
     const legacy = compoundOf([simplified(a.fuse(b).fuse(c)), apart]);
     expectCompatible(fuseAll(tools()), legacy);
+  });
+
+  it('keeps a valid solid when the Boolean union cannot simplify its coplanar faces', async () => {
+    const st = emptyState();
+    const first = base();
+    const second = box([10, 0, 0], [20, 10, 10]);
+    const simplify = vi.spyOn(first, 'fuse').mockImplementationOnce(() => {
+      throw new Error('Courbes non jointives');
+    });
+    setPart(st, 'first', first);
+    setPart(st, 'second', second);
+    const ec = { vars: {}, lengthUnit: 'mm' as const, angleUnit: 'deg' as const };
+    const tools = ['first', 'second'].map((partId) => ({ kind: 'part' as const, partId }));
+
+    await applyFeature(st, { id: 'union', type: 'boolean', name: 'Union', params: { op: 'union', tools, targets: [], keepTools: false } }, ec);
+
+    expect(simplify).toHaveBeenCalledWith(second);
+    expect([...st.parts.keys()]).toEqual(['first']);
+    const result = st.parts.get('first')!.shape;
+    expect(result.faces).toHaveLength(10);
+    expect(volume(result)).toBeCloseTo(2000, 7);
+    expect(bboxOf(result)).toEqual(bboxOf(box([0, 0, 0], [20, 10, 10])));
   });
 
   it('keeps Boolean tool retention and old references through a subtract and intersect', async () => {

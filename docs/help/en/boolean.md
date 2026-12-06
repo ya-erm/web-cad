@@ -25,6 +25,8 @@ The **Target** is the plate and the **Tool** is a 14 mm diameter cylinder. **Kee
 | **Subtract** | The **Tools** are subtracted from each part in **Targets**. The tools are deleted unless the **Keep tools** checkbox is on. |
 | **Intersect** | Only the common volume of the **Tools** (at least two) remains — in the first part; if there is no common volume, the message "Parts do not intersect" appears. With **Keep tools** on, a **Targets** field appears: each part in it keeps only what lies inside all the tools, and the tools stay as they are. |
 
+After a solid union, edges may remain between coplanar faces at the join. If those faces cannot be merged, WebCAD keeps the fused solid with its original geometry.
+
 ## Surfaces {#surfaces}
 
 - **Union** of [surfaces](offset-surface#surfaces) sews them into one along the edges where they meet (the edges must match — after [trimming against each other](split#trim), say). Surfaces combine with surfaces only, parts with parts.
