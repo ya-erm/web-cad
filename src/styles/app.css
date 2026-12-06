@@ -308,10 +308,9 @@ textarea {
 .docs-selection {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
+  white-space: nowrap;
 }
-.docs-selection-slot { margin-inline-start: auto; }
 .docs-selection-slot:empty,
 .docs-title:has(.docs-selection) .trash-delete-local { display: none; }
 .docs-selection .btn:disabled {
@@ -869,14 +868,52 @@ textarea {
   white-space: nowrap;
 }
 .docs-title {
+  container-type: inline-size;
+  --docs-title-row-height: 24px;
+  margin-bottom: 14px;
+}
+.docs-title-content {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-rows: var(--docs-title-row-height);
+  align-items: center;
+  gap: 0 12px;
+}
+.docs-title-label,
+.docs-title-actions {
   display: flex;
   align-items: center;
+  min-width: 0;
+}
+.docs-title-label {
   gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
 }
 .docs-title h2 {
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-title-actions {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.docs-title-actions > * {
+  flex: none;
+  margin-inline-start: auto;
+}
+.docs-title-actions .btn:focus-visible {
+  outline-offset: -2px;
+}
+@container (max-width: 620px) {
+  .docs-title-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, var(--docs-title-row-height));
+    row-gap: 6px;
+  }
+  .docs-title-actions > * {
+    margin-inline-start: 0;
+  }
 }
 .docs-hint {
   color: var(--text-3);

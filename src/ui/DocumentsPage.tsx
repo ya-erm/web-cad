@@ -1137,40 +1137,46 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
         </DocumentsSidebar>
         <div className="docs-main">
           <div className="docs-title">
-            <h2>
-              {t(
-                view === 'trash'
-                  ? 'Trash'
-                  : view === 'docs'
-                    ? 'Recent documents'
-                    : view === 'library'
-                      ? 'My documents'
-                      : 'Folder on this computer',
-              )}
-            </h2>
-            <span className="library-heading-slot" ref={setLibraryHeading} />
-            <div className="docs-selection-slot" ref={setSelectionHeading}>
-              {view === 'docs' && (
-                <DocumentSelectionToolbar selection={recentSelection} busy={recentBusy}>
-                  <button className="btn small danger" disabled={recentBusy} onClick={trashRecentSelection}>
-                    <Icon name="trash" size={14} /> {t('Move to trash')}
+            <div className="docs-title-content">
+              <div className="docs-title-label">
+                <h2>
+                  {t(
+                    view === 'trash'
+                      ? 'Trash'
+                      : view === 'docs'
+                        ? 'Recent documents'
+                        : view === 'library'
+                          ? 'My documents'
+                          : 'Folder on this computer',
+                  )}
+                </h2>
+                <span className="library-heading-slot" ref={setLibraryHeading} />
+              </div>
+              <div className="docs-title-actions">
+                <div className="docs-selection-slot" ref={setSelectionHeading}>
+                  {view === 'docs' && (
+                    <DocumentSelectionToolbar selection={recentSelection} busy={recentBusy}>
+                      <button className="btn small danger" disabled={recentBusy} onClick={trashRecentSelection}>
+                        <Icon name="trash" size={14} /> {t('Move to trash')}
+                      </button>
+                    </DocumentSelectionToolbar>
+                  )}
+                </div>
+                {view === 'trash' && trashed.some((d) => !d.cloudSource || d.localTrash) && (
+                  <button
+                    className={'btn small trash-delete-local' + (confirming === 'empty' ? ' danger' : '')}
+                    onClick={() =>
+                      confirmThen('empty', () => {
+                        void Promise.all(trashed.filter((d) => !d.cloudSource || d.localTrash).map((d) => deleteDocument(d.id)));
+                      })
+                    }
+                  >
+                    <Icon name="trash" size={14} />{' '}
+                    {t(confirming === 'empty' ? 'Click again to delete local documents' : 'Delete local documents permanently')}
                   </button>
-                </DocumentSelectionToolbar>
-              )}
+                )}
+              </div>
             </div>
-            {view === 'trash' && trashed.some((d) => !d.cloudSource || d.localTrash) && (
-              <button
-                className={'btn small trash-delete-local' + (confirming === 'empty' ? ' danger' : '')}
-                onClick={() =>
-                  confirmThen('empty', () => {
-                    void Promise.all(trashed.filter((d) => !d.cloudSource || d.localTrash).map((d) => deleteDocument(d.id)));
-                  })
-                }
-              >
-                <Icon name="trash" size={14} />{' '}
-                {t(confirming === 'empty' ? 'Click again to delete local documents' : 'Delete local documents permanently')}
-              </button>
-            )}
           </div>
           {view === 'trash' && (
             <div className="docs-hint">
