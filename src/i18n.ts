@@ -454,6 +454,21 @@ const RU: Record<string, string> = {
   'moved to the trash': 'перемещён в корзину',
   Restore: 'Восстановить',
   'Delete permanently': 'Удалить навсегда',
+  'Select all': 'Выбрать всё',
+  'Select item': 'Выбрать',
+  'Selected: {count}': 'Выбрано: {count}',
+  'Delete selected': 'Удалить выбранное',
+  'Delete selected items?': 'Удалить выбранное?',
+  'Selected files will be permanently deleted from disk.': 'Выбранные файлы будут удалены с диска без возможности восстановления.',
+  'Selected items will be permanently deleted from disk. This includes all folder contents, including non-WebCAD files.':
+    'Выбранные элементы будут удалены с диска без возможности восстановления. Папки удаляются со всем содержимым, включая файлы других форматов.',
+  'Selected documents will be permanently deleted from the trash. Deleting a cloud document removes its cloud snapshots and keeps copies on your devices.':
+    'Выбранные документы будут удалены из корзины навсегда. При удалении облачного документа его снимки удаляются из облака, а копии на устройствах сохраняются.',
+  'Selected documents will be permanently deleted from the trash.': 'Выбранные документы будут удалены из корзины навсегда.',
+  'Selected empty folders will be deleted.': 'Выбранные пустые папки будут удалены.',
+  'Selected empty folders will be deleted and selected documents moved to the trash.':
+    'Выбранные пустые папки будут удалены, а выбранные документы перемещены в корзину.',
+  'This document changed in the trash. Refresh the list and try again.': 'Документ изменился в корзине. Обновите список и повторите попытку.',
   'Click again to delete permanently': 'Точно удалить?',
   'Empty trash': 'Очистить корзину',
   'Click again to empty the trash': 'Точно очистить корзину?',

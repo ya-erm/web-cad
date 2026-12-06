@@ -10,6 +10,7 @@ import { ARCHIVE_EXT, archiveProject, decodeProject, projectData, projectExtensi
 import { renameVersionSources } from '../core/derived';
 import * as db from './persistence';
 import { useDoc } from './docStore';
+import { settleDocumentBatch } from './documentBatch';
 import { fileVersions, importVersions, useVersions, withCopiedVersions } from './versions';
 import { useEditor } from './editorStore';
 import { getEngine } from '../viewport/engineRef';
@@ -259,12 +260,15 @@ let started = false;
 let folderChanges: BroadcastChannel | undefined;
 
 /** Keep a queued autosave from writing a file after its deletion in this or another tab. */
-const withFolderWrite = (folderId: string, write: () => Promise<void>) => navigator.locks.request(`webcad-folder:${folderId}`, write);
+const withFolderWrite = <T>(folderId: string, write: () => Promise<T>) => navigator.locks.request(`webcad-folder:${folderId}`, write);
 
-interface RemovedFiles {
-  folderId: string;
+export interface FolderEntry {
   path: string;
   kind: 'file' | 'dir';
+}
+
+interface RemovedFiles extends FolderEntry {
+  folderId: string;
   docIds: string[];
 }
 
@@ -342,13 +346,13 @@ export async function removeFolder(id: string) {
   }));
 }
 
-/** Remove an entry from disk and unlink its browser documents, which keep their local copies. */
-export async function deleteFromFolder(folderId: string, path: string, kind: 'file' | 'dir') {
+/** Remove entries from disk and unlink their browser documents, which keep their local copies. */
+export async function deleteFolderEntries(folderId: string, entries: readonly FolderEntry[]) {
   const f = folderOf(folderId);
   if (!f?.access) throw new Error(t('The browser asks again for access to the folder'));
-  const removal: RemovedFiles = { folderId, path, kind, docIds: [] };
-  try {
-    await withFolderWrite(folderId, async () => {
+  const remove = async ({ path, kind }: FolderEntry) => {
+    const removal: RemovedFiles = { folderId, path, kind, docIds: [] };
+    try {
       const links = Object.entries(await folderLinks()).filter(([, l]) => matchesRemoval(l, removal));
       const unlink = async (docIds: string[]) => {
         await unlinkFiles(docIds);
@@ -371,9 +375,13 @@ export async function deleteFromFolder(folderId: string, path: string, kind: 'fi
         throw e;
       }
       await unlink(links.map(([id]) => id));
-    });
+    } finally {
+      folderChanges?.postMessage(removal);
+    }
+  };
+  try {
+    return await withFolderWrite(folderId, () => settleDocumentBatch(entries, remove));
   } finally {
-    folderChanges?.postMessage(removal);
     await refreshFolder(folderId);
   }
 }

@@ -147,23 +147,41 @@ export async function setTrashed(id: string, trashed: number | null, localOnly =
 }
 
 /** Permanent deletion (with its versions and history). */
-export async function deleteDocument(id: string): Promise<void> {
-  const versions = await listVersions(id);
+export async function deleteDocument(id: string, expectedTrashed?: number): Promise<void> {
+  let trashChanged = false;
   await tx([DOCS, SUMMARIES, VERSIONS, VERSION_DATA, PREVIEWS], 'readwrite', (t) => {
-    t.objectStore(DOCS).delete(id);
-    t.objectStore(SUMMARIES).delete(id);
-    const previews = t.objectStore(PREVIEWS).openCursor();
-    previews.onsuccess = () => {
-      const c = previews.result;
-      if (!c) return;
-      if ((c.value as RenderPreview).docId === id) c.delete();
-      c.continue();
+    const summaries = t.objectStore(SUMMARIES);
+    const remove = () => {
+      t.objectStore(DOCS).delete(id);
+      summaries.delete(id);
+      const previews = t.objectStore(PREVIEWS).openCursor();
+      previews.onsuccess = () => {
+        const c = previews.result;
+        if (!c) return;
+        if ((c.value as RenderPreview).docId === id) c.delete();
+        c.continue();
+      };
+      const versions = t.objectStore(VERSIONS).index('docId').getAllKeys(id);
+      versions.onsuccess = () => {
+        for (const key of versions.result) {
+          t.objectStore(VERSIONS).delete(key);
+          t.objectStore(VERSION_DATA).delete(key);
+        }
+      };
     };
-    for (const v of versions) {
-      t.objectStore(VERSIONS).delete(v.id);
-      t.objectStore(VERSION_DATA).delete(v.id);
+    if (expectedTrashed === undefined) {
+      remove();
+      return;
     }
+    const request = summaries.get(id);
+    request.onsuccess = () => {
+      const current = request.result as DocumentSummary | undefined;
+      if (!current) return;
+      if (current.trashed === expectedTrashed) remove();
+      else trashChanged = true;
+    };
   });
+  if (trashChanged) throw new Error('This document changed in the trash. Refresh the list and try again.');
 }
 
 /** The versions and history of a document, newest first (without their snapshots). */

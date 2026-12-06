@@ -273,6 +273,57 @@ textarea {
   border-color: #9cc2ef;
   box-shadow: 0 4px 14px rgba(20, 40, 70, 0.12);
 }
+.doc-card.doc-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.doc-selected .doc-meta {
+  background: var(--accent-soft);
+}
+.doc-select {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  cursor: pointer;
+}
+.doc-select:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.doc-select input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+.doc-select ~ .doc-folder {
+  transform: translateX(30px);
+}
+.docs-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.docs-selection .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.docs-delete-names {
+  max-height: 160px;
+  overflow: auto;
+  padding-inline-start: 20px;
+  margin: 0;
+}
 /* a document that is a file of the folder on the computer */
 .doc-folder {
   position: absolute;
@@ -450,6 +501,8 @@ textarea {
   border-radius: 6px;
   background: #fff1f1;
   color: #b42318;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 /* versions and history: the top bar's button, its panel, the banner over a version being viewed */
 .ver-button .ver-count {

@@ -19,7 +19,8 @@ import { unifiedLibrary } from './library';
 import { recordCloudSync, useCloudSync } from './syncState';
 import { SyncQueue, dirtyDocument, SYNC_POLL_INTERVAL, SYNC_GLOBAL_INTERVAL, SYNC_MAX_WAIT } from './syncCore';
 import { withCloudUploadLock, cloudUploadSlotAvailable } from './uploadLock';
-const publish = (remote: CloudList) => window.dispatchEvent(new CustomEvent('webcad:cloud-changed', { detail: remote }));
+const publish = (remote: CloudList, readStartedAt: number) =>
+  window.dispatchEvent(new CustomEvent('webcad:cloud-changed', { detail: { ...remote, readStartedAt } }));
 function runtime() {
   let stopped = false,
     running = false,
@@ -28,6 +29,7 @@ function runtime() {
     account: string | null = null,
     queue = new SyncQueue();
   let remote: CloudList | null = null,
+    readStartedAt = 0,
     lastPoll = 0,
     pollRetryAt = 0,
     pollFailures = 0,
@@ -308,6 +310,7 @@ function runtime() {
       let locals = await db.listDocuments();
       let checkedCloud = false;
       if ((!remote || Date.now() - lastPoll >= SYNC_POLL_INTERVAL) && Date.now() >= pollRetryAt) {
+        const startedAt = performance.now();
         const fresh = await cloudRequest<CloudList>('/cloud/list', undefined, signal);
         signal.throwIfAborted();
         if (fresh.userId !== owner) throw new CloudFailure('account_changed', 409);
@@ -323,6 +326,7 @@ function runtime() {
           }
         }
         remote = fresh;
+        readStartedAt = startedAt;
         lastPoll = Date.now();
         pollFailures = 0;
         pollRetryAt = 0;
@@ -330,7 +334,7 @@ function runtime() {
         locals = await db.listDocuments();
         signal.throwIfAborted();
         checkedCloud = true;
-        if (before !== signature(remote) || rotated) publish(remote);
+        if (before !== signature(remote) || rotated) publish(remote, readStartedAt);
       }
       signal.throwIfAborted();
       if (!remote) return;
@@ -376,7 +380,7 @@ function runtime() {
                 doc = { ...uploaded, ...(fresh.thumbnail ? { thumbnailUrl: fresh.thumbnail } : {}) };
               if (index < 0) remote.documents.push(doc);
               else remote.documents[index] = doc;
-              publish(remote);
+              publish(remote, readStartedAt);
             }
             recordCloudSync(owner);
             useCloudSync.setState({ error: null });

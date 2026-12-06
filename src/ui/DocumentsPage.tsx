@@ -5,7 +5,7 @@ import {
   allowFolder,
   createInFolder,
   createSubfolder,
-  deleteFromFolder,
+  deleteFolderEntries,
   moveFolderDir,
   moveFolderDoc,
   openFolderFile,
@@ -18,12 +18,16 @@ import {
   syncLinked,
   useFolder,
   type Folder,
+  type FolderEntry,
 } from '../store/folderStore';
+import { settleDocumentBatch } from '../store/documentBatch';
 import { copiedVersionIds, importVersions, withCopiedVersions } from '../store/versions';
 import { baseOf, dirOf, folderSupported, within, type FileLink } from '../store/localFolder';
 import { folderPreview } from './folderPreview';
 import { useEditor, type ContextMenuItem } from '../store/editorStore';
 import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta } from './DocumentCards';
+import { ConfirmDocumentDeletion, DocumentSelect, DocumentSelectionToolbar } from './DocumentSelection';
+import { useDocumentSelection } from './useDocumentSelection';
 import { Icon } from './icons';
 import { ContextMenu } from './Overlays';
 import { AppSettingsButton, LangSwitch } from './AppSettings';
@@ -196,52 +200,6 @@ function MoveDialog({ what, onClose, run }: { what: Moving; onClose: () => void;
   );
 }
 
-function DeleteFolderEntryDialog({ path, kind, onClose, onDelete }: { path: string; kind: 'file' | 'dir'; onClose: () => void; onDelete: () => Promise<void> }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="modal folder-delete-dialog"
-      aria-labelledby="folder-delete-title"
-      aria-describedby="folder-delete-description"
-      aria-busy={busy}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
-    >
-      <div className="modal-header" id="folder-delete-title">
-        {t(kind === 'dir' ? 'Delete folder' : 'Delete file')}
-      </div>
-      <div className="modal-body" id="folder-delete-description">
-        <strong>{path}</strong>
-        {t(kind === 'dir'
-          ? 'This folder and all its contents, including non-WebCAD files, will be permanently deleted from disk.'
-          : 'This file will be permanently deleted from disk.')}
-      </div>
-      <div className="modal-footer">
-        <button className="btn" disabled={busy} onClick={onClose}>{t('Cancel')}</button>
-        <button
-          className="btn danger"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void onDelete();
-          }}
-        >
-          {t('Delete permanently')}
-        </button>
-      </div>
-    </dialog>
-  );
-}
-
 // --- folders on the computer ---------------------------------------------------------------------------------
 
 /** Before any folder is added: what a folder on the computer is, and the button to add one. */
@@ -314,10 +272,15 @@ function FolderView({
   const docs = useDoc((s) => s.docs);
   /** The card being renamed: `file:<path>` or `dir:<path>`. */
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<{ path: string; kind: 'file' | 'dir' } | null>(null);
+  type Entry = FolderEntry & { id: string; name: string };
+  const [deleting, setDeleting] = useState<Entry[] | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const { id: folderId, dir, access } = folder;
   const files = folder.files.filter((f) => dirOf(f.name) === path);
   const subs = subfoldersOf(folder, path);
+  const entry = (kind: FolderEntry['kind'], path: string): Entry => ({ id: `${kind}:${path}`, kind, path, name: baseOf(path) });
+  const entries = access ? [...subs.map((p) => entry('dir', p)), ...files.map((f) => entry('file', f.name))] : [];
+  const selection = useDocumentSelection(path, entries);
   const loadFile = async (name: string) => {
     try {
       return await openFolderFile(folderId, name);
@@ -415,6 +378,11 @@ function FolderView({
         </div>
       ) : (
         <>
+          <DocumentSelectionToolbar selection={selection} busy={deletingBusy}>
+            <button className="btn small danger" disabled={deletingBusy} onClick={() => setDeleting(selection.selected)}>
+              <Icon name="trash" size={14} /> {t('Delete selected')}
+            </button>
+          </DocumentSelectionToolbar>
           {subs.length > 0 && (
             <div className="folder-grid">
               {subs.map((p) => {
@@ -425,12 +393,12 @@ function FolderView({
                   { label: t('Open'), icon: 'folder', action: () => onGo(p) },
                   { label: t('Rename'), icon: 'rename', action: () => setRenaming(key) },
                   { label: t('Move to folder…'), icon: 'folder', action: () => onMove({ kind: 'dir', folder: folderId, path: p }) },
-                  { label: t('Delete folder'), icon: 'trash', danger: true, action: () => setDeleting({ path: p, kind: 'dir' }) },
+                  { label: t('Delete folder'), icon: 'trash', danger: true, action: () => setDeleting([entry('dir', p)]) },
                 ];
                 return (
                   <div
                     key={p}
-                    className={'doc-card folder-card' + drop.over(folder, p)}
+                    className={'doc-card folder-card' + drop.over(folder, p) + (selection.has(key) ? ' doc-selected' : '')}
                     title={p}
                     draggable={renaming !== key}
                     onDragStart={(e) => startDrag(e, { kind: 'dir', folder: folderId, path: p }, baseOf(p))}
@@ -439,6 +407,7 @@ function FolderView({
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, `${folderId}:${key}`, menu())}
                     {...drop.props(folder, p)}
                   >
+                    <DocumentSelect name={baseOf(p)} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={renaming === key} />
                     <FolderPreview shown={preview.shown.map((f) => thumb(f.name))} more={preview.more} />
                     <FolderCardMeta name={baseOf(p)} count={count}>
                       {renaming === key ? (
@@ -475,12 +444,12 @@ function FolderView({
                     icon: 'copy',
                     action: () => void run(() => onCopy(folderId, f.name)),
                   },
-                  { label: t('Delete file'), icon: 'trash', danger: true, action: () => setDeleting({ path: f.name, kind: 'file' }) },
+                  { label: t('Delete file'), icon: 'trash', danger: true, action: () => setDeleting([entry('file', f.name)]) },
                 ];
                 return (
                   <div
                     key={f.name}
-                    className="doc-card"
+                    className={'doc-card' + (selection.has(key) ? ' doc-selected' : '')}
                     title={f.name}
                     draggable={renaming !== key}
                     onDragStart={(e) => startDrag(e, { kind: 'file', folder: folderId, name: f.name }, f.title)}
@@ -488,6 +457,7 @@ function FolderView({
                     onClick={() => renaming !== key && void open(f.name)}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, `${folderId}:${key}`, menu())}
                   >
+                    <DocumentSelect name={f.title} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={renaming === key} />
                     <div className="doc-thumb">
                       {src ? <img src={src} alt="" draggable={false} /> : <Icon name="partStudio" size={40} />}
                     </div>
@@ -517,15 +487,31 @@ function FolderView({
         </>
       )}
       {deleting && (
-        <DeleteFolderEntryDialog
-          path={`${dir.name}/${deleting.path}`}
-          kind={deleting.kind}
+        <ConfirmDocumentDeletion
+          title={t(deleting.length === 1 ? (deleting[0].kind === 'dir' ? 'Delete folder' : 'Delete file') : 'Delete selected items?')}
+          details={t(deleting.length === 1
+            ? deleting[0].kind === 'dir'
+              ? 'This folder and all its contents, including non-WebCAD files, will be permanently deleted from disk.'
+              : 'This file will be permanently deleted from disk.'
+            : deleting.some((item) => item.kind === 'dir')
+              ? 'Selected items will be permanently deleted from disk. This includes all folder contents, including non-WebCAD files.'
+              : 'Selected files will be permanently deleted from disk.')}
+          busy={deletingBusy}
           onClose={() => setDeleting(null)}
-          onDelete={async () => {
-            await run(() => deleteFromFolder(folderId, deleting.path, deleting.kind));
-            setDeleting(null);
+          onDelete={() => {
+            setDeletingBusy(true);
+            void run(async () => selection.finish(deleting, await deleteFolderEntries(folderId, deleting))).finally(() => {
+              setDeleting(null);
+              setDeletingBusy(false);
+            });
           }}
-        />
+        >
+          {deleting.length === 1 ? (
+            <strong>{dir.name}/{deleting[0].path}</strong>
+          ) : (
+            <ul className="docs-delete-names">{deleting.map((item) => <li key={item.id}>{item.name}</li>)}</ul>
+          )}
+        </ConfirmDocumentDeletion>
       )}
     </>
   );
@@ -783,6 +769,15 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   }, [confirming]);
   const trashed = all.filter((d) => d.trashed).sort((a, b) => (b.trashed ?? 0) - (a.trashed ?? 0));
   const docs = view === 'trash' ? trashed : recentDocuments(all, new Set(Object.keys(links)));
+  const recentSelection = useDocumentSelection(view, view === 'docs' ? docs : []);
+  const [recentBusy, setRecentBusy] = useState(false);
+  const trashRecentSelection = () => {
+    const targets = recentSelection.selected;
+    setRecentBusy(true);
+    void run(async () => {
+      recentSelection.finish(targets, await settleDocumentBatch(targets, (doc) => setDocumentTrash(doc, true)));
+    }).finally(() => setRecentBusy(false));
+  };
   const opening = useRef(false);
   const openRecent = (doc: (typeof all)[number], newTab = false) => {
     const draft = doc.cloudSource && all.find((copy) => !copy.trashed && copy.cloudSource?.userId === doc.cloudSource?.userId &&
@@ -911,7 +906,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
         {docs.map((d) => (
           <div
             key={d.id}
-            className={'doc-card' + (d.trashed ? ' trashed' : '')}
+            className={'doc-card' + (d.trashed ? ' trashed' : '') + (recentSelection.has(d.id) ? ' doc-selected' : '')}
             // onto a folder of the side list: saved there (a file of a folder — moved there)
             draggable={!d.trashed && renaming !== d.id && writable.length > 0}
             onDragStart={(e) => startDrag(e, { kind: 'doc', id: d.id }, d.name)}
@@ -919,6 +914,8 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={() => !d.trashed && renaming !== d.id && openRecent(d)}
             onContextMenu={(e) => renaming !== d.id && openCardMenu(e, d.id, docMenu(d))}
           >
+            <DocumentSelect name={d.name} checked={recentSelection.has(d.id)} onChange={() => recentSelection.toggle(d.id)}
+              disabled={recentBusy || renaming === d.id} />
             <div className="doc-thumb">
               {d.thumbnail ? <img src={d.thumbnail} alt="" draggable={false} /> : <Icon name="partStudio" size={40} />}
             </div>
@@ -1176,7 +1173,7 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
           />
           {shownFolder ? (
             <FolderView
-              key={shownFolder.id}
+              key={JSON.stringify([shownFolder.id, shownPath])}
               folder={shownFolder}
               path={shownPath}
               onGo={(p) => go(shownFolder.id, p)}
@@ -1188,7 +1185,14 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
               drop={drop}
             />
           ) : view === 'docs' ? (
-            list
+            <>
+              <DocumentSelectionToolbar selection={recentSelection} busy={recentBusy}>
+                <button className="btn small danger" disabled={recentBusy} onClick={trashRecentSelection}>
+                  <Icon name="trash" size={14} /> {t('Move to trash')}
+                </button>
+              </DocumentSelectionToolbar>
+              {list}
+            </>
           ) : view === 'folders' ? (
             <FolderIntro onAdded={(id) => go(id, '')} />
           ) : null}

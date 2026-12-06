@@ -7,6 +7,8 @@ import { documentTime } from './documentTime';
 import { Icon } from './icons';
 import { createPortal } from 'react-dom';
 import { CardMenuButton, openCardMenu, RenameInput, FolderPreview, FolderCardMeta } from './DocumentCards';
+import { ConfirmDocumentDeletion, DocumentSelect, DocumentSelectionToolbar } from './DocumentSelection';
+import { useDocumentSelection } from './useDocumentSelection';
 import { CloudMoveDialog } from './CloudMoveDialog';
 import { CloudSnapshotsPanel, formatCloudSize } from './CloudSnapshotsPanel';
 import { canMoveCloudItem, cloudFolderPreview, cloudFolderRows, type CloudItem } from '../cloud/folders';
@@ -14,6 +16,7 @@ import { libraryDocumentStatus, libraryOpenTarget, localCloudState, localVersion
 import type { ContextMenuItem } from '../store/editorStore';
 import { folderTrail, validateLibraryChange, type LibraryFolder } from '../store/library';
 import { useDoc } from '../store/docStore';
+import { settleDocumentBatch } from '../store/documentBatch';
 import { hasStoredDraft } from '../store/draftPersistence';
 import { projectText, useFolder } from '../store/folderStore';
 import { openDocumentInNewTab, openPreparedDocumentInNewTab } from '../documentRoute';
@@ -121,6 +124,11 @@ function errorText(error: unknown): string {
 }
 
 const LIBRARY_TREE_KEY = 'webcad.library.expanded';
+
+type SelectableLibraryItem =
+  | { id: string; name: string; kind: 'folder'; folder: UnifiedFolder }
+  | { id: string; name: string; kind: 'document'; document: LibraryDocument };
+
 function loadLibraryTree(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(LIBRARY_TREE_KEY) ?? '[]');
@@ -175,6 +183,7 @@ export function CloudLibrary({
   const epoch = useRef(0),
     working = useRef(false),
     previousTrash = useRef(trash);
+  const lastBatchWrite = useRef(0);
   const deferredRemote = useRef<CloudList | null>(null);
   const knownAccount = useRef(Boolean(useCloudSync.getState().accountId));
   const browserDocs = localDocs.filter((d) => !diskLinks[d.id] || Boolean(d.trashed));
@@ -193,6 +202,9 @@ export function CloudLibrary({
   const [storage, setStorage] = useState<{ userId: string; usage: CloudUsage } | null>(null);
   const [storageGeneration, setStorageGeneration] = useState(0);
   const accountId = data?.userId;
+  const selectionScope = JSON.stringify([active, trash, current, accountId]);
+  const [confirmSelection, setConfirmSelection] = useState<{ scope: string; items: SelectableLibraryItem[] } | null>(null);
+  if (confirmSelection && confirmSelection.scope !== selectionScope) setConfirmSelection(null);
   const variantDoc = view.documents.find((doc) => doc.id === variants?.id);
   const newestVariant = variantDoc && newestLocalVersion(variantDoc);
   const uploadVariant = variantDoc && preferredLocalCopy(variantDoc.locals.filter((copy) => !copy.trashed));
@@ -295,7 +307,7 @@ export function CloudLibrary({
     };
     void refresh();
     const synchronized = (event: Event) => {
-      const remote = (event as CustomEvent<CloudList>).detail;
+      const remote = (event as CustomEvent<CloudList & { readStartedAt?: number }>).detail;
       if (!remote) {
         // A local import may reveal a folder changed in another tab; no remote LIST is needed.
         const request = epoch.current;
@@ -305,6 +317,11 @@ export function CloudLibrary({
         return;
       }
       if (remote.userId !== useCloudSync.getState().accountId) return;
+      // A background poll can finish after a batch whose changes were not visible when the poll started.
+      if (remote.readStartedAt !== undefined && remote.readStartedAt < lastBatchWrite.current) {
+        if (!working.current) void refresh();
+        return;
+      }
       const request = ++epoch.current;
       void (async () => {
         await useDoc.getState().loadList();
@@ -565,6 +582,15 @@ export function CloudLibrary({
       else onOpen(await prepare());
     });
   };
+  const folderIsEmpty = (id: string) => !view.folders.some((folder) => folder.parentId === id)
+    && !view.documents.some((doc) => doc.folderId === id)
+    && !localDocs.some((doc) => doc.folderId === id);
+  const removeFolder = async (f: UnifiedFolder) => {
+    if (!folderIsEmpty(f.id)) throw new Error('Only empty folders can be deleted');
+    validateLibraryChange(view.folders, localDocs, { kind: 'remove', id: f.id });
+    if (f.cloudId) await deleteCloudFolder(f.cloudId, accountId);
+    await changeLibrary({ kind: 'remove', id: f.id });
+  };
   const folderMenu = (f: UnifiedFolder): ContextMenuItem[] => [
     { label: t('Open'), icon: 'folder', action: () => onGo(f.id) },
     {
@@ -594,32 +620,31 @@ export function CloudLibrary({
         onGo(f.parentId);
         void act(async () => {
           await ensureLocal();
-          const preview = cloudFolderPreview(view.folders, view.documents, f.id);
-          if (preview.count || view.folders.some((c) => c.parentId === f.id)) throw new Error('Only empty folders can be deleted');
-          validateLibraryChange(view.folders, localDocs, { kind: 'remove', id: f.id });
-          if (f.cloudId) await deleteCloudFolder(f.cloudId);
-          await changeLibrary({ kind: 'remove', id: f.id });
+          await removeFolder(f);
           await refresh();
         });
       },
     },
   ];
-  const changeTrash = async (d: LibraryDocument, remove: boolean) =>
-    act(async () => {
-      if (!d.cloud && (d.cloudDeleted || d.locals.some((local) => local.localTrash))) {
-        for (const local of d.locals)
-          await (remove ? useDoc.getState().trashDocument(local.id, true) : useDoc.getState().restoreDocument(local.id));
-        return;
-      }
-      if (!d.cloud && d.locals.some((l) => l.cloudSource)) throw new Error('Connect to organise cloud documents.');
-      if (d.cloud) {
-        const changed = await trashCloudDocument(d.cloud, remove);
-        for (const local of d.locals)
-          if (local.cloudSource) await markCloudCopy(local.id, { ...local.cloudSource, cloudModified: changed.document.modified });
-      }
+  const writeTrash = async (d: LibraryDocument, remove: boolean) => {
+    if (!d.cloud && (d.cloudDeleted || d.locals.some((local) => local.localTrash))) {
       for (const local of d.locals)
-        await (remove ? useDoc.getState().trashDocument(local.id) : useDoc.getState().restoreDocument(local.id));
-      await refresh();
+        await (remove ? useDoc.getState().trashDocument(local.id, true) : useDoc.getState().restoreDocument(local.id));
+      return false;
+    }
+    if (!d.cloud && d.locals.some((l) => l.cloudSource)) throw new Error('Connect to organise cloud documents.');
+    if (d.cloud) {
+      const changed = await trashCloudDocument(d.cloud, remove, accountId);
+      for (const local of d.locals)
+        if (local.cloudSource) await markCloudCopy(local.id, { ...local.cloudSource, cloudModified: changed.document.modified });
+    }
+    for (const local of d.locals)
+      await (remove ? useDoc.getState().trashDocument(local.id) : useDoc.getState().restoreDocument(local.id));
+    return true;
+  };
+  const changeTrash = (d: LibraryDocument, remove: boolean) =>
+    act(async () => {
+      if (await writeTrash(d, remove)) await refresh();
     });
   const canDeleteFromTrash = (d: LibraryDocument) =>
     Boolean(d.cloud || d.cloudDeleted || !d.locals.some((l) => l.cloudSource && !l.localTrash));
@@ -693,6 +718,45 @@ export function CloudLibrary({
       });
   const children = view.folders.filter((f) => !trash && f.parentId === current).sort((a, b) => a.name.localeCompare(b.name)),
     documents = view.documents.filter((d) => trash || d.folderId === current);
+  const selectable: SelectableLibraryItem[] = [
+    ...children.filter((f) => folderIsEmpty(f.id)).map((folder) => ({
+      id: 'folder:' + folder.id, name: folder.name, kind: 'folder' as const, folder,
+    })),
+    ...documents.map((document) => ({
+      id: 'document:' + document.id, name: document.name, kind: 'document' as const, document,
+    })),
+  ];
+  const selection = useDocumentSelection(selectionScope, active ? selectable : []);
+  const selectionHasFolders = selection.selected.some((item) => item.kind === 'folder');
+  const selectedDocuments = selection.selected.flatMap((item) => item.kind === 'document' ? [item.document] : []);
+  const confirmed = confirmSelection?.scope === selectionScope ? confirmSelection.items : null;
+  const confirmationDetails = confirmed && (trash
+    ? confirmed.some((item) => item.kind === 'document' && item.document.cloud)
+      ? 'Selected documents will be permanently deleted from the trash. Deleting a cloud document removes its cloud snapshots and keeps copies on your devices.'
+      : 'Selected documents will be permanently deleted from the trash.'
+    : confirmed.some((item) => item.kind === 'document')
+      ? 'Selected empty folders will be deleted and selected documents moved to the trash.'
+      : 'Selected empty folders will be deleted.');
+  const applySelection = (targets: SelectableLibraryItem[], action: 'trash' | 'restore' | 'delete') => act(async () => {
+    if (targets.some((item) => item.kind === 'folder')) await ensureLocal();
+    const results = await settleDocumentBatch(targets, async (item) => {
+      if (item.kind === 'folder') {
+        await removeFolder(item.folder);
+      } else if (action !== 'delete' || !trash) {
+        await writeTrash(item.document, action !== 'restore');
+      } else if (item.document.cloud && accountId) {
+        await purgeCloudDocument(item.document.cloud, accountId);
+      } else {
+        for (const local of item.document.locals) {
+          if (local.trashed) await useDoc.getState().deleteDocument(local.id, local.trashed);
+        }
+      }
+    });
+    lastBatchWrite.current = performance.now();
+    await refresh();
+    selection.finish(targets, results, errorText);
+  });
+  const openSelectionConfirmation = () => setConfirmSelection({ scope: selectionScope, items: selection.selected });
   const crumbs = [{ id: '', name: t('My documents') }, ...folderTrail(view.folders, current)];
   const movingName =
     moving?.kind === 'folder' ? view.folders.find((f) => f.id === moving.id)?.name : view.documents.find((d) => d.id === moving?.id)?.name;
@@ -750,6 +814,22 @@ export function CloudLibrary({
               {error}
             </div>
           )}
+          <DocumentSelectionToolbar selection={selection} busy={busy}>
+            {trash && (
+              <button className="btn small" disabled={busy || selectedDocuments.some((d) => d.cloud?.deleting)}
+                onClick={() => void applySelection(selection.selected, 'restore')}>
+                <Icon name="undo" size={14} /> {t('Restore')}
+              </button>
+            )}
+            <button
+              className="btn small danger"
+              disabled={busy || (trash && selectedDocuments.some((d) => !canDeleteFromTrash(d)))}
+              onClick={trash || selectionHasFolders ? openSelectionConfirmation : () => void applySelection(selection.selected, 'trash')}
+            >
+              <Icon name="trash" size={14} />
+              {t(trash ? 'Delete permanently' : selectionHasFolders ? 'Delete selected' : 'Move to trash')}
+            </button>
+          </DocumentSelectionToolbar>
           {children.length > 0 && (
             <div className="folder-grid">
               {children.map((f) => {
@@ -759,7 +839,7 @@ export function CloudLibrary({
                 return (
                   <div
                     key={f.id}
-                    className={'doc-card folder-card' + dropClass(f.id)}
+                    className={'doc-card folder-card' + dropClass(f.id) + (selection.has(key) ? ' doc-selected' : '')}
                     draggable={!trash && !busy && renaming !== key}
                     onDragStart={(e) => dragStart(e, item, f.name)}
                     onDragEnd={dragEnd}
@@ -767,6 +847,9 @@ export function CloudLibrary({
                     onClick={() => renaming !== key && onGo(f.id)}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, key, folderMenu(f))}
                   >
+                    {folderIsEmpty(f.id) && (
+                      <DocumentSelect name={f.name} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={busy || renaming === key} />
+                    )}
                     <FolderPreview shown={preview.shown.map((d) => d.thumbnail)} more={preview.more} />
                     <FolderCardMeta name={f.name} count={preview.count}>
                       {renaming === key ? <RenameInput value={f.name} onDone={(value) => void rename(item, value)} /> : null}
@@ -786,7 +869,7 @@ export function CloudLibrary({
               return (
                 <div
                   key={d.id}
-                  className={'doc-card' + (highlightedCard === d.id ? ' library-copy-highlight' : '')}
+                  className={'doc-card' + (highlightedCard === d.id ? ' library-copy-highlight' : '') + (selection.has(key) ? ' doc-selected' : '')}
                   data-library-document={d.id}
                   data-library-local-ids={JSON.stringify(d.locals.map((l) => l.id))}
                   tabIndex={0}
@@ -804,6 +887,7 @@ export function CloudLibrary({
                   onClick={() => !trash && renaming !== key && void open(d)}
                   onContextMenu={(e) => renaming !== key && openCardMenu(e, key, documentMenu(d))}
                 >
+                  <DocumentSelect name={d.name} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={busy || renaming === key} />
                   <div className="doc-thumb">
                     {d.thumbnail ? (
                       <img src={d.thumbnail} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" />
@@ -876,6 +960,18 @@ export function CloudLibrary({
                 {!trash && t('Create a document or a folder here, or save one of your documents into the folder from its card.')}
               </div>
             </div>
+          )}
+          {confirmed && confirmationDetails && (
+            <ConfirmDocumentDeletion
+              title={t('Delete selected items?')}
+              details={t(confirmationDetails)}
+              label={t(trash ? 'Delete permanently' : 'Delete selected')}
+              busy={busy}
+              onClose={() => setConfirmSelection(null)}
+              onDelete={() => void applySelection(confirmed, 'delete').finally(() => setConfirmSelection(null))}
+            >
+              <ul className="docs-delete-names">{confirmed.map((item) => <li key={item.id}>{item.name}</li>)}</ul>
+            </ConfirmDocumentDeletion>
           )}
           {trash && confirmPurge && (
             <div className="modal-backdrop" onPointerDown={() => setConfirmPurge(null)}>

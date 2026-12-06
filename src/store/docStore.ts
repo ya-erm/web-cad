@@ -29,7 +29,7 @@ export interface DocState {
   openDocument(id: string, preferredTab?: string): Promise<boolean>;
   closeDocument(): void;
   /** Permanent deletion (from the trash). */
-  deleteDocument(id: string): Promise<void>;
+  deleteDocument(id: string, expectedTrashed?: number): Promise<void>;
   trashDocument(id: string, localOnly?: boolean): Promise<void>;
   restoreDocument(id: string): Promise<void>;
   emptyTrash(): Promise<void>;
@@ -171,8 +171,8 @@ export const useDoc = create<DocState>()((set, get) => {
       void saved.then(() => get().loadList());
     },
 
-    async deleteDocument(id) {
-      await db.deleteDocument(id);
+    async deleteDocument(id, expectedTrashed) {
+      await db.deleteDocument(id, expectedTrashed);
       await get().loadList();
     },
 

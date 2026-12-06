@@ -74,7 +74,8 @@ export const deleteCloudSnapshot = (id: string, revision: string, expectedRevisi
   cloudRequest('/cloud/storage', { action: 'delete', id, revision, expectedRevision });
 export const saveCloudFolder = (folder: LibraryFolder, expectedModified?: number) =>
   cloudRequest('/cloud/folder', { ...folder, expectedModified });
-export const deleteCloudFolder = (id: string) => cloudRequest('/cloud/folder', { id, remove: true });
+export const deleteCloudFolder = (id: string, expectedUserId?: string) =>
+  cloudRequest('/cloud/folder', { id, remove: true, expectedUserId });
 export const renameCloudDocument = (doc: CloudDocument, name: string) =>
   cloudRequest<{ document: CloudDocument }>('/cloud/document', {
     id: doc.id,
@@ -86,13 +87,14 @@ export const renameCloudDocument = (doc: CloudDocument, name: string) =>
 export const moveCloudDocument = (doc: CloudDocument, folderId: string) =>
   cloudRequest<{ document: CloudDocument }>('/cloud/document', { id: doc.id, revision: doc.revision, modified: doc.modified, folderId });
 
-export const trashCloudDocument = (doc: CloudDocument, trashed: boolean) =>
+export const trashCloudDocument = (doc: CloudDocument, trashed: boolean, expectedUserId?: string) =>
   cloudRequest<{ document: CloudDocument }>('/cloud/document', {
     id: doc.id,
     revision: doc.revision,
     modified: doc.modified,
     folderId: doc.folderId,
     trashed,
+    expectedUserId,
   });
 export const purgeCloudDocument = (doc: CloudDocument, expectedUserId: string) =>
   cloudRequest<{ ok: true }>('/cloud/document', {
