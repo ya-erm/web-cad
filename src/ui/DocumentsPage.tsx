@@ -410,7 +410,11 @@ function FolderView({
                     draggable={renaming !== key}
                     onDragStart={(e) => startDrag(e, { kind: 'dir', folder: folderId, path: p }, baseOf(p))}
                     onDragEnd={endDrag}
-                    onClick={() => renaming !== key && onGo(p)}
+                    onClick={() => {
+                      if (renaming === key) return;
+                      if (selection.active) selection.toggle(key);
+                      else onGo(p);
+                    }}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, `${folderId}:${key}`, menu())}
                     {...drop.props(folder, p)}
                   >
@@ -464,7 +468,11 @@ function FolderView({
                     draggable={renaming !== key}
                     onDragStart={(e) => startDrag(e, { kind: 'file', folder: folderId, name: f.name }, f.title)}
                     onDragEnd={endDrag}
-                    onClick={() => renaming !== key && void open(f.name)}
+                    onClick={() => {
+                      if (renaming === key) return;
+                      if (selection.active) selection.toggle(key);
+                      else void open(f.name);
+                    }}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, `${folderId}:${key}`, menu())}
                   >
                     {selection.active && (
@@ -938,7 +946,14 @@ export function DocumentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             draggable={!d.trashed && renaming !== d.id && writable.length > 0}
             onDragStart={(e) => startDrag(e, { kind: 'doc', id: d.id }, d.name)}
             onDragEnd={endDrag}
-            onClick={() => !d.trashed && renaming !== d.id && openRecent(d)}
+            onClick={() => {
+              if (renaming === d.id) return;
+              if (recentSelection.active) {
+                if (!recentBusy) recentSelection.toggle(d.id);
+              } else if (!d.trashed) {
+                openRecent(d);
+              }
+            }}
             onContextMenu={(e) => renaming !== d.id && openCardMenu(e, d.id, docMenu(d))}
           >
             {recentSelection.active && (

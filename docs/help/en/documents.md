@@ -61,7 +61,7 @@ The account menu → **API tokens…** issues time-limited access for an agent w
 
 ## Trash and recovery {#trash}
 
-To act on multiple documents, open the first card's **⋯** menu and click **Select item**. Check the other cards or click **Select all** in the heading, then click **Restore** or **Delete permanently** in the same toolbar. WebCAD lists the selected documents for confirmation before deleting them permanently.
+To act on multiple documents, open the first card's **⋯** menu and click **Select item**. Click cards to select or deselect them, or click **Select all** in the heading. Then click **Restore** or **Delete permanently** in the same toolbar. WebCAD lists the selected documents for confirmation before deleting them permanently.
 
 1. Click **Trash** on the left of the Documents page.
 2. Find the document and click **Restore** to return it to **Documents**.
@@ -129,7 +129,7 @@ WebCAD finds `.webcad` and `.webcad.json` files in subfolders up to 16 levels de
 - **New folder** makes a subfolder at the current level and lets you type its name right away. **New document** creates a document in the open folder.
 - A subfolder tile's menu (**⋯** or a right click) has **Open**, **Rename**, **Move to folder…** and **Delete folder**. A subfolder is renamed and moved with everything in it; its documents stay linked to their files.
 - **Delete file** in a project file's card menu and **Delete folder** in a subfolder's menu ask for confirmation. Deletion is permanent and removes the entry from disk. Deleting a subfolder also removes all its contents, including non-WebCAD files. Any linked document copies already in the browser become independent of the deleted files.
-- To delete several files and subfolders at once, click **Select item** in the first card's menu. Check the other cards or click **Select all** in the heading, then click **Delete selected** and confirm. Selection applies to the open folder.
+- To delete several files and subfolders at once, click **Select item** in the first card's menu. Click the other cards or click **Select all** in the heading, then click **Delete selected** and confirm. Selection applies to the open folder.
 - **Move to folder…** in the menu of a file card or a subfolder tile opens a window with the tree: choose a place and click **Move** (or double-click the place). A file can also go into another added folder, a subfolder only within its own folder. The place where the file or subfolder already is, and the subfolder itself with what is inside it, cannot be chosen.
 - You can also just drag a file card or a subfolder tile onto a subfolder tile, onto a step of the way at the top, or onto a branch of the tree at the left — the place that takes it is highlighted. A card of a browser document in **Documents** can be dragged onto a branch of the tree too: the document is saved into that subfolder as a file (one that is a file of a folder already — its file moves there).
 - **Show in the folder** in the card menu of a linked document in **Documents** opens the subfolder with its file.
@@ -158,7 +158,7 @@ Updating is explicit through the menu; disk edits do not each trigger a cloud up
 
 ## My documents and folders {#libraries}
 
-In **My documents** and **Recent documents**, click **Select item** in the first card's menu, check the other cards, and click **Move to trash** in the heading. In **My documents**, you can also check and delete several empty folders at once.
+In **My documents** and **Recent documents**, click **Select item** in the first card's menu, click the other cards, and click **Move to trash** in the heading. In this mode, clicking a document selects it. In **My documents**, you can also select and delete several empty folders at once.
 
 **My documents** is one managed library. A document lives on this device and, when cloud storage is connected, has a cloud instance with a shared ID. One card shows its availability and pending cloud changes. **Recent documents** also groups known instances of the same document. The My documents and computer-folder trees remain visible when switching sections. Expanded branches are remembered in this browser; selection highlights only the current section. Click a folder in either tree to open it.
 

@@ -844,6 +844,7 @@ export function CloudLibrary({
                 const item: CloudItem = { kind: 'folder', id: f.id },
                   key = 'folder:' + f.id,
                   preview = cloudFolderPreview(view.folders, view.documents, f.id);
+                const canSelect = folderIsEmpty(f.id);
                 return (
                   <div
                     key={f.id}
@@ -852,10 +853,17 @@ export function CloudLibrary({
                     onDragStart={(e) => dragStart(e, item, f.name)}
                     onDragEnd={dragEnd}
                     {...dropProps(f.id)}
-                    onClick={() => renaming !== key && onGo(f.id)}
+                    onClick={() => {
+                      if (renaming === key) return;
+                      if (selection.active && canSelect) {
+                        if (!busy) selection.toggle(key);
+                      } else {
+                        onGo(f.id);
+                      }
+                    }}
                     onContextMenu={(e) => renaming !== key && openCardMenu(e, key, folderMenu(f))}
                   >
-                    {selection.active && folderIsEmpty(f.id) && (
+                    {selection.active && canSelect && (
                       <DocumentSelect name={f.name} checked={selection.has(key)} onChange={() => selection.toggle(key)} disabled={busy || renaming === key} />
                     )}
                     <FolderPreview shown={preview.shown.map((d) => d.thumbnail)} more={preview.more} />
@@ -875,6 +883,14 @@ export function CloudLibrary({
               const bytes = d.cloud && storage?.userId === accountId ? storage?.usage.documents[d.cloud.id]?.bytes : undefined;
               const status = t(libraryDocumentStatus(d));
               const cloudConnected = d.cloud || (!d.cloudDeleted && d.locals.some((local) => local.cloudSource));
+              const activateCard = () => {
+                if (renaming === key) return;
+                if (selection.active) {
+                  if (!busy) selection.toggle(key);
+                } else if (!trash) {
+                  void open(d);
+                }
+              };
               return (
                 <div
                   key={d.id}
@@ -884,16 +900,16 @@ export function CloudLibrary({
                   tabIndex={0}
                   aria-label={d.name}
                   onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget || trash || renaming === key) return;
+                    if (event.target !== event.currentTarget || (trash && !selection.active) || renaming === key) return;
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      void open(d);
+                      activateCard();
                     }
                   }}
                   draggable={!trash && !busy && renaming !== key}
                   onDragStart={(e) => dragStart(e, item, d.name)}
                   onDragEnd={dragEnd}
-                  onClick={() => !trash && renaming !== key && void open(d)}
+                  onClick={activateCard}
                   onContextMenu={(e) => renaming !== key && openCardMenu(e, key, documentMenu(d))}
                 >
                   {selection.active && (
