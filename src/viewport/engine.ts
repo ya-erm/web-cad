@@ -2497,7 +2497,11 @@ export class Engine {
         });
         items.push({ label: t('Mass properties'), icon: 'massProps', action: () => ed.setSelection([{ kind: 'part', partId: pid }]) });
         items.push({ label: t('Material…'), icon: 'massProps', action: () => useEditor.setState({ materialOpen: { partIds: [pid] } }) });
-        if (activeAssembly(useDoc.getState().doc)) items.push(...assemblyPartMenuItems(pid));
+        const doc = useDoc.getState().doc;
+        if (activeAssembly(doc)) items.push(...assemblyPartMenuItems(pid));
+        else if (activeStudio(doc)) {
+          items.push({ label: t('Export part'), icon: 'export', action: () => useEditor.setState({ exportOpen: { partIds: [pid] } }) });
+        }
       }
       items.push({ separator: true, label: '' });
     }

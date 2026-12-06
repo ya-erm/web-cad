@@ -40,6 +40,6 @@ Right-click a part in the list. With several parts selected (by clicking their r
 
 Color, opacity, name, and visibility are stored in the document. The color is preserved when you export to 3MF.
 
-You can also hide a part from the graphics area: right-click one of its faces or edges → **Hide**.
+In the graphics area, right-click a part’s face, edge, or vertex and choose **Hide** or [**Export part**](import-export#export-parts).
 
 > **Limitation.** You cannot set a part material in the UI yet: mass is calculated with a density of 7.85 g/cm³ (steel).

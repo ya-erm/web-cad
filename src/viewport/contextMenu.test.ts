@@ -7,8 +7,8 @@ import { useEditor } from '../store/editorStore';
 import { useAssembly } from '../assembly/sources';
 import { t } from '../i18n';
 
-function viewportMenu(partId: string) {
-  const ref: SelRef = { kind: 'vertex', partId, index: 0, sig: vertexSig([0, 0, 0]) };
+function viewportMenu(partId: string | null) {
+  const ref: SelRef | null = partId === null ? null : { kind: 'vertex', partId, index: 0, sig: vertexSig([0, 0, 0]) };
   // Exercise the real viewport menu without creating a WebGL renderer.
   const engine = Object.assign(Object.create(Engine.prototype) as { onContextMenu(event: MouseEvent): void }, {
     localPos: () => ({ x: 0, y: 0 }),
@@ -49,10 +49,23 @@ describe('viewport context menu export', () => {
     expect(useEditor.getState().exportOpen).toEqual({ instanceId: 'outer/leaf' });
   });
 
-  it('offers the assembly command only in an assembly', () => {
+  it('opens the Part Studio export for the part under the cursor', () => {
+    useDoc.setState({ doc: newDocument('Model'), readOnly: true });
+    useEditor.setState({ selection: [{ kind: 'part', partId: 'other' }] });
+
+    const items = viewportMenu('body');
+    const exportItem = items.find((item) => item.label === t('Export part'));
+    expect(exportItem?.action).toBeTypeOf('function');
+    exportItem?.action?.();
+
+    expect(useEditor.getState().exportOpen).toEqual({ partIds: ['body'] });
+    expect(items.some((item) => item.label === t('Export part model'))).toBe(false);
+  });
+
+  it('does not offer part export when right-clicking empty space', () => {
     useDoc.setState({ doc: newDocument('Model'), readOnly: true });
 
-    expect(viewportMenu('body').some((item) => item.label === t('Export part model'))).toBe(false);
+    expect(viewportMenu(null).some((item) => item.label === t('Export part'))).toBe(false);
   });
 });
 
