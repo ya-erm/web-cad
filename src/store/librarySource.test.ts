@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { archiveProject, base64Of } from '../core/projectFile';
 import type { LibrarySourceSnapshot, LibrarySourceChange } from './persistence';
 const f=vi.hoisted(()=>({
   records:[] as any[],snapshots:new Map<string,any>(),entries:new Map<string,any>(),current:null as {id:string}|null,
@@ -7,7 +8,6 @@ const f=vi.hoisted(()=>({
 vi.mock('./docStore',()=>({useDoc:{getState:()=>({doc:f.current,loadList:f.load})}}));
 vi.mock('./folderStore',()=>({
   useFolder:{getState:()=>({folders:[{id:'disk',access:true,dir:{getDirectoryHandle:async()=>{throw new Error('Unexpected subfolder');},getFileHandle:async(path:string)=>f.entries.get(path)}}]})},
-  readProject:(raw:any)=>{if(!raw?.units||!Array.isArray(raw.tabs))throw new Error('Invalid project file');const {versions=[],workspaces=[],thumbnail,...doc}=raw;return {doc,versions:[...versions,...workspaces.map((workspace:any)=>({...workspace,kind:'workspace'}))],thumbnail};},
 }));
 vi.mock('./versions',()=>({withCopiedVersions:(doc:any,ids:Map<string,string>)=>({...doc,...doc.workspace?{workspace:{...doc.workspace,...doc.workspace.base?{base:ids.get(doc.workspace.base)??doc.workspace.base}:{}}}:{}})}));
 const token=(records:any[])=>records.map(record=>`${record.id}:${record.generation}`).sort().join('|');
@@ -20,9 +20,9 @@ import { copyFolderFileToLibrary,librarySourceCanonical,librarySourceContent } f
 import { t } from '../i18n';
 function project(){return {id:'same-embedded-id',name:'Disk model',created:1,modified:1,version:1,units:{length:'mm',angle:'deg'},tabs:[{id:'ps',type:'partStudio',name:'Part Studio',features:[],parts:{},rollback:null}],activeTab:'ps',versions:[{id:'v1',name:'Version one',created:1,units:{length:'mm',angle:'deg'},tabs:[],activeTab:''}]};}
 let raw:any;
-function file(path:string,identity=path){
+function file(path:string,identity=path,content:()=>BlobPart=()=>JSON.stringify(raw)){
   const handle:any={name:path,identity,createWritable:f.write,isSameEntry:async(other:any)=>other.identity===identity,
-    getFile:async()=>{const text=JSON.stringify(raw);return {size:text.length,text:async()=>text};}};
+    getFile:async()=>new Blob([content()])};
   f.entries.set(path,handle);return handle;
 }
 function target(){return f.snapshots.get(f.records[0].localId);}
@@ -52,6 +52,24 @@ describe('one-way managed copies of disk files',()=>{
     const first=await copyFolderFileToLibrary('disk','part.webcad.json');expect(first?.kind).toBe('created');expect(first?.localId).not.toBe(raw.id);
     expect(target().versions[0].id).not.toBe('v1');expect(f.write).not.toHaveBeenCalled();expect(f.current).toBe(null);
     const again=await copyFolderFileToLibrary('disk','part.webcad.json');expect(again?.localId).toBe(first?.localId);expect(again?.kind).toBe('unchanged');expect(f.snapshots.size).toBe(1);
+  });
+  it('copies a WebCAD archive with its imported geometry, thumbnail, and saved version', async () => {
+    const data = base64Of(new TextEncoder().encode('ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n'));
+    const thumbnail = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+    raw.tabs[0].features.push({ id: 'step', type: 'import', name: 'Board', params: { format: 'step', fileName: 'board.step', data } });
+    raw.versions[0].tabs = structuredClone(raw.tabs);
+    file('part.webcad', 'archive', () => archiveProject({ ...raw, thumbnail }));
+
+    const first = await copyFolderFileToLibrary('disk', 'part.webcad');
+
+    expect(first?.kind).toBe('created');
+    expect(target().doc.tabs[0].features[0].params.data).toBe(data);
+    expect(target().versions[0].id).not.toBe(raw.versions[0].id);
+    expect(target().versions[0].tabs[0].features[0].params.data).toBe(data);
+    expect(f.commits.mock.calls[0][0].thumbnail).toBe(thumbnail);
+    expect(await copyFolderFileToLibrary('disk', 'part.webcad')).toMatchObject({ kind: 'unchanged', localId: first?.localId });
+    expect(f.snapshots.size).toBe(1);
+    expect(f.write).not.toHaveBeenCalled();
   });
   it('does not confuse two physical files which contain the same embedded document id',async()=>{
     const first=await copyFolderFileToLibrary('disk','part.webcad.json');file('other.webcad.json');
@@ -131,7 +149,7 @@ describe('one-way managed copies of disk files',()=>{
     expect(target().doc.workspace.id).toBe('new-branch');expect(target().versions.find((version:any)=>version.kind==='workspace'&&version.id==='main').tabs[0].name).toBe(oldTab);
   });
   it('does not expose source JSON snippets when parsing a damaged file fails', async () => {
-    f.entries.get('part.webcad.json').getFile=async()=>({size:40,text:async()=>'{"private":"do-not-show" invalid'});
+    f.entries.get('part.webcad.json').getFile=async()=>new Blob(['{"private":"do-not-show" invalid']);
     await expect(copyFolderFileToLibrary('disk','part.webcad.json')).rejects.toThrow(t('Invalid project file'));
     expect(f.commits).not.toHaveBeenCalled();
   });

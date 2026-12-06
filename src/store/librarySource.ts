@@ -1,8 +1,9 @@
 // Explicit, one-way imports from disk. Managed copies never become writable FileLink documents.
 import type { CadDocument, ProjectVersion } from '../core/types';
 import { docId, uid } from '../core/ids';
+import { decodeProject, projectTitle, readProject } from '../core/projectFile';
 import { useDoc } from './docStore';
-import { readProject, useFolder } from './folderStore';
+import { useFolder } from './folderStore';
 import { withCopiedVersions } from './versions';
 import * as db from './persistence';
 import { t } from '../i18n';
@@ -64,19 +65,18 @@ async function readSourceBytes(root:FileSystemDirectoryHandle,path:string) {
   const handle=await directory.getFileHandle(parts.at(-1)!);
   const file=await handle.getFile();
   if(file.size>100*1024*1024)throw new Error(t('The project is too large to import.'));
-  const text=await file.text();
-  return {text,handle};
+  return {bytes: new Uint8Array(await file.arrayBuffer()),handle};
 }
 async function readSource(root:FileSystemDirectoryHandle,path:string) {
-  const {text,handle}=await readSourceBytes(root,path);
+  const {bytes,handle}=await readSourceBytes(root,path);
   let parsed: ReturnType<typeof readProject>;
   try {
-    parsed = readProject(JSON.parse(text), path.split('/').at(-1)!.replace(/\.webcad\.json$/i, ''));
+    parsed = readProject(decodeProject(bytes), projectTitle(handle.name));
   } catch {
     throw new Error(t('Invalid project file'));
   }
   validateProject(parsed.doc,parsed.versions);
-  return {...parsed,text,handle,hash:await librarySourceFingerprint(parsed.doc,parsed.versions)};
+  return {...parsed,bytes,handle,hash:await librarySourceFingerprint(parsed.doc,parsed.versions)};
 }
 async function matchSource(records:db.LibrarySourceRecord[],folderId:string,path:string,handle:FileSystemFileHandle) {
   const matches=records.filter(record=>record.folderId===folderId&&record.path===path);
@@ -181,7 +181,10 @@ export async function copyFolderFileToLibrary(folderId:string,path:string,resolv
     }
     // Recheck after both the dialog and asynchronous hashing/remapping. Never acknowledge unseen file bytes.
     const fresh=await readSourceBytes(root.dir,path);
-    if(fresh.text!==incoming.text){raced=true;continue;}
+    if (fresh.bytes.length !== incoming.bytes.length || !fresh.bytes.every((byte, index) => byte === incoming.bytes[index])) {
+      raced = true;
+      continue;
+    }
     source.fileHandle=fresh.handle;
     const applied=await db.applyLibrarySourceChange({sourceToken:db.librarySourceToken(records),source,expected:target,mode,doc:candidate,versions,thumbnail:incoming.thumbnail,
       canApply:()=>mode!=='replace'||useDoc.getState().doc?.id!==source.localId});

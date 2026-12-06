@@ -147,7 +147,7 @@ How it works:
 
 ### A file copy in the library {#file-library-copy}
 
-**Copy to My documents** in a file or linked recent-document menu reads the file and shows its copy in the library without opening the model. Its card is highlighted, ready to move into a subfolder. The source file stays unchanged; autosaving the copy does not write to disk. Source projects may be up to 100 MB.
+**Copy to My documents** in a file or linked recent-document menu reads the `.webcad` or `.webcad.json` project and shows its copy in the library without opening the model. Its card is highlighted, ready to move into a subfolder. The source file stays unchanged; autosaving the copy does not write to disk. Source projects may be up to 100 MB.
 
 This browser remembers the copy’s source. After another program changes the file, choose **Copy to My documents** again: an unchanged file shows the existing copy; a changed file updates that copy if its content has not been edited. The copy keeps its name, folder and cloud connection. If both have changed, choose **Keep library copy**, **Use file version** or **Keep both**; **Cancel** changes nothing. Replaced content is saved in history. Close an open copy before replacing it; keeping both is available immediately.
 
