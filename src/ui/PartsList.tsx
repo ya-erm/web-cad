@@ -184,7 +184,6 @@ export function PartsList() {
     <div className="panel-section parts">
       <div className="panel-header">
         {t('Parts')} <span className="count">({partCount})</span>
-        <span className="spacer" />
         <button
           className={'icon-btn' + (filter !== null ? ' active' : '')}
           type="button"
@@ -197,6 +196,7 @@ export function PartsList() {
         >
           <Icon name="search" size={14} />
         </button>
+        <span className="spacer" />
         {parts.length > 0 && (
           // all of them at once (surfaces too): hide while any is shown, else show all
           <button

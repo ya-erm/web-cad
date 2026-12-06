@@ -688,12 +688,6 @@ export function FeatureTree() {
     <div className="panel-section features">
       <div className="panel-header">
         {t('Features')} <span className="count">({found ? `${found.size} / ${features.length}` : features.length})</span>
-        <span className="spacer" />
-        {sel.length > 1 && (
-          <button className="icon-btn" style={{ width: 22, height: 22 }} data-tip={t('Add to new folder')} onClick={() => addToNewFolder(sel)}>
-            <Icon name="folder" size={14} />
-          </button>
-        )}
         <button
           className={'icon-btn' + (filter !== null ? ' active' : '')}
           style={{ width: 22, height: 22 }}
@@ -702,6 +696,12 @@ export function FeatureTree() {
         >
           <Icon name="search" size={14} />
         </button>
+        <span className="spacer" />
+        {sel.length > 1 && (
+          <button className="icon-btn" style={{ width: 22, height: 22 }} data-tip={t('Add to new folder')} onClick={() => addToNewFolder(sel)}>
+            <Icon name="folder" size={14} />
+          </button>
+        )}
       </div>
       {filter !== null && (
         <div className="tree-search">

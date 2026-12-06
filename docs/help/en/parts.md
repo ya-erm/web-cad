@@ -8,7 +8,7 @@ The **Parts** list is below the feature list. The header shows the number of par
 
 - Click to select a part (click again to deselect it). For a single selected part, the [measure panel](measure) shows the volume, surface area, mass, and center of mass.
 - Hover over a part in the graphics area to highlight its row. Hover over the row to highlight the part in the graphics area.
-- The **Search parts** button to the left of the eye filters the list by part, surface, or composite part name. Press `Esc` in the search field to restore the full list.
+- The **Search parts** button next to the part count filters the list by part, surface, or composite part name. Press `Esc` in the search field to restore the full list.
 - Double-click to rename (`Enter` saves, `Esc` cancels).
 - The eye icon at the right of the row hides or shows the part: it appears on hover, and anywhere on the row's right end works.
 - The eye in the **Parts** header hides all the parts (surfaces too) while any is shown, and shows them all when all are hidden — one undo step.

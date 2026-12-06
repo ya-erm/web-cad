@@ -40,7 +40,7 @@ Each row shows the feature type icon and the feature name. For [variables](varia
 
 ## Searching features {#search}
 
-The magnifier button in the list's header opens a search field. The list keeps the features whose name or type has the text typed: "hol" finds the holes, "extr" all the extrudes, renamed ones too; a type can be typed in English in any interface language, a variable by its name with a hash (`#width`). Folders with features found open, and the header shows how many are found out of how many. While searching, the rollback bar is hidden. `Esc` or the button again closes the search.
+The magnifier next to the feature count opens a search field. The list keeps the features whose name or type has the text typed: "hol" finds the holes, "extr" all the extrudes, renamed ones too; a type can be typed in English in any interface language, a variable by its name with a hash (`#width`). Folders with features found open, and the header shows how many are found out of how many. While searching, the rollback bar is hidden. `Esc` or the button again closes the search.
 
 ## Context menu {#context-menu}
 
