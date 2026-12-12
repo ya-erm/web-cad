@@ -10,3 +10,6 @@ button:disabled{opacity:.45}input[type=number]{width:9em}#status{font-weight:600
 .canvas{background:#161d29;width:100%;height:clamp(220px,36vh,460px);overflow:hidden;border-radius:8px}.canvas canvas{display:block;touch-action:none}
 pre{font:inherit;font-variant-numeric:tabular-nums;white-space:pre-wrap}footer{margin-top:16px;font-size:.88rem}
 @media(max-width:700px){.grid{grid-template-columns:1fr}.canvas{height:260px}}
+.grid section,.controls label,input[type=file]{min-width:0}
+.controls label:first-child{max-width:min(100%,320px)}
+@media(max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}}
