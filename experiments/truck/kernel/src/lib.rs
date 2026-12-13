@@ -14,6 +14,8 @@ use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid 
 type ImportedSolid = (CompressedSolid<Point3, Curve3D, Surface>, bool);
 #[cfg(feature = "step-import")]
 use truck_shapeops::RobustSplitClosedEdgesAndFaces;
+#[cfg(feature = "step-import")]
+mod planar_step;
 
 
 #[derive(Deserialize)]
@@ -234,6 +236,7 @@ impl BrepModel {
 
 #[cfg(feature = "step-import")]
 fn step_display(shell: &CompressedShell<Point3, Curve3D, Surface>, check_closed: bool) -> Result<Vec<f32>, String> {
+    if let Some(positions) = planar_step::display(shell) { return Ok(positions); }
     // Some swept STEP seams triangulate successfully only at a particular
     // chord tolerance. Always require the same topology checks; the compare
     // gate is unchanged and independently checks the resulting dimensions.

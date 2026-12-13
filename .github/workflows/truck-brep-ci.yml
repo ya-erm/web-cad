@@ -22,6 +22,7 @@ jobs:
           curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.100/wasm-bindgen-0.2.100-x86_64-unknown-linux-musl.tar.gz -o /tmp/wasm-bindgen.tar.gz
           tar -xzf /tmp/wasm-bindgen.tar.gz -C /tmp
           echo /tmp/wasm-bindgen-0.2.100-x86_64-unknown-linux-musl >> "$GITHUB_PATH"
+      - run: cargo update --workspace --manifest-path experiments/truck/kernel/Cargo.toml
       - name: Build experimental WASM (no deployment)
         run: TRUCK_CARGO_FEATURES=step-import bash experiments/truck/build.sh
       - run: npx tsc --noEmit -p experiments/truck/tsconfig.json
@@ -32,3 +33,11 @@ jobs:
           name: truck-brep-site
           path: dist-truck/
           retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truck-wasm-bindings
+          path: |
+            experiments/truck/app/wasm/
+            experiments/truck/kernel/Cargo.lock
+          retention-days: 2
+      - run: cargo test --locked --features step-import --manifest-path experiments/truck/kernel/Cargo.toml planar_step --lib
