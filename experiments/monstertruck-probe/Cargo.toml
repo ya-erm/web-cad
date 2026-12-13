@@ -1,0 +1,13 @@
+[package]
+name = "webcad-step-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+monstertruck-io = "=0.4.3"
+monstertruck-meshing = "=0.4.3"
+rayon = "1"
+
+[profile.release]
+opt-level = 1
