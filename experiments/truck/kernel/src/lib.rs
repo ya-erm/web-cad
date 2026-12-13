@@ -20,6 +20,8 @@ use truck_shapeops::RobustSplitClosedEdgesAndFaces;
 mod planar_step;
 #[cfg(feature = "step-import")]
 mod step_occurrences;
+#[cfg(feature = "step-import")]
+mod trimmed_step;
 
 
 #[derive(Clone, Deserialize)]
@@ -275,6 +277,8 @@ pub struct BrepModel {
     can_export: bool,
     #[cfg(feature = "step-import")]
     imports: Vec<ImportedSolid>,
+    #[cfg(feature = "step-import")]
+    trimmed_imports: Vec<trimmed_step::TrimmedImport>,
 }
 
 impl BrepModel {
@@ -284,7 +288,7 @@ impl BrepModel {
         }
         let parts = input.iter().map(|p| Ok((prism_solid(p)?, p.tolerance)))
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none() && p.pocket.is_none() && p.bevel.is_none()), #[cfg(feature = "step-import")] imports: Vec::new() })
+        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none() && p.pocket.is_none() && p.bevel.is_none()), #[cfg(feature = "step-import")] imports: Vec::new(), #[cfg(feature = "step-import")] trimmed_imports: Vec::new() })
     }
 }
 
@@ -305,6 +309,25 @@ impl BrepModel {
             }
             let n = new.len();
             self.imports.extend(new);
+            self.can_export = false;
+            Ok(n)
+        }
+        #[cfg(not(feature = "step-import"))]
+        {
+            let _ = step;
+            Err(JsValue::from_str("STEP input is not included in this build"))
+        }
+    }
+
+    pub fn import_trimmed_step(&mut self, step: &str) -> Result<usize, JsValue> {
+        #[cfg(feature = "step-import")]
+        {
+            let new = trimmed_step::read(step).map_err(|e| JsValue::from_str(&e))?;
+            let n = new.len();
+            if self.parts.len() + self.imports.len() + self.trimmed_imports.len()+n > 500 {
+                return Err(JsValue::from_str("Too many solid bodies"));
+            }
+            self.trimmed_imports.extend(new);
             self.can_export = false;
             Ok(n)
         }
@@ -344,6 +367,10 @@ impl BrepModel {
             }
             if let Some(pose) = pose { pose.apply(&mut combined).map_err(|e| JsValue::from_str(&e))?; }
             add(combined)?;
+        }
+        #[cfg(feature = "step-import")]
+        for model in &self.trimmed_imports {
+            add(model.display().map_err(|e| JsValue::from_str(&e))?)?;
         }
         Ok(packed.into_boxed_slice())
     }
@@ -650,7 +677,7 @@ mod tests {
         };
         let outer=prism_solid(&cube(0.,10.)).unwrap().into_boundaries().remove(0);
         let inner=prism_solid(&cube(2.,4.)).unwrap().into_boundaries().remove(0);
-        let model=BrepModel {parts:vec![(Solid::new(vec![outer,inner]),0.01)],can_export:true,imports:vec![]};
+        let model=BrepModel {parts:vec![(Solid::new(vec![outer,inner]),0.01)],can_export:true,imports:vec![],trimmed_imports:vec![]};
         let mut step=model.export_step().unwrap();
         assert!(step.contains("ORIENTED_CLOSED_SHELL"));
         step=step.lines().map(|line| if line.contains("ORIENTED_CLOSED_SHELL") {
@@ -664,6 +691,20 @@ mod tests {
         )/6.).sum::<f32>();
         let v=imported[0].0.iter().map(|(shell,periodic,_)|volume(&step_display(shell,*periodic).unwrap())).sum::<f32>();
         assert!((v.abs()-992.).abs()<0.01, "signed volume: {v}");
+    }
+
+    #[cfg(feature = "step-import")]
+    #[test]
+    fn explicit_trim_import_reads_analytic_round_hole_and_meshes_a_solid() {
+        let original = BrepModel::from_prisms(vec![disk(0.01)]).unwrap();
+        let solid = trimmed_step::read(&original.export_step().unwrap()).unwrap();
+        assert_eq!(solid.len(),1);
+        let mesh=solid[0].display().unwrap();
+        assert!(mesh.len()>36 && mesh.len()%9==0);
+        let volume=mesh.chunks_exact(9).map(|t|(
+            t[0]*(t[4]*t[8]-t[5]*t[7])+t[1]*(t[5]*t[6]-t[3]*t[8])+t[2]*(t[3]*t[7]-t[4]*t[6])
+        )/6.).sum::<f32>().abs();
+        assert!((volume-480.*std::f32::consts::PI).abs()<4., "volume {volume}");
     }
 
 }

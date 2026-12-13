@@ -267,9 +267,9 @@ function truckClient(meshOps: boolean) {
   return {
     ready,
     terminate: () => worker.terminate(),
-    build: (commands: Command[]) => {
+    build: (commands: Command[], trimmed = false) => {
       const promise = wait(++id, 120_000);
-      worker.postMessage({ id, type: 'build', commands, meshOps });
+      worker.postMessage({ id, type: 'build', commands, meshOps, trimmed });
       return promise;
     },
     step: () => {
@@ -345,14 +345,25 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean, wanted?: Rea
       throw Error(issue.feature + ': ' + issue.reason);
     }
     if (!check.commands.length) throw Error('Нет твёрдых тел для замера Truck');
-    const build = async (commands: typeof check.commands) => {
+    const runCommands = async (commands: typeof check.commands, trimmed=false) => {
       const client = truckClient(false);
       try {
         await client.ready;
-        const r = await client.build(commands);
+        const r = await client.build(commands,trimmed);
         return groupBodies(tab, r.parts ?? [], r.groups ?? []);
       } finally { client.terminate(); }
     };
+    async function build(commands: typeof check.commands) {
+      try { return await runCommands(commands); }
+      catch (error) {
+        if (!commands.some(c=>c.kind==='import') ||
+            String(error).includes('однозначно сопоставить')) throw error;
+        // Run the explicit-trim importer in a fresh worker if earlier STEP
+        // operations trapped. No stale or Reference-engine data is reused.
+        try { return await runCommands(commands,true); }
+        catch(fallbackError) { throw Error(String(error)+'; точные STEP-обрезки: '+String(fallbackError)); }
+      }
+    }
     const independent = independentImports(features, check.commands);
     const failures: string[] = [];
     const parts: Awaited<ReturnType<typeof build>> = [];

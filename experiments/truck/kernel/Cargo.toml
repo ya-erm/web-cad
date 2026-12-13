@@ -8,9 +8,11 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-step-import = ["truck-stepio/in", "truck-stepio/derive", "dep:truck-topology", "dep:truck-shapeops", "dep:earcutr"]
+step-import = ["truck-stepio/in", "truck-stepio/derive", "dep:truck-topology", "dep:truck-shapeops", "dep:earcutr", "dep:monstertruck-io", "dep:monstertruck-meshing"]
 
 [dependencies]
+monstertruck-io = { version = "=0.4.3", optional = true }
+monstertruck-meshing = { version = "=0.4.3", optional = true }
 earcutr = { version = "=0.4.3", optional = true }
 truck-modeling = "=0.6.0"
 truck-meshalgo = { version = "=0.4.0", default-features = false, features = ["tessellation"] }

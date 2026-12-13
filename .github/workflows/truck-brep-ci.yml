@@ -17,11 +17,12 @@ jobs:
       - run: npm ci
       - name: Install pinned Rust and wasm-bindgen
         run: |
-          rustup toolchain install 1.89.0 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.89.0
+          rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.95.0
           curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.100/wasm-bindgen-0.2.100-x86_64-unknown-linux-musl.tar.gz -o /tmp/wasm-bindgen.tar.gz
           tar -xzf /tmp/wasm-bindgen.tar.gz -C /tmp
           echo /tmp/wasm-bindgen-0.2.100-x86_64-unknown-linux-musl >> "$GITHUB_PATH"
+      - run: cargo generate-lockfile --manifest-path experiments/truck/kernel/Cargo.toml
       - name: Build experimental WASM (no deployment)
         run: TRUCK_CARGO_FEATURES=step-import bash experiments/truck/build.sh
       - run: npx tsc --noEmit -p experiments/truck/tsconfig.json

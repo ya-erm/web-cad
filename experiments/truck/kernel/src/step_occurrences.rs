@@ -146,6 +146,21 @@ pub(super) fn occurrences(entities: &[EntityInstance]) -> Result<Option<Vec<(u64
     Ok(Some(result))
 }
 
+/// Solid entity IDs paired with their outer boundary IDs, in boundary order.
+pub(super) fn solid_definitions(entities:&[EntityInstance]) -> Result<Vec<(u64,u64)>, &'static str> {
+    let mut rows=Vec::new();
+    for e in entities {
+        if let EntityInstance::Simple{id,record}=e {
+            if matches!(record.name.as_str(),"MANIFOLD_SOLID_BREP"|"BREP_WITH_VOIDS") {
+                rows.push((*id,reference(record,1)?));
+            }
+        }
+    }
+    rows.sort_by_key(|(_,shell)| *shell);
+    if rows.is_empty() || rows.len()>128 || rows.windows(2).any(|w|w[0].1==w[1].1) {return Err(INVALID);}
+    Ok(rows)
+}
+
 /// A solid owns one outer boundary and zero or more oppositely oriented voids.
 pub(super) fn void_shells(entities:&[EntityInstance]) -> Result<Option<Vec<Vec<(u64,bool)>>>, &'static str> {
     let rows:Records<'_>=entities.iter().filter_map(|e| match e {

@@ -11,7 +11,7 @@ void ready.then(() => self.postMessage({ ready: true }), (error) => self.postMes
 
 let brep: BrepModel | undefined;
 function freeBrep() { const old=brep; brep=undefined; old?.free(); }
-function build(commands: Command[]) {
+function build(commands: Command[], trimmed = false) {
   const groups: { id: string; count: number }[] = [];
   const prisms = commands.flatMap(c => {
     if (c.kind === 'import' || c.kind === 'composite') return [];
@@ -29,7 +29,7 @@ function build(commands: Command[]) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
     try {
       const step = new TextDecoder().decode(bytes);
-      const count = brep.import_step(step);
+      const count = trimmed ? brep.import_trimmed_step(step) : brep.import_step(step);
       if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
       else {
         if (!directStepBodyOrder(step,count)) throw Error('Порядок тел STEP нельзя однозначно сопоставить с исходником');
@@ -141,7 +141,7 @@ async function meshBuild(commands: Command[]) {
   } finally { bodies.forEach(x => x.delete()); }
 }
 
-type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean }
+type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean; trimmed?: boolean }
   | { id: number; type: 'step' };
 self.addEventListener('message', async (e: MessageEvent<Request>) => {
   try {
@@ -156,7 +156,7 @@ self.addEventListener('message', async (e: MessageEvent<Request>) => {
     freeBrep();
     const t = performance.now();
     const { parts, groups } = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
-      ? { parts: await meshBuild(r.commands), groups: undefined } : build(r.commands);
+      ? { parts: await meshBuild(r.commands), groups: undefined } : build(r.commands, r.trimmed);
     const ms = performance.now() - t;
     // In the mesh mode never let caller mistake its output for a STEP-ready model.
     if (r.meshOps) freeBrep();
