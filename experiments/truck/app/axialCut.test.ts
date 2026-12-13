@@ -46,3 +46,20 @@ test('accepts a straight pin between its bevels, rejects one with the bevel insi
   expect(rectThroughCut(base,[pin])?.loops).toHaveLength(2);
   expect(rectThroughCut(base,[{...pin,sweep:[0,0,2.1]}])).toBeUndefined();
 });
+
+test('proves a circular cap pocket inside a curved outline without flattening the arcs',()=>{
+  const t=Math.sqrt(3.15**2-3**2), q=3.15/Math.sqrt(2);
+  const outline=[{from:[3,-t,0]}, {from:[3,t,0],via:[q,q,0]},
+    {from:[t,3,0]}, {from:[-t,3,0],via:[-q,q,0]},
+    {from:[-3,t,0]}, {from:[-3,-t,0],via:[-q,-q,0]},
+    {from:[-t,-3,0]}, {from:[t,-3,0],via:[q,-q,0]}] satisfies Prism['loops'][number];
+  const curved={...base,loops:[outline]};
+  const cut=drill(0,0,1.65,-.02,.36);
+  const result=capPocket(curved,cut);
+  expect(result?.loops[0]).toBe(outline);
+  expect(result?.pocket?.onEnd).toBe(false);
+  expect(result?.pocket?.floor[0].from[2]).toBeCloseTo(.34);
+  expect(capPocket(curved,drill(2.5,1.5,1.65,-.02,.36))).toBeUndefined();
+  const inward={...curved,loops:[outline.map((v,i)=> i===1 ? {...v,via:[1.8,1.8,0] as Vec3}:v)]};
+  expect(capPocket(inward,cut)).toBeUndefined();
+});

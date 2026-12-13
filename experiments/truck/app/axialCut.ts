@@ -92,6 +92,39 @@ export function coaxialThroughCut(base: Prism, cutters: Prism[]): Prism | undefi
 
 /** One round pocket open on a principal cap of a straight prism.
  * The through-cut predicate supplies the strict lateral-containment check. */
+/** Inner chord polygon for a convex outline with outward minor arcs.
+ * The original circular edges are retained in the resulting B-Rep.
+ * Only use the chords for proving clearance, not as cutting geometry. */
+function pocketProofBase(base:Prism,axis:Vec3):Prism|undefined {
+  const outline=base.loops[0];
+  if(!outline?.some(s=>s.via))return base;
+  if(base.loops.length!==1 || outline.length<3)return;
+  const delta=(i:number)=>v3.sub(outline[(i+1)%outline.length].from,outline[i].from);
+  const sign=Math.sign(v3.dot(v3.cross(delta(0),delta(1)),axis));
+  if(!sign)return;
+  for(let i=0;i<outline.length;i++){
+    const {from,via}=outline[i];
+    if(!via)continue;
+    const chord=delta(i),half=v3.len(chord)/2;
+    const mid=v3.add(from,v3.scale(chord,0.5));
+    const bulge=v3.sub(via,mid),sag=v3.len(bulge);
+    const outward=v3.scale(v3.norm(v3.cross(axis,chord)),-sign);
+    if(!finite(from)||!finite(via)||!Number.isFinite(sag)||sag<=eps||sag>=half-eps||
+       v3.dist(bulge,v3.scale(outward,sag))>eps)return;
+    // The minor arc is inside the triangle formed by its chord and its
+    // endpoint tangents. Keep the whole triangle inside all other supporting
+    // halfplanes to avoid crossing the neighboring outline.
+    const cos=(half*half-sag*sag)/(half*half+sag*sag);
+    const apex=v3.add(mid,v3.scale(outward,sag*(1+cos)/cos));
+    for(let j=0;j<outline.length;j++){
+      if(j===i)continue;
+      const inward=v3.scale(v3.norm(v3.cross(axis,delta(j))),sign);
+      if(v3.dot(v3.sub(apex,outline[j].from),inward)<-eps)return;
+    }
+  }
+  return {...base,loops:[outline.map(({from})=>({from}))]};
+}
+
 export function capPocket(base: Prism, tool: Prism): Prism | undefined {
   if(base.revolve || base.pocket || tool.revolve || tool.pocket || tool.loops.length!==1)return;
   const depth=v3.len(base.sweep);
@@ -109,7 +142,8 @@ export function capPocket(base: Prism, tool: Prism): Prism | undefined {
     from:v3.add(s.from,v3.scale(axis,z-offset)),
     ...(s.via?{via:v3.add(s.via,v3.scale(axis,z-offset))}:{}),
   }));
-  const proof=coaxialThroughCut(base,[{...tool,loops:[translate(0)],sweep:base.sweep}]);
+  const inner=pocketProofBase(base,axis);
+  const proof=inner && coaxialThroughCut(inner,[{...tool,loops:[translate(0)],sweep:base.sweep}]);
   if(!proof)return;
   const floor=onEnd?lo:hi;
   return {...base,tolerance:Math.min(base.tolerance,tool.tolerance,0.001),
