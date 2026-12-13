@@ -12,11 +12,12 @@ import { addCapPads } from './capPads';
 import { cutAnnulusAtPadTips } from './annularNotches';
 import { isolated, joinStampedStem } from './stampedLead';
 import { leadSockets } from './leadSockets';
+import { editParallelPrism, type SlabEdit, type SlabPlan } from './slabBoolean';
 import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
 type CapOpening = { floor: { from:Vec3; via?:Vec3 }[]; sweep:Vec3; onEnd:boolean };
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; slab?: {edits:SlabEdit[];plan:SlabPlan}; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type ImportedCut = { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
@@ -31,7 +32,7 @@ export type Issue = { feature: string; reason: string };
 /** Recognize exact axis-aligned cutter geometry, not feature names or IDs. */
 export function importedCut(tool:Tool,previous:readonly ImportedCut[]):ImportedCut|undefined {
   const p=tool.prism,eps=1e-7;
-  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.slots || p.pads || p.loops.length!==1)return;
+  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.slots || p.slab || p.pads || p.loops.length!==1)return;
   const loop=p.loops[0], [dx,dy,dz]=p.sweep;
   if(!previous.length && loop.length===4 && loop.every(e=>!e.via) && Math.abs(dx)<eps && Math.abs(dy)<eps && dz>eps){
     const points=loop.map(e=>e.from);
@@ -347,6 +348,22 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
               priorExtent = Math.max(priorExtent, v3.len(next.zero) + Math.max(...next.bands.map(b => Math.max(Math.abs(b.low), Math.abs(b.high)) + b.radius)));
               continue;
             }
+          }
+        }
+        if(!meshOps && (p.op==='add'||p.op==='remove') && p.mergeAll && commands.length===1 &&
+           commands[0].kind==='geometry' && commands[0].op==='new' && commands[0].tools.length===1 &&
+           !commands[0].tools[0].revolution && tools.every(t=>!t.revolution)){
+          const c=commands[0], base=c.tools[0].prism;
+          let edited:Prism|undefined;
+          try{edited=editParallelPrism(base,tools.map(t=>t.prism),p.op==='add');}
+          catch(err){throw Error('точная послойная операция Truck: '+(err instanceof Error?err.message:String(err)));}
+          if(edited){
+            commands[0]={...c,index:i,name:f.name,tools:[{prism:edited}]};
+            const at=prisms.indexOf(base);
+            if(at>=0)prisms[at]=edited;
+            for(const t of tools)for(const l of t.prism.loops)for(const {from,via} of l)
+              priorExtent=Math.max(priorExtent,v3.len(from)+v3.len(t.prism.sweep),via?v3.len(via)+v3.len(t.prism.sweep):0);
+            stack=undefined;continue;
           }
         }
         addGeometry(i, f.name, p.op, p.mergeAll, tools);

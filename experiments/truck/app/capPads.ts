@@ -57,7 +57,7 @@ export function separate(a: Vec3[], b: Vec3[], axis: Vec3) {
 }
 
 function convexQuad(tool: Prism, axis: Vec3): Vec3[] | undefined {
-  if (tool.revolve || tool.pocket || tool.slots || tool.bevel || tool.pads || tool.loops.length !== 1 ||
+  if (tool.revolve || tool.pocket || tool.slots || tool.slab || tool.bevel || tool.pads || tool.loops.length !== 1 ||
       !finite(tool.sweep) || v3.len(v3.cross(axis, tool.sweep)) > eps) return;
   const ring = tool.loops[0];
   if (ring.length !== 4 || ring.some(e => e.via || !finite(e.from))) return;
@@ -69,7 +69,7 @@ function convexQuad(tool: Prism, axis: Vec3): Vec3[] | undefined {
 /** Union straight separated pads that start inside a solid extrusion and
  * cross just one of its caps. Existing features on that cap are rejected. */
 export function addCapPads(base: Prism, tools: Prism[]): Prism | undefined {
-  if (base.revolve || base.bevel || base.slots || base.pads || base.loops.length !== 1 || !tools.length || tools.length > 64) return;
+  if (base.revolve || base.bevel || base.slots || base.slab || base.pads || base.loops.length !== 1 || !tools.length || tools.length > 64) return;
   const depth = v3.len(base.sweep);
   if (!Number.isFinite(depth) || depth <= eps) return;
   const axis = v3.scale(base.sweep, 1 / depth);
