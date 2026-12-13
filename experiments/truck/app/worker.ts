@@ -42,7 +42,7 @@ function build(commands: Command[], trimmed = false) {
       const count = exactTrims ? brep.import_trimmed_step(step) : brep.import_step(step);
       if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
       else {
-        if (!directStepBodyOrder(step,count)) throw Error('Порядок тел STEP нельзя однозначно сопоставить с исходником');
+        if (!directStepBodyOrder(step,count,exactTrims)) throw Error('Порядок тел STEP нельзя однозначно сопоставить с исходником');
         for (let i = 0; i < count; i++) groups.push({ id: c.id + '.' + i, count: 1 });
       }
     }
