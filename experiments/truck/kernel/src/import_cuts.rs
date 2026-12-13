@@ -35,12 +35,37 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     let table=Table::from_step(source)?;
     if table.manifold_solid_brep.len()!=1{return Err("Expected one STEP seat solid".into());}
     let holder=table.manifold_solid_brep.values().next().ok_or("No STEP seat shape")?;
-    let detail=table.to_compressed_trimmed_solid(holder)?;
+    let mut detail=table.to_compressed_trimmed_solid(holder)?;
     let (plain,_)=table.to_compressed_solid_reported(holder)?;
     if detail.boundaries.len()!=plain.boundaries.len() ||
        detail.boundaries.iter().zip(&plain.boundaries).any(|(a,b)|a.faces.len()!=b.faces.len()){
         return Err("Not every original STEP face has an explicit-trim representation".into());
     }
+    // Inspect remaining true topological repeats after the crate's supported
+    // seam pass. Don't move or weld those vertices to get a mesh.
+    detail.split_closed_edges_and_faces(0.0001);
+    let mut residual=Vec::new();
+    let mut remaining=0usize;
+    for (si,shell) in detail.boundaries.iter().enumerate(){
+        for (fi,face) in shell.faces.iter().enumerate(){
+            for (wi,wire) in face.boundaries.iter().enumerate(){
+                let mut visited=std::collections::HashMap::new();
+                for (i,use_) in wire.iter().enumerate(){
+                    let (a,b)=shell.edges.get(use_.index).ok_or("Broken healed trim edge reference")?.vertices;
+                    let v=if use_.orientation{a}else{b};
+                    if let Some(j)=visited.insert(v,i){
+                        remaining+=1;
+                        if residual.len()<6{
+                            let p=shell.vertices[v];
+                            let prior=&wire[j];
+                            residual.push(format!("{si}:{fi}:{wi} vertex {v} at ({:.3},{:.3},{:.3}), edges {} and {} of {}",p.x,p.y,p.z,prior.index,use_.index,wire.len()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if remaining>0{return Err(format!("STEP trim-aware healing left {remaining} repeated vertices: {}",residual.join("; ")).into());}
     let mapped=monstertruck_healing::extract_healed_trimmed_solid(detail,0.0001)
        .map_err(|e|format!("STEP trim-aware seat healing: {e}"))?.erase_trims();
     let shells=mapped.boundaries().iter().map(|shell|shell.try_mapped(
