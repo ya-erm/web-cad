@@ -209,20 +209,7 @@ impl BrepModel {
         }
         #[cfg(feature = "step-import")]
         for (solid, periodic) in &self.imports {
-            // Each accepted STEP solid has one closed shell. Tessellation
-            // borrows the original topology and never replaces it.
-            let mesh = solid.boundaries[0].robust_triangulation(0.025);
-            if mesh.faces.iter().any(|face| face.surface.is_none()) {
-                return Err(JsValue::from_str("A STEP face could not be tessellated completely"));
-            }
-            let mut polygon = mesh.to_polygon();
-            if *periodic {
-                polygon.put_together_same_attrs(0.00001).remove_degenerate_faces().remove_unused_attrs();
-                if polygon.shell_condition() != ShellCondition::Closed {
-                    return Err(JsValue::from_str("Tessellation of exact periodic boundaries is not a closed shell"));
-                }
-            }
-            add(polygon_positions(polygon).map_err(|e| JsValue::from_str(&e))?)?;
+            add(step_display(&solid.boundaries[0], *periodic).map_err(|e| JsValue::from_str(&e))?)?;
         }
         Ok(packed.into_boxed_slice())
     }
@@ -243,6 +230,22 @@ impl BrepModel {
         let models: StepModels<'_, _, _, _> = solids.iter().collect();
         Ok(CompleteStepDisplay::new(models, header).to_string())
     }
+}
+
+#[cfg(feature = "step-import")]
+fn step_display(shell: &CompressedShell<Point3, Curve3D, Surface>, check_closed: bool) -> Result<Vec<f32>, String> {
+    let mesh = shell.robust_triangulation(0.025);
+    if mesh.faces.iter().any(|face| face.surface.is_none()) {
+        return Err("A STEP face could not be tessellated completely".into());
+    }
+    let mut polygon = mesh.to_polygon();
+    if check_closed {
+        polygon.put_together_same_attrs(0.00001).remove_degenerate_faces().remove_unused_attrs();
+        if polygon.shell_condition() != ShellCondition::Closed {
+            return Err("Tessellation of exact periodic boundaries is not a closed shell".into());
+        }
+    }
+    polygon_positions(polygon)
 }
 
 /// STEP allows a seam edge twice on one periodic face, or a closed curve with
@@ -319,14 +322,15 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
         let topology = match Shell::extract(shell.clone()) {
             Ok(t) => t,
             Err(_) => {
-                let original = shell.clone();
-                shell.robust_split_closed_edges_and_faces(0.0001);
-                match Shell::extract(shell) {
-                    Ok(t) => t,
-                    Err(_) if closed_periodic_shell(&original) =>
-                        return Ok((CompressedSolid { boundaries: vec![original] }, true)),
-                    Err(e) => return Err(format!("Invalid STEP topology after splitting periodic edges: {e}")),
+                // Prefer preserving a closed STEP periodic shell before
+                // running the editable topology splitter. Upstream split
+                // can assert on some valid toroidal seam arrangements.
+                let valid_periodic = closed_periodic_shell(&shell);
+                if valid_periodic && step_display(&shell, true).is_ok() {
+                    return Ok((CompressedSolid { boundaries: vec![shell] }, true));
                 }
+                shell.robust_split_closed_edges_and_faces(0.0001);
+                Shell::extract(shell).map_err(|e| format!("Invalid STEP topology after splitting periodic edges: {e}"))?
             }
         };
         let solid = TopologicalSolid::try_new(vec![topology]).map_err(|e| format!("STEP shell is not a closed solid: {e}"))?;
