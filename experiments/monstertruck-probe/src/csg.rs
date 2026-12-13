@@ -1,5 +1,5 @@
 use monstertruck_healing::SplitClosedEdgesAndFaces;
-use monstertruck_io::step::load::Table;
+use monstertruck_io::step::load::{Table,step_geometry::{Curve3D,Conic3D}};
 use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
 use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
 use monstertruck_modeling::{BoundedCurve,Cut,InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
@@ -62,9 +62,10 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     let prismatic=std::env::var_os("WEBCAD_DIAG_PRISMATIC_CLIP").is_some();
     eprintln!("box route={}",if prismatic {"prismatic"}else if full || force {"half-space"}else{"difference"});
     let model=if prismatic {
-        let shape=if std::env::var_os("WEBCAD_DIAG_POST_HEAL").is_some() {model.compress()}
-            else {raw_model(path)?};
-        shorten_packed_tops(shape,a,b)?
+        let (shape,conics)=if std::env::var_os("WEBCAD_DIAG_POST_HEAL").is_some() {
+            (model.compress(),vec![])
+        } else {raw_model(path)?};
+        shorten_packed_tops(shape,&conics,a,b)?
     } else if full || force {
         monstertruck_solid::clip_half_space_z(&model,Matrix4::from_translation(Vector3::new(0.,0.,-a.z)),false,0.001)?
     } else {
@@ -146,14 +147,17 @@ fn regression()->Result<(),ErrBox>{
 // Exact narrow case: all material in the cutting slab has an invariant XY section.
 // Pull its existing cap faces down; their inner loops and edge incidence survive.
 fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,ErrBox>{
-    shorten_packed_tops(solid.compress(),low,high)
+    shorten_packed_tops(solid.compress(),&[],low,high)
 }
 
-fn raw_model(path:&str)->Result<Packed,ErrBox>{
+type ConicBoxes=Vec<Vec<Option<[Point3;8]>>>;
+
+fn raw_model(path:&str)->Result<(Packed,ConicBoxes),ErrBox>{
     let source=std::fs::read_to_string(path)?;
     let table=Table::from_step(&source)?;
     if table.manifold_solid_brep.len()!=1 {return Err("Expected one STEP solid".into());}
     let shape=table.to_compressed_solid(table.manifold_solid_brep.values().next().ok_or("No STEP body")?)?;
+    let conics=shape.boundaries.iter().map(|s|s.edges.iter().map(|e|conic_box(&e.curve)).collect()).collect();
     let boundaries=shape.boundaries.into_iter().map(|s|{
         let edges=s.edges.into_iter().map(|e|Ok::<_,ErrBox>(CompressedEdge {
             vertices:e.vertices,curve:Curve::try_from(&e.curve).map_err(|e|format!("STEP curve: {e}"))?,
@@ -165,7 +169,7 @@ fn raw_model(path:&str)->Result<Packed,ErrBox>{
         Ok::<_,ErrBox>(CompressedShell {vertices:s.vertices,edges,faces,
             vertex_stable_ids:s.vertex_stable_ids,edge_stable_ids:s.edge_stable_ids,face_stable_ids:s.face_stable_ids})
     }).collect::<Result<Vec<_>,_>>()?;
-    Ok(CompressedSolid{boundaries,id_allocator:shape.id_allocator,attributes:shape.attributes})
+    Ok((CompressedSolid{boundaries,id_allocator:shape.id_allocator,attributes:shape.attributes},conics))
 }
 
 fn rational_hull(curve:&Curve,points:&mut Vec<Point3>,depth:u8)->Option<()> {
@@ -181,7 +185,25 @@ fn rational_hull(curve:&Curve,points:&mut Vec<Point3>,depth:u8)->Option<()> {
     rational_hull(&tail,points,depth-1)
 }
 
-fn shorten_packed_tops(mut shape:Packed,low:Point3,high:Point3)->Result<Solid,ErrBox>{
+// Full analytic ellipse bound, conservative for every trimmed sub-arc.
+// Affine image of cos(t), sin(t) along unit X and Y.
+fn conic_box(curve:&Curve3D)->Option<[Point3;8]> {
+    let c=match curve {
+        Curve3D::SurfaceCurve(c)=>c.leader(),
+        c=>c,
+    };
+    let Curve3D::Conic(Conic3D::Ellipse(e))=c else{return None;};
+    let m=e.transform();
+    let center=m.transform_point(Point3::new(0.,0.,0.));
+    let a=m.transform_vector(Vector3::unit_x());
+    let b=m.transform_vector(Vector3::unit_y());
+    let d=Vector3::new(a.x.hypot(b.x),a.y.hypot(b.y),a.z.hypot(b.z));
+    Some(std::array::from_fn(|i| center+Vector3::new(
+        if i&1==0 {-d.x} else {d.x}, if i&2==0 {-d.y} else {d.y}, if i&4==0 {-d.z} else {d.z},
+    )))
+}
+
+fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],low:Point3,high:Point3)->Result<Solid,ErrBox>{
     let eps=1e-7;
     let top=shape.boundaries.iter().flat_map(|s|s.vertices.iter())
         .map(|p|p.z).fold(f64::NEG_INFINITY,f64::max);
@@ -190,7 +212,7 @@ fn shorten_packed_tops(mut shape:Packed,low:Point3,high:Point3)->Result<Solid,Er
     }
     let mut caps=0;
     let tr=Matrix4::from_translation(Vector3::new(0.,0.,low.z-top));
-    for shell in &mut shape.boundaries {
+    for (shell_index,shell) in shape.boundaries.iter_mut().enumerate() {
         let mut hulls=Vec::with_capacity(shell.edges.len());
         let on_top=|z:f64|(z-top).abs()<=eps;
         for (index,edge) in shell.edges.iter().enumerate() {
@@ -208,7 +230,13 @@ fn shorten_packed_tops(mut shape:Packed,low:Point3,high:Point3)->Result<Solid,Er
                     points.extend([shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]]);
                     Some(())
                 }
-                c => rational_hull(c,&mut points,8),
+                c => rational_hull(c,&mut points,8).or_else(||{
+                    // Closed OC STEP circles can have nonpositive homogeneous
+                    // weights in the imported modeling representation.
+                    points.clear();
+                    points.extend_from_slice(conics.get(shell_index)?.get(index)?.as_ref()?);
+                    Some(())
+                }),
             };
             hull.ok_or_else(||format!("Cannot bound edge {index} ({})",curve_kind(carrier)))?;
             if points.is_empty() || points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()) {
