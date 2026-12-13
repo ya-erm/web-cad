@@ -28,6 +28,29 @@ fn heal_raw(mut native:RawPacked)->Result<Solid,ErrBox>{
     Ok(Solid::try_new(shells)?)
 }
 
+// Preserve explicit parameter-space trims during seam healing. Some STEP
+// cylinders carry a doubled seam wire which the untrimmed healer cannot
+// make simple; the trimmed healer has a certified periodic-seam pass.
+fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
+    let table=Table::from_step(source)?;
+    if table.manifold_solid_brep.len()!=1{return Err("Expected one STEP seat solid".into());}
+    let holder=table.manifold_solid_brep.values().next().ok_or("No STEP seat shape")?;
+    let detail=table.to_compressed_trimmed_solid(holder)?;
+    let (plain,_)=table.to_compressed_solid_reported(holder)?;
+    if detail.boundaries.len()!=plain.boundaries.len() ||
+       detail.boundaries.iter().zip(&plain.boundaries).any(|(a,b)|a.faces.len()!=b.faces.len()){
+        return Err("Not every original STEP face has an explicit-trim representation".into());
+    }
+    let mapped=monstertruck_healing::extract_healed_trimmed_solid(detail,0.0001)
+       .map_err(|e|format!("STEP trim-aware seat healing: {e}"))?.erase_trims();
+    let shells=mapped.boundaries().iter().map(|shell|shell.try_mapped(
+        |p|Some(*p),
+        |c|Curve::try_from(c).ok(),
+        |s|Surface::try_from(s).ok(),
+    ).ok_or("Could not map healed STEP seat geometry")).collect::<Result<Vec<_>,_>>()?;
+    Ok(Solid::try_new(shells)?)
+}
+
 // Exact narrow case: all material in the cutting slab has an invariant XY section.
 // Pull its existing cap faces down; their inner loops and edge incidence survive.
 type ConicBoxes=Vec<Vec<Option<[Point3;8]>>>;
@@ -358,7 +381,6 @@ pub(super) fn build(step:&str, ops:&[CutOp])->Result<Solid,ErrBox>{
             "BREP_WITH_VOIDS(", "SHELL_BASED_SURFACE_MODEL("].iter().any(|k|upper.contains(k)) {
         return Err("Imported cuts require one unplaced millimetre STEP solid".into());
     }
-    let raw=load_raw(step)?;
     if let CutOp::Seat{min,max}=ops[0]{
         let low=checked(min)?;let high=checked(max)?;
         let outline=match ops.get(1){
@@ -374,8 +396,9 @@ pub(super) fn build(step:&str, ops:&[CutOp])->Result<Solid,ErrBox>{
             None=>None,
             _=>return Err("Expected rounded seat window".into()),
         };
-        return crate::seat_wall::replace(&heal_raw(raw)?,low,high,outline);
+        return crate::seat_wall::replace(&heal_trimmed_step(step)?,low,high,outline);
     }
+    let raw=load_raw(step)?;
     let (profile,conics)=raw_model(raw.clone())?;
     let CutOp::Trim{min,max}=ops[0] else{return Err("Expected axial top trim as first operation".into());};
     let lo=checked(min)?;let hi=checked(max)?;
