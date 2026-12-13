@@ -1,4 +1,4 @@
-name: Verify Truck B-Rep experiment
+name: Verify Truck STEP occurrences and diagnostic cut
 on:
   push:
     branches: [experiment/truck-brep-ci]
