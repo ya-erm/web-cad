@@ -12,7 +12,7 @@ export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolera
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type Command =
-  | { kind: 'import'; index: number; name: string; data: string }
+  | { kind: 'import'; index: number; name: string; data: string; id: string; composite: boolean }
   | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
   | { kind: 'boolean'; index: number; name: string; id: string; op: 'union' | 'subtract' | 'intersect'; tools: string[]; targets: string[]; keep: boolean }
   | { kind: 'transform'; index: number; name: string; id: string; parts: string[]; offset: Vec3; copy: boolean };
@@ -298,10 +298,10 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         commands[0] = { ...prior, index: i, name: f.name, tools: [{ prism: result }] };
         prisms[0] = result;
       } else if (f.type === 'import') {
-        if (meshOps || f.params.format !== 'step' || f.params.composite)
-          throw Error('доступен только отдельный STEP без композитной группировки в режиме Truck B-Rep');
+        if (meshOps || f.params.format !== 'step')
+          throw Error('STEP доступен только в режиме Truck B-Rep');
         if (!f.params.data || f.params.data.length > 6_666_668) throw Error('STEP пуст или слишком велик для эксперимента');
-        commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data });
+        commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data, id: f.id, composite: !!f.params.composite });
       } else if (f.type === 'boolean' || f.type === 'transform') {
         if (!meshOps) throw Error('эта операция пока поддерживается только в сеточном режиме');
         const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {

@@ -174,16 +174,17 @@ impl BrepModel {
         Self::from_prisms(input).map_err(|e| JsValue::from_str(&e))
     }
 
-    pub fn import_step(&mut self, step: &str) -> Result<(), JsValue> {
+    pub fn import_step(&mut self, step: &str) -> Result<usize, JsValue> {
         #[cfg(feature = "step-import")]
         {
             let new = imported_solids(step).map_err(|e| JsValue::from_str(&e))?;
             if self.parts.len() + self.imports.len() + new.len() > 500 {
                 return Err(JsValue::from_str("Too many solid bodies"));
             }
+            let n = new.len();
             self.imports.extend(new);
             self.can_export = false;
-            Ok(())
+            Ok(n)
         }
         #[cfg(not(feature = "step-import"))]
         {

@@ -11,18 +11,28 @@ void ready.then(() => self.postMessage({ ready: true }), (error) => self.postMes
 let brep: BrepModel | undefined;
 function freeBrep() { brep?.free(); brep = undefined; }
 function build(commands: Command[]) {
+  const groups: { id: string; count: number }[] = [];
   const prisms = commands.flatMap(c => {
     if (c.kind === 'import') return [];
     if (c.kind !== 'geometry' || c.op !== 'new' || c.tools.some(t => t.revolution))
       throw Error('Операция доступна только в сеточном режиме');
-    return c.tools.map(t => t.prism);
+    return c.tools.map((t, i) => {
+      groups.push({ id: c.id + "." + i, count: 1 });
+      return t.prism;
+    });
   });
   brep = new BrepModel(JSON.stringify(prisms));
   for (const c of commands) if (c.kind === 'import') {
     const decoded = atob(c.data);
     const bytes = new Uint8Array(decoded.length);
     for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
-    try { brep.import_step(new TextDecoder().decode(bytes)); }
+    try {
+      const count = brep.import_step(new TextDecoder().decode(bytes));
+      // For non-composite multi-body files the index order must not be
+      // presented as identity until it agrees with the reference importer.
+      if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
+      else for (let i = 0; i < count; i++) groups.push({ id: '', count: 1 });
+    }
     catch (e) { throw Error(`${c.name}: ${String(e)}`); }
   }
   const flat = brep.display_meshes();
@@ -38,7 +48,7 @@ function build(commands: Command[]) {
     cursor += size;
   }
   if (cursor !== flat.length) throw Error('Некорректный ответ Truck');
-  return parts;
+  return { parts, groups };
 }
 
 let manifoldPromise: ReturnType<typeof createManifold> | undefined;
@@ -127,12 +137,12 @@ self.addEventListener('message', async (e: MessageEvent<Request>) => {
     }
     freeBrep();
     const t = performance.now();
-    const parts = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
-      ? await meshBuild(r.commands) : build(r.commands);
+    const { parts, groups } = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
+      ? { parts: await meshBuild(r.commands), groups: undefined } : build(r.commands);
     const ms = performance.now() - t;
     // In the mesh mode never let caller mistake its output for a STEP-ready model.
     if (r.meshOps) freeBrep();
-    self.postMessage({ id: r.id, parts, ms }, { transfer: parts.map((p) => p.buffer) });
+    self.postMessage({ id: r.id, parts, groups, ms }, { transfer: parts.map((p) => p.buffer) });
   } catch (error) {
     freeBrep();
     self.postMessage({ id: e.data.id, error: String(error) });

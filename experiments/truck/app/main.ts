@@ -6,7 +6,8 @@ import type { PartStudioTab, ProjectVersion } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
 import type { PartMesh } from '../../../src/kernel/protocol';
 import { demo, prepare, timeline, type Command } from './model';
-import { sectionLoops } from './section';
+import { sectionContours, contourDifference, sectionLoops } from './section';
+import { groupBodies, truckAssembly, type BodyGroup } from './nativeAssembly';
 import { modelTabs, Reference, type ModelTab, type ReferenceResult } from './reference';
 import './style.css';
 
@@ -30,7 +31,7 @@ lab.innerHTML = `
  <section><h2>OpenCascade <small>C++ / WASM</small></h2><div id="oc-canvas" class="canvas"></div><pre id="oc-stats"></pre></section>
  <section><h2>Truck <small>Rust / WASM</small></h2><div id="truck-canvas" class="canvas"></div><pre id="truck-stats"></pre></section>
 </div>
-<footer>Геометрия и отрисовка измеряются отдельно. Первый кадр включает подготовку мешей в WebGL, загрузку буферов и ожидание завершения команд отрисовки. Тёплый кадр: медиана трёх повторных кадров. Эти замеры не измеряют появление картинки на дисплее. В режиме сравнения геометрия измеряется без загрузки WASM и кэша, медиана трёх прогретых пересборок; проверки формы не гарантируют совпадение всей топологии.</footer>`;
+<footer>Геометрия и отрисовка измеряются отдельно. Не сравнивай время из кэша со временем пересборки. Первый кадр включает подготовку мешей в WebGL, загрузку буферов и ожидание завершения команд отрисовки. Тёплый кадр: медиана трёх повторных кадров. Эти замеры не измеряют появление картинки на дисплее. В режиме сравнения геометрия измеряется без загрузки WASM и кэша, медиана трёх прогретых пересборок; проверки формы не гарантируют совпадение всей топологии.</footer>`;
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const file = byId<HTMLInputElement>('file'), select = byId<HTMLSelectElement>('studio');
@@ -47,6 +48,7 @@ const ocStats = byId('oc-stats'), truckStats = byId('truck-stats');
 let doc = demo(), isDemo = true;
 let tabs: ModelTab[] = [], versions: ProjectVersion[] = [];
 let reference: Reference | undefined;
+const nativeCache = new Map<string, Promise<PartMesh[]>>();
 function currentTab() { return tabs.find(t=>t.id===select.value); }
 function labelRun() { run.textContent = currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
 function populate() {
@@ -72,6 +74,7 @@ function populate() {
 function replaceProject() {
   reference?.dispose();
   reference=undefined;
+  nativeCache.clear();
   populate();
 }
 function loadDemo() {
@@ -238,11 +241,11 @@ function stats(parts: Mesh[]) {
   }
   return { box, tri, volume };
 }
-type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; ms?: number; error?: string; step?: string };
+type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; groups?: BodyGroup[]; ms?: number; error?: string; step?: string };
 function truckClient(meshOps: boolean) {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  const wait = (id?: number) => new Promise<WorkerReply>((resolve, reject) => {
-    const timer = setTimeout(() => { cleanup(); reject(Error('Truck не ответил за 30 секунд')); }, 30_000);
+  const wait = (id?: number, limit = 30_000) => new Promise<WorkerReply>((resolve, reject) => {
+    const timer = setTimeout(() => { cleanup(); reject(Error('Тайм-аут построения Truck')); }, limit);
     const cleanup = () => {
       clearTimeout(timer);
       worker.removeEventListener('message', message);
@@ -264,7 +267,7 @@ function truckClient(meshOps: boolean) {
     ready,
     terminate: () => worker.terminate(),
     build: (commands: Command[]) => {
-      const promise = wait(++id);
+      const promise = wait(++id, 120_000);
       worker.postMessage({ id, type: 'build', commands, meshOps });
       return promise;
     },
@@ -317,7 +320,7 @@ async function openReference(tab:ModelTab){
     const frame=drawReference(r);
     ocStats.textContent=describe(r,frame);
     warn(r);
-    truckStats.textContent=tab.type==='assembly' ? 'Полная сборка в Truck пока не поддерживается.' : 'Режим просмотра. Для замера Truck выбери режим сравнения.';
+    truckStats.textContent=tab.type==='assembly' ? 'Для сборки Truck выбери режим Truck B-Rep.' : 'Режим просмотра. Для замера Truck выбери режим сравнения.';
     status.textContent=`${tab.name}: ${warningCount(r)?'неполное построение':'открыто'} в OpenCascade.`;
   }catch(e){
     status.textContent=`${tab.name}: не удалось открыть эталонную модель.`;
@@ -325,42 +328,77 @@ async function openReference(tab:ModelTab){
     reference?.dispose();reference=undefined;
   }finally{lock(false);}
 }
-async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
-  if(tab.type==='assembly')return 'Сборка в Truck не поддерживается';
-  const planStart=performance.now();
-  const features=timeline(tab);
-  const check=prepare(features,doc.units,false);
-  const planMs=performance.now()-planStart;
-  if(check.issues.length){
-    const issue=check.issues[0];
-    return `Нет полной модели · ${issue.feature}: ${issue.reason}`;
-  }
-  if(!check.commands.length)return 'Нет твёрдых тел для замера Truck';
-  const client=truckClient(false);
-  try{
-    await client.ready;
-    const start=performance.now(), result=await client.build(check.commands);
-    const prepMs=planMs+performance.now()-start;
-    const parts=(result.parts??[]).map(positions=>({positions}));
-    const a=stats(reference.parts), b=stats(parts);
-    const eps = Math.max(0.02,a.box.getSize(new THREE.Vector3()).length()*0.002);
-    if(!parts.length || reference.parts.length!==parts.length || a.box.isEmpty() || b.box.isEmpty()
-      || a.box.min.distanceTo(b.box.min)>eps || a.box.max.distanceTo(b.box.max)>eps
-      || Math.abs(a.volume-b.volume)>Math.max(0.01,a.volume*0.02)){
-      return 'Результат отличается, время не сравнивается';
+async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
+  const previous = cache ? nativeCache.get(tab.id) : undefined;
+  if (previous) return { parts: await previous, cached: true };
+  const task = (async () => {
+    const check = prepare(timeline(tab), doc.units, false);
+    if (check.issues.length) {
+      const issue = check.issues[0];
+      throw Error(issue.feature + ': ' + issue.reason);
     }
-    if(parts.length===1){
-      const min=a.box.min.toArray(),max=a.box.max.toArray();
-      for(let i=0;i<3;i++){
-        const at=min[i]+(max[i]-min[i])*0.487;
-        const u=sectionLoops(reference.parts[0],i,at), v=sectionLoops(parts[0],i,at);
-        if(u!==undefined&&v!==undefined&&u!==v)return 'Различаются пробные сечения';
+    if (!check.commands.length) throw Error('Нет твёрдых тел для замера Truck');
+    const client = truckClient(false);
+    try {
+      await client.ready;
+      const r = await client.build(check.commands);
+      return groupBodies(tab, r.parts ?? [], r.groups ?? []);
+    } finally { client.terminate(); }
+  })();
+  if (cache) nativeCache.set(tab.id, task);
+  return { parts: await task, cached: false };
+}
+function drawNative(result: ReferenceResult, box?: THREE.Box3) {
+  const meshes = result.parts.map(p => ({ positions: p.positions, color: p.color }));
+  return showTruck(meshes, box ?? stats(meshes).box, true, true);
+}
+async function openTruckAssembly(tab: Extract<ModelTab,{type:'assembly'}>) {
+  clear(); lock(true);
+  status.textContent = tab.name + ': построение источников в Truck B-Rep…';
+  try {
+    const r = await truckAssembly(doc, tab, studio => buildTruckStudio(studio, true));
+    const frame = drawNative(r);
+    truckStats.textContent = describe(r, frame);
+    warn(r);
+    status.textContent = tab.name + (warningCount(r) ? ': неполная сборка в Truck B-Rep.' : ': построено в Truck B-Rep.');
+  } finally { lock(false); }
+}
+async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
+  try {
+    const start=performance.now();
+    const result: ReferenceResult = tab.type === 'assembly'
+      ? await truckAssembly(doc, tab, studio => buildTruckStudio(studio, true))
+      : await buildTruckStudio(tab, true).then(r => ({ ...r, parts:r.parts.filter(p=>!p.hidden), prepMs:performance.now()-start, failures:[], missing:[], failedMates:[] }));
+    if(warningCount(result)) {
+      const reason = [...result.failures, ...result.missing, ...result.failedMates];
+      return (tab.type === 'assembly' ? brief(result)+' · ' : '')+'Нет полной модели · '+reason.join('; ');
+    }
+    const a=stats(reference.parts), b=stats(result.parts);
+    const byId = new Map(result.parts.map(p=>[p.id,p]));
+    if(!result.parts.length || reference.parts.length!==result.parts.length || a.box.isEmpty() || b.box.isEmpty())
+      return 'Результат отличается, время не сравнивается';
+    for(const part of reference.parts) {
+      const p = byId.get(part.id);
+      if(!p) return 'Не совпадают идентификаторы деталей';
+      const x=stats([part]), y=stats([p]);
+      const size=x.box.getSize(new THREE.Vector3());
+      const eps = Math.max(0.02,size.length()*0.002);
+      if (x.box.min.distanceTo(y.box.min)>eps || x.box.max.distanceTo(y.box.max)>eps
+        || Math.abs(x.volume-y.volume)>Math.max(0.01,x.volume*0.02)) return 'Различается геометрия · '+part.name;
+      // Check contour locations, not only count. A sampled section is a
+      // screening step, not a guarantee about every surface or tolerance.
+      if(tab.type==='partStudio'){
+        const min=x.box.min.toArray(),max=x.box.max.toArray();
+        for(let i=0;i<3;i++){
+          const at=min[i]+(max[i]-min[i])*0.487;
+          const u=sectionContours(part,i,at),v=sectionContours(p,i,at);
+          if(u && v && contourDifference(u,v,eps))return 'Различаются пробные сечения · '+part.name;
+        }
       }
     }
-    const draw=showTruck(parts,a.box.clone().union(b.box),true);
-    return draw ? `Геометрия ${ms(prepMs)} · первый ${ms(draw.first)} · тёплый ${ms(draw.warm)}` : 'Построено, кадр не замерен';
+    const draw=drawNative(result,a.box.clone().union(b.box));
+    return draw ? `Геометрия ${ms(result.prepMs)}${result.cached?' (кэш)':''} · первый ${ms(draw.first)} · тёплый ${ms(draw.warm)}` : 'Построено, кадр не замерен';
   }catch(e){return `Нет полной модели · ${String(e)}`;}
-  finally{client.terminate();}
 }
 function showRow(tab:ModelTab,r?:ReferenceResult,t?:FrameTimes,error?:unknown,truck?:string){
   const row=document.createElement('tr');
@@ -386,8 +424,10 @@ stopSurvey.onclick=()=>{stopping=true;stopSurvey.disabled=true;stopSurvey.textCo
 survey.onclick=async()=>{
   if(!tabs.length || isDemo)return;
   clear();lock(true);
+  nativeCache.clear();
+  reference?.dispose();reference=undefined;
   mode.value='ref';labelRun();
-  truckStats.textContent='Серия замеров OpenCascade. Truck сравнивается отдельно на поддерживаемых Part Studio.';
+  truckStats.textContent='Серия замеров OpenCascade. Truck сравнивается отдельно, без подмены исходных тел.';
   stopping=false;stopSurvey.hidden=false;stopSurvey.disabled=false;stopSurvey.textContent='Остановить';
   surveyResults.hidden=false;surveyResults.open=true;surveyRows.replaceChildren();
   const items=[...tabs];for(const tab of items)showRow(tab);
@@ -428,7 +468,11 @@ run.onclick = async () => {
   }
   const studio = currentTab();
   if (!studio) return;
-  if (studio.type === 'assembly' || mode.value === 'ref') return openReference(studio);
+  if (mode.value === 'ref') return openReference(studio);
+  if (studio.type === 'assembly') {
+    if (mode.value === 'brep') return openTruckAssembly(studio);
+    status.textContent='Сборки доступны в режимах OpenCascade и Truck B-Rep, не в Manifold.'; return;
+  }
   clear();
   lock(true);
   status.textContent = 'Инициализация ядер…';
