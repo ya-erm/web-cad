@@ -89,3 +89,25 @@ export function contourDifference(a: Contour[], b: Contour[], eps: number): bool
   });
   return matches.some((_,i) => !match(i,new Set()));
 }
+
+/** Orientation witness in world coordinates. Bounds and volume alone can
+ * hide rotated or mirrored internal details. A missing comparison is
+ * unverified, never a pass; additional fractions avoid coplanar triangles. */
+export function assemblySectionCheck(
+  a: SectionMesh, b: SectionMesh, min: readonly number[], max: readonly number[], eps: number,
+): 'match' | 'different' | 'unverified' {
+  let unverified=false;
+  for(let axis=0;axis<3;axis++){
+    let paired=false;
+    for(const fraction of [0.487,0.319,0.671]){
+      const plane=min[axis]+(max[axis]-min[axis])*fraction;
+      const first=sectionContours(a,axis,plane), second=sectionContours(b,axis,plane);
+      if(!first||!second)continue;
+      if(contourDifference(first,second,eps))return 'different';
+      paired=true;
+      break;
+    }
+    unverified ||= !paired;
+  }
+  return unverified ? 'unverified' : 'match';
+}

@@ -7,7 +7,7 @@ import type { PartStudioTab, ProjectVersion } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
 import type { PartMesh, MateResult } from '../../../src/kernel/protocol';
 import { demo, prepare, timeline, type Command } from './model';
-import { sectionContours, contourDifference } from './section';
+import { assemblySectionCheck, sectionContours, contourDifference } from './section';
 import { groupBodies, truckAssembly, type BodyGroup } from './nativeAssembly';
 import { modelTabs, Reference, type ModelTab, type ReferenceResult } from './reference';
 import './style.css';
@@ -410,6 +410,8 @@ async function buildNativeTab(tab: ModelTab): Promise<ReferenceResult> {
 function firstDifference(tab: ModelTab, reference: ReferenceResult, result: ReferenceResult): string | undefined {
     const a=stats(reference.parts), b=stats(result.parts);
     const byId = new Map(result.parts.map(p=>[p.id,p]));
+    if (byId.size!==result.parts.length || new Set(reference.parts.map(p=>p.id)).size!==reference.parts.length)
+      return 'В сравнении есть повторяющиеся идентификаторы деталей';
     if(!result.parts.length || reference.parts.length!==result.parts.length || a.box.isEmpty() || b.box.isEmpty())
       return 'Результат отличается, время не сравнивается';
     for(const part of reference.parts) {
@@ -422,8 +424,12 @@ function firstDifference(tab: ModelTab, reference: ReferenceResult, result: Refe
         || Math.abs(x.volume-y.volume)>Math.max(0.01,x.volume*0.02)) return 'Различается геометрия · '+part.name;
       // Check contour locations, not only count. A sampled section is a
       // screening step, not a guarantee about every surface or tolerance.
-      if(tab.type==='partStudio'){
-        const min=x.box.min.toArray(),max=x.box.max.toArray();
+      const min=x.box.min.toArray(),max=x.box.max.toArray();
+      if(tab.type==='assembly'){
+        const check=assemblySectionCheck(part,p,min,max,eps);
+        if(check==='different')return 'Различаются пробные сечения в сборке · '+part.name;
+        if(check==='unverified')return 'Не удалось проверить пробные сечения в сборке · '+part.name;
+      } else {
         for(let i=0;i<3;i++){
           const at=min[i]+(max[i]-min[i])*0.487;
           const u=sectionContours(part,i,at),v=sectionContours(p,i,at);
