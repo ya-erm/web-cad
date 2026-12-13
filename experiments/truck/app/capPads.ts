@@ -9,7 +9,6 @@ const finite = (p: Vec3) => p.every(Number.isFinite);
 // shared disk. The wire itself, not the certificate, supplies the geometry.
 function capContains(loop: Prism['loops'][number], axis: Vec3) {
   if (loop.length < 3 || loop.some(({from, via}) => !finite(from) || via && !finite(via))) return;
-  const origin = loop[0].from;
   const edges = loop.map(({from}, i) => v3.sub(loop[(i + 1) % loop.length].from, from));
   if (edges.some(d => v3.len(d) <= eps || Math.abs(v3.dot(d, axis)) > eps)) return;
   const sign = Math.sign(v3.dot(v3.cross(edges[0], edges[1]), axis));
