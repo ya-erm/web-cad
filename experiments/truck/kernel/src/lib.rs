@@ -5,13 +5,13 @@ use truck_modeling::{builder, InnerSpace, Point3, Rad, Solid, Vector3, Wire};
 use truck_stepio::out::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "step-import")]
-use truck_meshalgo::tessellation::RobustMeshableShape;
+use truck_meshalgo::{tessellation::RobustMeshableShape, filters::OptimizingFilter, prelude::ShellCondition};
 #[cfg(feature = "step-import")]
 use truck_stepio::r#in::{alias::{Curve3D, Surface}, Table};
 #[cfg(feature = "step-import")]
 use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid as TopologicalSolid};
 #[cfg(feature = "step-import")]
-type ImportedSolid = CompressedSolid<Point3, Curve3D, Surface>;
+type ImportedSolid = (CompressedSolid<Point3, Curve3D, Surface>, bool);
 #[cfg(feature = "step-import")]
 use truck_shapeops::RobustSplitClosedEdgesAndFaces;
 
@@ -208,14 +208,21 @@ impl BrepModel {
             add(solid_mesh(solid, *tolerance).map_err(|e| JsValue::from_str(&e))?)?;
         }
         #[cfg(feature = "step-import")]
-        for solid in &self.imports {
+        for (solid, periodic) in &self.imports {
             // Each accepted STEP solid has one closed shell. Tessellation
             // borrows the original topology and never replaces it.
             let mesh = solid.boundaries[0].robust_triangulation(0.025);
             if mesh.faces.iter().any(|face| face.surface.is_none()) {
                 return Err(JsValue::from_str("A STEP face could not be tessellated completely"));
             }
-            add(polygon_positions(mesh.to_polygon()).map_err(|e| JsValue::from_str(&e))?)?;
+            let mut polygon = mesh.to_polygon();
+            if *periodic {
+                polygon.put_together_same_attrs(0.00001).remove_degenerate_faces().remove_unused_attrs();
+                if polygon.shell_condition() != ShellCondition::Closed {
+                    return Err(JsValue::from_str("Tessellation of exact periodic boundaries is not a closed shell"));
+                }
+            }
+            add(polygon_positions(polygon).map_err(|e| JsValue::from_str(&e))?)?;
         }
         Ok(packed.into_boxed_slice())
     }
@@ -236,6 +243,51 @@ impl BrepModel {
         let models: StepModels<'_, _, _, _> = solids.iter().collect();
         Ok(CompleteStepDisplay::new(models, header).to_string())
     }
+}
+
+/// STEP allows a seam edge twice on one periodic face, or a closed curve with
+/// one vertex. Truck's editable Wire does not. Verify the untessellated shell
+/// incidence before allowing that precise STEP representation as read-only B-Rep.
+#[cfg(feature = "step-import")]
+fn closed_periodic_shell(shell: &CompressedShell<Point3, Curve3D, Surface>) -> bool {
+    if shell.faces.is_empty() || shell.edges.is_empty() ||
+        !shell.edges.iter().all(|e| e.vertices.0 < shell.vertices.len() && e.vertices.1 < shell.vertices.len()) {
+        return false;
+    }
+    let mut uses = vec![[None; 2]; shell.edges.len()];
+    let mut periodic = shell.edges.iter().any(|e| e.vertices.0 == e.vertices.1);
+    for (face_id, face) in shell.faces.iter().enumerate() {
+        if face.boundaries.is_empty() { return false; }
+        for wire in &face.boundaries {
+            if wire.is_empty() { return false; }
+            let mut first = None;
+            let mut last = None;
+            for i in wire {
+                let Some(edge) = shell.edges.get(i.index) else { return false };
+                let (a,b) = if i.orientation { edge.vertices } else { (edge.vertices.1,edge.vertices.0) };
+                if last.is_some_and(|v| v != a) { return false; }
+                first.get_or_insert(a);
+                last = Some(b);
+                let side = usize::from(i.orientation == face.orientation);
+                if uses[i.index][side].replace(face_id).is_some() { return false; }
+                periodic |= uses[i.index][1-side] == Some(face_id);
+            }
+            if first != last { return false; }
+        }
+    }
+    if !periodic { return false; }
+    let mut adjacency = vec![Vec::new(); shell.faces.len()];
+    for pair in uses {
+        let [Some(a),Some(b)] = pair else { return false };
+        adjacency[a].push(b); adjacency[b].push(a);
+    }
+    let mut seen = vec![false; shell.faces.len()];
+    let mut stack = vec![0];
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) { continue; }
+        stack.extend(adjacency[i].iter().copied());
+    }
+    seen.into_iter().all(|x| x)
 }
 
 #[cfg(feature = "step-import")]
@@ -267,15 +319,18 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
         let topology = match Shell::extract(shell.clone()) {
             Ok(t) => t,
             Err(_) => {
-                // A full circle can use one vertex and a periodic face may
-                // reuse a seam edge. Split those exact curves/surfaces in their
-                // parameter domains instead of approximating the body as a mesh.
+                let original = shell.clone();
                 shell.robust_split_closed_edges_and_faces(0.0001);
-                Shell::extract(shell).map_err(|e| format!("Invalid STEP topology after splitting periodic edges: {e}"))?
+                match Shell::extract(shell) {
+                    Ok(t) => t,
+                    Err(_) if closed_periodic_shell(&original) =>
+                        return Ok((CompressedSolid { boundaries: vec![original] }, true)),
+                    Err(e) => return Err(format!("Invalid STEP topology after splitting periodic edges: {e}")),
+                }
             }
         };
         let solid = TopologicalSolid::try_new(vec![topology]).map_err(|e| format!("STEP shell is not a closed solid: {e}"))?;
-        Ok(solid.compress())
+        Ok((solid.compress(), false))
     }).collect()
 }
 

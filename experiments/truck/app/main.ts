@@ -6,7 +6,7 @@ import type { PartStudioTab, ProjectVersion } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
 import type { PartMesh } from '../../../src/kernel/protocol';
 import { demo, prepare, timeline, type Command } from './model';
-import { sectionContours, contourDifference, sectionLoops } from './section';
+import { sectionContours, contourDifference } from './section';
 import { groupBodies, truckAssembly, type BodyGroup } from './nativeAssembly';
 import { modelTabs, Reference, type ModelTab, type ReferenceResult } from './reference';
 import './style.css';
@@ -48,6 +48,7 @@ const ocStats = byId('oc-stats'), truckStats = byId('truck-stats');
 let doc = demo(), isDemo = true;
 let tabs: ModelTab[] = [], versions: ProjectVersion[] = [];
 let reference: Reference | undefined;
+function resetReference() { reference?.dispose(); reference=undefined; }
 const nativeCache = new Map<string, Promise<PartMesh[]>>();
 function currentTab() { return tabs.find(t=>t.id===select.value); }
 function labelRun() { run.textContent = currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
@@ -72,8 +73,7 @@ function populate() {
   status.textContent = tabs.length ? `${doc.name} · Part Studio: ${p} · Сборки: ${a}.` : 'В файле нет деталей или сборок.';
 }
 function replaceProject() {
-  reference?.dispose();
-  reference=undefined;
+  resetReference();
   nativeCache.clear();
   populate();
 }
@@ -325,7 +325,7 @@ async function openReference(tab:ModelTab){
   }catch(e){
     status.textContent=`${tab.name}: не удалось открыть эталонную модель.`;
     note(String(e));
-    reference?.dispose();reference=undefined;
+    resetReference();
   }finally{lock(false);}
 }
 async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
@@ -425,7 +425,7 @@ survey.onclick=async()=>{
   if(!tabs.length || isDemo)return;
   clear();lock(true);
   nativeCache.clear();
-  reference?.dispose();reference=undefined;
+  resetReference();
   mode.value='ref';labelRun();
   truckStats.textContent='Серия замеров OpenCascade. Truck сравнивается отдельно, без подмены исходных тел.';
   stopping=false;stopSurvey.hidden=false;stopSurvey.disabled=false;stopSurvey.textContent='Остановить';
@@ -453,7 +453,7 @@ survey.onclick=async()=>{
         showRow(tab,undefined,undefined,e);
         showOc([]);
         ocStats.textContent='';
-        reference?.dispose();reference=undefined;
+        resetReference();
       }
       done++;
     }
@@ -564,11 +564,11 @@ run.onclick = async () => {
         if (commonMax - commonMin < 0.01) continue;
         for (const fraction of [0.487, 0.439]) {
           const plane = commonMin + fraction * (commonMax - commonMin);
-          const al = sectionLoops(a[0], axis, plane), bl = sectionLoops(b[0], axis, plane);
+          const al = sectionContours(a[0], axis, plane), bl = sectionContours(b[0], axis, plane);
           if (al === undefined || bl === undefined) continue;
-          if (al !== bl) {
+          if (contourDifference(al,bl,Math.max(0.02,left.box.getSize(new THREE.Vector3()).length()*0.002))) {
             comparable = false;
-            note(`В сечении ${names[axis]} = ${fmt(plane)} мм разное число контуров: OpenCascade ${al}, Truck ${bl}. Замеры скрыты.`);
+            note(`В сечении ${names[axis]} = ${fmt(plane)} мм отличаются контуры: OpenCascade ${al.length}, Truck ${bl.length}. Замеры скрыты.`);
           } else passed.push(names[axis]);
           break;
         }
