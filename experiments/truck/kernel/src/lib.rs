@@ -236,7 +236,7 @@ impl BrepModel {
 
 #[cfg(feature = "step-import")]
 fn step_display(shell: &CompressedShell<Point3, Curve3D, Surface>, check_closed: bool) -> Result<Vec<f32>, String> {
-    if let Some(positions) = planar_step::display(shell) { return Ok(positions); }
+    if let Some(positions) = planar_step::display(shell).or_else(|| planar_step::display_z_prism(shell)) { return Ok(positions); }
     // Some swept STEP seams triangulate successfully only at a particular
     // chord tolerance. Always require the same topology checks; the compare
     // gate is unchanged and independently checks the resulting dimensions.

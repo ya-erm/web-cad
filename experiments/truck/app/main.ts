@@ -31,7 +31,7 @@ lab.innerHTML = `
  <section><h2>OpenCascade <small>C++ / WASM</small></h2><div id="oc-canvas" class="canvas"></div><pre id="oc-stats"></pre></section>
  <section><h2>Truck <small>Rust / WASM</small></h2><div id="truck-canvas" class="canvas"></div><pre id="truck-stats"></pre></section>
 </div>
-<footer>Геометрия и отрисовка измеряются отдельно. Не сравнивай время из кэша со временем пересборки. Первый кадр включает подготовку мешей в WebGL, загрузку буферов и ожидание завершения команд отрисовки. Тёплый кадр: медиана трёх повторных кадров. Эти замеры не измеряют появление картинки на дисплее. В режиме сравнения геометрия измеряется без загрузки WASM и кэша, медиана трёх прогретых пересборок; проверки формы не гарантируют совпадение всей топологии.</footer>`;
+<footer>Геометрия и отрисовка измеряются отдельно. Не сравнивай время из кэша со временем пересборки. Первый кадр включает подготовку мешей в WebGL, загрузку буферов и ожидание завершения команд отрисовки. Тёплый кадр: медиана трёх повторных кадров. Эти замеры не измеряют появление картинки на дисплее. Для замера одной студии в режиме Truck B-Rep: один прогрев на движок, затем медиана пяти пересборок без кэша. Замер от начала подготовки до получения сетки, без запуска WASM и самого кадра; проверки формы не гарантируют совпадение всей топологии.</footer>`;
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const file = byId<HTMLInputElement>('file'), select = byId<HTMLSelectElement>('studio');
@@ -588,41 +588,55 @@ run.onclick = async () => {
     }
     let comparable = both;
     const prefix = features.slice(0, supported);
-    for (let i = 0; i < (both ? 3 : 1); i++) {
-      const ocFeatures = both ? prefix : features;
-      const request = { units: doc.units, features: ocFeatures, upTo: ocFeatures.length, partMeta: {} } as Parameters<KernelClient['build']>[1];
-      const aResult = await deadline(oc.build(`run-${i}`, request), 60_000);
-      a = aResult.parts;
-      if (i === 0) {
-        for (const f of ocFeatures) {
-          const r = aResult.statuses[f.id];
-          if (r && !r.ok) { comparable = false; note(`OpenCascade / ${f.name}: ${r.error ?? 'ошибка операции'}.`); }
+    // Time the same user-visible boundary in both pipelines: start
+    // preparing the model -> receive the display mesh in this window.
+    // Do not mix a worker-only timer with a wall-clock measurement, or
+    // give warm-up advantage to one side. New workspaces bypass OC shape caches;
+    // the Truck worker discards its previous Rust model before each build.
+    const sampleOC = async (i:number) => {
+      const start=performance.now();
+      const planned=timeline(studio).slice(0,both?supported:features.length);
+      const request={units:doc.units,features:planned,upTo:planned.length,partMeta:{}} as Parameters<KernelClient['build']>[1];
+      const r=await deadline(oc!.build(`run-${i}`,request),60_000);
+      const elapsed=performance.now()-start;
+      a=r.parts;
+      if(i>0) at.push(elapsed);
+      for(const f of planned){
+        const state=r.statuses[f.id];
+        if(state && !state.ok) {
+          if(i===0 || comparable) note(`OpenCascade / ${f.name}: ${state.error ?? 'ошибка операции'}.`);
+          comparable=false;
         }
       }
-      if (i || !both) at.push(aResult.timeMs);
-      if (truck) {
-        const t = performance.now();
-        const p = prepare(prefix, doc.units, meshOps);
-        const prep = performance.now() - t;
-        const r = await truck.build(p.commands);
-        b = (r.parts ?? []).map((positions) => ({ positions }));
-        bt.push(prep + (r.ms ?? 0));
-      }
+    };
+    const sampleTruck = async (i:number) => {
+      if(!truck)return;
+      const start=performance.now();
+      const planned=prepare(timeline(studio).slice(0,supported),doc.units,meshOps);
+      const r=await truck.build(planned.commands);
+      const elapsed=performance.now()-start;
+      b=(r.parts??[]).map(positions=>({positions}));
+      if(i>0) bt.push(elapsed);
+    };
+    // A worker may have been used above to find the successfully supported
+    // history prefix. Destroy it before warm-up so the measured workers both
+    // start with one unmeasured rebuild at the same point in the sequence.
+    if(truck){
+      truck.terminate();
+      truck=truckClient(meshOps);
+      await truck.ready;
     }
-    // The first OC build warms up its worker; measure one more to keep three timed samples.
-    if (both && comparable) {
-      const request = { units: doc.units, features: prefix, upTo: prefix.length, partMeta: {} } as Parameters<KernelClient['build']>[1];
-      at.push((await deadline(oc.build('run-last', request), 60_000)).timeMs);
-    }
+    await sampleOC(0);
+    await sampleTruck(0);
+    const roughMatch = (left: ReturnType<typeof stats>, right: ReturnType<typeof stats>) => {
+      const eps=Math.max(0.02,left.box.getSize(new THREE.Vector3()).length()*0.002);
+      return a.length===b.length && !left.box.isEmpty() && !right.box.isEmpty()
+        && left.box.min.distanceTo(right.box.min) <= eps && left.box.max.distanceTo(right.box.max) <= eps
+        && Math.abs(left.volume-right.volume) <= Math.max(0.01,left.volume*0.02);
+    };
     const left = stats(a), right = stats(b);
-    const frame = left.box.clone().union(right.box);
-    const ocFrame=showOc(a, frame, true);
-    const truckFrame=showTruck(b, frame, true);
-    if (comparable && (a.length !== b.length || left.box.isEmpty() || right.box.isEmpty() ||
-        left.box.min.distanceTo(right.box.min) > Math.max(0.02, left.box.getSize(new THREE.Vector3()).length() * 0.002) ||
-        left.box.max.distanceTo(right.box.max) > Math.max(0.02, left.box.getSize(new THREE.Vector3()).length() * 0.002) ||
-        Math.abs(left.volume - right.volume) > Math.max(0.01, left.volume * 0.02))) {
-      comparable = false;
+    if(comparable && !roughMatch(left,right)){
+      comparable=false;
       note('Результаты отличаются по телам, габаритам или объёму сетки. Не сравнивай их как эквивалентные.');
     }
     if (comparable && a.length === 1 && b.length === 1) {
@@ -644,8 +658,22 @@ run.onclick = async () => {
           break;
         }
       }
-      if (comparable && passed.length) note(`Число контуров в пробных сечениях совпало: ${passed.join(', ')}. Это не заменяет проверку размеров.`);
+      if (comparable && passed.length) note(`Пробные сечения совпали: ${passed.join(', ')}. Это не заменяет проверку размеров.`);
     }
+    if(both && comparable && supported===features.length){
+      for(let i=1;i<=5;i++){
+        if(i%2){await sampleTruck(i);await sampleOC(i);}
+        else{await sampleOC(i);await sampleTruck(i);}
+        if(!roughMatch(stats(a),stats(b))){
+          comparable=false;
+          note('Геометрия разошлась при повторной пересборке. Замеры скрыты.');
+        }
+        if(!comparable)break;
+      }
+      if(comparable) note('Замер пересборки: один прогрев на движок, медиана пяти повторов. От подготовки модели до получения сетки, кадры отдельно.');
+    }
+    const frame=stats(a).box.union(stats(b).box);
+    const ocFrame=showOc(a,frame,true), truckFrame=showTruck(b,frame,true);
     ocStats.textContent = summary(a, comparable ? at : undefined)+'\n'+frameText(ocFrame);
     truckStats.textContent = both ? summary(b, comparable ? bt : undefined)+'\n'+frameText(truckFrame) : 'Нет сравнимых тел. См. ограничения выше.';
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
