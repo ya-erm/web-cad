@@ -25,6 +25,16 @@ describe('exact union of cap pads', () => {
     expect(result?.pads?.patches[1].sweep[2]).toBeCloseTo(.8);
     expect(result?.pads?.patches[0].loop.every(p => p.from[2] === 4)).toBe(true);
   });
+  it('accepts a nonorthogonal convex pad but refuses a concave outline', () => {
+    const asPad = (xy: number[][]): Prism => ({
+      sweep: [0,0,.8], tolerance: .001,
+      loops: [xy.map(([x,y]) => ({from: [x,y,3.8]}))],
+    });
+    const convex = asPad([[2.6,1.5],[1.5,2.6],[1.1,2.05],[2.05,1.1]]);
+    expect(addCapPads(base, [convex])?.pads?.patches[0].loop.map(p => p.from.slice(0,2)))
+      .toEqual(convex.loops[0].map(p => p.from.slice(0,2)));
+    expect(addCapPads(base, [asPad([[2.6,1.5],[1.5,2.6],[1.9,1.9],[2.05,1.1]])])).toBeUndefined();
+  });
   it('rejects overflow, tangency, overlapping pads, and disconnected pads', () => {
     expect(addCapPads(base, [rect(3.49, 3.49, .06, 3, 2)])).toBeUndefined();
     expect(addCapPads(base, [rect(2.5, -.5, 1.5, 3, 2)])).toBeUndefined();

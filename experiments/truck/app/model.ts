@@ -9,6 +9,7 @@ import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
 import { coaxialThroughCut, capPocket, rectThroughCut } from './axialCut';
 import { addCapPads } from './capPads';
+import { cutAnnulusAtPadTips } from './annularNotches';
 import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
@@ -405,6 +406,23 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             }
           }
         }
+        if (!meshOps && commands.length > 1 && f.type === 'fillet' &&
+            f.params.filletType !== 'variable' && f.params.crossSection !== 'conic' &&
+            f.params.edges.length === 1) {
+          const ref=f.params.edges[0];
+          if (ref.kind === 'edge' && ref.sig.type === 'CIRCLE') {
+            const source=nativePrisms().get(ref.partId);
+            const disk=source && !source.tool.revolution && features[source.c.index]?.type === 'extrude'
+              ? diskOf(source.tool.prism) : undefined;
+            if (source && disk) {
+              const result=revolveStack(disk,{refs:[ref],amount:length(f.params.radius),partId:ref.partId,kind:'round'});
+              const at=prisms.indexOf(source.tool.prism);
+              source.c.tools[source.i]={prism:result};source.c.index=i;source.c.name=f.name;
+              if(at>=0)prisms[at]=result;
+              stack=undefined;continue;
+            }
+          }
+        }
         if (commands.length !== 1 || commands[0].kind !== 'geometry' || commands[0].op !== 'new'
           || commands[0].tools.length !== 1 || commands[0].tools[0].revolution)
           throw Error('пока поддерживается только обработка рёбер одного простого тела');
@@ -464,6 +482,17 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
               const target=targets.map(id=>bodies.get(id));
               if(source.every(t=>t!==undefined) && target.every(t=>t!==undefined)){
                 if(target.length===1 && target[0] && drill(target[0].c,source,i,f.name))continue;
+                if(source.length===1 && !source[0].revolution && target.length===1 &&
+                   target[0] && !target[0].tool.revolution){
+                  const t=target[0];
+                  const cut=cutAnnulusAtPadTips(t.tool.prism,source[0].prism);
+                  if(cut){
+                    const at=prisms.indexOf(t.tool.prism);
+                    t.c.tools[t.i]={prism:cut};t.c.index=i;t.c.name=f.name;
+                    if(at>=0)prisms[at]=cut;
+                    stack=undefined;continue;
+                  }
+                }
                 if(source.every(t=>!t.revolution)){
                   const changed=target.map(t=>t&&!t.tool.revolution?
                     rectThroughCut(t.tool.prism,source.map(x=>x.prism)):undefined);

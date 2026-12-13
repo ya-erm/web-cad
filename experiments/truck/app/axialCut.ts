@@ -8,7 +8,7 @@ const eps = 1e-7;
 const finite = (p: Vec3) => p.every(Number.isFinite);
 
 // The sketch planner emits a full circle as four exact quarter arcs.
-function circle(loop: Trim, axis: Vec3): Circle | undefined {
+export function circle(loop: Trim, axis: Vec3): Circle | undefined {
   if (loop.length!==4 || loop.some(e=>!e.via || !finite(e.from) || !finite(e.via))) return;
   const center=v3.lerp(loop[0].from,loop[2].from,0.5);
   const vectors=loop.map(e=>v3.sub(e.from,center));

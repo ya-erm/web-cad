@@ -1,6 +1,5 @@
 import { v3 } from '../../../src/core/math';
 import type { Vec3 } from '../../../src/core/types';
-import { rectangle } from './axialCut';
 import type { Prism } from './model';
 
 const eps = 1e-7;
@@ -49,13 +48,23 @@ function capContains(loop: Prism['loops'][number], axis: Vec3) {
 }
 
 function separate(a: Vec3[], b: Vec3[], axis: Vec3) {
-  // The separating axes of the two convex rectangles certify that neither
+  // The separating axes of the two convex profiles certify that neither
   // the caps nor the original overlapping portions of the pads touch.
   return [a, b].some(v => v.some((p, i) => {
     const n = v3.norm(v3.cross(axis, v3.sub(v[(i + 1) % v.length], p)));
     const aa = a.map(q => v3.dot(v3.sub(q, p), n)), bb = b.map(q => v3.dot(v3.sub(q, p), n));
     return Math.max(...aa) < Math.min(...bb) - eps || Math.max(...bb) < Math.min(...aa) - eps;
   }));
+}
+
+function convexQuad(tool: Prism, axis: Vec3): Vec3[] | undefined {
+  if (tool.revolve || tool.pocket || tool.bevel || tool.pads || tool.loops.length !== 1 ||
+      !finite(tool.sweep) || v3.len(v3.cross(axis, tool.sweep)) > eps) return;
+  const ring = tool.loops[0];
+  if (ring.length !== 4 || ring.some(e => e.via || !finite(e.from))) return;
+  const points = ring.map(e => e.from);
+  if (points.some(p => Math.abs(v3.dot(v3.sub(p, points[0]), axis)) > eps)) return;
+  return capContains(ring, axis) ? points : undefined;
 }
 
 /** Union straight separated pads that start inside a solid extrusion and
@@ -73,9 +82,9 @@ export function addCapPads(base: Prism, tools: Prism[]): Prism | undefined {
   const patches: NonNullable<Prism['pads']>['patches'] = [];
   const footprints: Vec3[][] = [];
   for (const tool of tools) {
-    const rect = rectangle(tool);
-    if (!rect || tool.bevel || tool.pads || v3.len(v3.cross(axis, tool.sweep)) > eps) return;
-    const z = at(rect[0].from), end = z + v3.dot(tool.sweep, axis);
+    const ring = convexQuad(tool, axis);
+    if (!ring) return;
+    const z = at(ring[0]), end = z + v3.dot(tool.sweep, axis);
     const lo = Math.min(z, end), hi = Math.max(z, end);
     const onEnd = lo > eps && lo < depth - eps && hi > depth + eps;
     const onStart = lo < -eps && hi > eps && hi < depth - eps;
@@ -86,7 +95,7 @@ export function addCapPads(base: Prism, tools: Prism[]): Prism | undefined {
       if (onEnd ? lo <= floor + eps : hi >= floor - eps) return;
     }
     side = onEnd;
-    const projected = rect.map(({from}) => v3.add(from, v3.scale(axis, -z)));
+    const projected = ring.map(from => v3.add(from, v3.scale(axis, -z)));
     if (projected.some(q => !contains(q)) || footprints.some(p => !separate(p, projected, axis))) return;
     footprints.push(projected);
     const cap = onEnd ? depth : 0;
