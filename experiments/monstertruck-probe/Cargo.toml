@@ -8,6 +8,10 @@ publish = false
 monstertruck-io = "=0.4.3"
 monstertruck-meshing = "=0.4.3"
 rayon = "1"
+monstertruck-topology = "=0.4.3"
+monstertruck-modeling = "=0.4.3"
+monstertruck-solid = "=0.4.3"
+monstertruck-healing = "=0.4.3"
 
 [profile.release]
 opt-level = 1

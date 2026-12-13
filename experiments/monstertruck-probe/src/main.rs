@@ -1,3 +1,4 @@
+mod csg;
 use monstertruck_io::step::load::Table;
 use monstertruck_meshing::tessellation::{MeshedShape, RobustMeshableShape};
 
@@ -41,7 +42,9 @@ fn main() -> std::process::ExitCode {
     // Match the single-threaded browser work estimate.
     let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
     let Some(path) = std::env::args().nth(1) else { eprintln!("usage: webcad-step-probe input.step");return std::process::ExitCode::FAILURE; };
-    match go(&path) {
+    let args=std::env::args().skip(2).collect::<Vec<_>>();
+    let result=if args.is_empty(){go(&path)}else{csg::cut(&path,&args)};
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {eprintln!("{e}");std::process::ExitCode::FAILURE}
     }
