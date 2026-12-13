@@ -7,10 +7,11 @@ import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketc
 import { solveSketch } from '../../../src/sketch/solver';
 import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
-import { coaxialThroughCut, capPocket } from './axialCut';
+import { coaxialThroughCut, capPocket, rectThroughCut } from './axialCut';
+import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type Command =
@@ -130,9 +131,9 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     return true;
   }
   function nativePrisms() {
-    const bodies=new Map<string,{c:Extract<Command,{kind:'geometry'}>;tool:Tool}>();
+    const bodies=new Map<string,{c:Extract<Command,{kind:'geometry'}>;tool:Tool;i:number}>();
     for(const c of commands){
-      if(c.kind==='geometry'&&c.op==='new')c.tools.forEach((tool,j)=>bodies.set(`${c.id}.${j}`,{c,tool}));
+      if(c.kind==='geometry'&&c.op==='new')c.tools.forEach((tool,i)=>bodies.set(`${c.id}.${i}`,{c,tool,i}));
       if(c.kind==='composite')for(const member of c.members)bodies.delete(member);
     }
     return bodies;
@@ -333,6 +334,30 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         });
         addGeometry(i, f.name, 'remove', p.scopeAll, tools);
       } else if (f.type === 'fillet' || f.type === 'chamfer') {
+        if(!meshOps&&f.type==='chamfer'&&f.params.chamferType==='equal'&&f.params.edges.length){
+          const grouped=new Map<string,SelRef[]>();
+          for(const e of f.params.edges)if(e.kind==='edge'){
+            const l=grouped.get(e.partId)??[];l.push(e);grouped.set(e.partId,l);
+          }
+          if([...grouped.values()].reduce((n,l)=>n+l.length,0)===f.params.edges.length){
+            const bodies=nativePrisms();
+            const todo=[...grouped].map(([id,l])=>{
+              const source=bodies.get(id);
+              const p=source&&!source.tool.revolution?capChamfers(source.tool.prism,l,length(f.params.distance)):undefined;
+              return {source,p};
+            });
+            if(todo.length&&todo.every(x=>x.source&&x.p)){
+              for(const {source,p} of todo){
+                if(!source||!p)continue;
+                const at=prisms.indexOf(source.tool.prism);
+                source.c.tools[source.i]={prism:p};
+                if(at>=0)prisms[at]=p;
+                source.c.index=i;source.c.name=f.name;
+              }
+              stack=undefined;continue;
+            }
+          }
+        }
         if (commands.length !== 1 || commands[0].kind !== 'geometry' || commands[0].op !== 'new'
           || commands[0].tools.length !== 1 || commands[0].tools[0].revolution)
           throw Error('пока поддерживается только обработка рёбер одного простого тела');
@@ -379,11 +404,28 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           if(!meshOps){
             // Preserve explicit target association and all source pads.
             // Never guess the mapping of imported multi-body STEP solids.
-            if(p.op==='subtract' && p.keepTools && targets.length===1 && tools.length){
+            if(p.op==='subtract' && p.keepTools && targets.length && tools.length){
               const bodies=nativePrisms();
-              const target=bodies.get(targets[0]);
               const source=tools.map(id=>bodies.get(id)?.tool);
-              if(target && source.every(t=>t!==undefined) && drill(target.c,source,i,f.name))continue;
+              const target=targets.map(id=>bodies.get(id));
+              if(source.every(t=>t!==undefined) && target.every(t=>t!==undefined)){
+                if(target.length===1 && target[0] && drill(target[0].c,source,i,f.name))continue;
+                if(source.every(t=>!t.revolution)){
+                  const changed=target.map(t=>t&&!t.tool.revolution?
+                    rectThroughCut(t.tool.prism,source.map(x=>x.prism)):undefined);
+                  if(changed.every(x=>x!==undefined)){
+                    target.forEach((t,j)=>{
+                      if(!t)return;
+                      const p=changed[j]!;
+                      const at=prisms.indexOf(t.tool.prism);
+                      t.c.tools[t.i]={prism:p};
+                      if(at>=0)prisms[at]=p;
+                      t.c.index=i;t.c.name=f.name;
+                    });
+                    stack=undefined;continue;
+                  }
+                }
+              }
             }
             throw Error('точный вырез Truck пока поддерживает раздельные соосные отверстия на выпуклой призме');
           }

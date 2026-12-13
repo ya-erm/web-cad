@@ -115,3 +115,64 @@ export function capPocket(base: Prism, tool: Prism): Prism | undefined {
   return {...base,tolerance:Math.min(base.tolerance,tool.tolerance,0.001),
     pocket:{floor:translate(floor),sweep:v3.scale(axis,(onEnd?depth:0)-floor),onEnd}};
 }
+
+export function rectangle(p: Prism): Trim | undefined {
+  if(p.revolve || p.pocket || p.loops.length!==1 || p.loops[0].length!==4 || !finite(p.sweep)) return;
+  const r=p.loops[0], axis=v3.norm(p.sweep);
+  if(!finite(axis) || v3.len(axis)<0.999 || r.some(s=>s.via||!finite(s.from)))return;
+  const edges=r.map((s,i)=>v3.sub(r[(i+1)%4].from,s.from));
+  if(edges.some(d=>v3.len(d)<eps||Math.abs(v3.dot(d,axis))>eps))return;
+  const uv=edges.map(v3.norm);
+  if(uv.some((d,i)=>Math.abs(v3.dot(d,uv[(i+1)%4]))>eps || v3.dot(d,uv[(i+2)%4])>-1+eps))return;
+  return r;
+}
+
+/** Subtract separated straight rectangular shafts over the full target slab.
+ * A bevel is permitted only wholly outside the target slab. */
+export function rectThroughCut(base: Prism, tools:Prism[]): Prism | undefined {
+  const box=rectangle(base);
+  if(!box||base.bevel||!tools.length)return;
+  const axis=v3.norm(base.sweep), origin=box[0].from;
+  const x=v3.norm(v3.sub(box[1].from,origin)), y=v3.cross(axis,x);
+  const orient=Math.sign(v3.dot(v3.cross(v3.sub(box[1].from,origin),v3.sub(box[2].from,box[1].from)),axis));
+  const xy=(p:Vec3)=>[v3.dot(v3.sub(p,origin),x),v3.dot(v3.sub(p,origin),y)];
+  const p2=box.map(v=>xy(v.from));
+  const range=(ps:number[][], a:number[])=>{
+    const d=ps.map(p=>p[0]*a[0]+p[1]*a[1]);
+    return [Math.min(...d),Math.max(...d)];
+  };
+  const planes=(ps:number[][])=>ps.map((p,i)=>{
+    const q=ps[(i+1)%ps.length],dx=q[0]-p[0],dy=q[1]-p[1],l=Math.hypot(dx,dy);
+    return [-dy/l,dx/l];
+  });
+  const disjoint=(a:number[][],b:number[][])=>[...planes(a),...planes(b)].some(n=>{
+    const [amin,amax]=range(a,n),[bmin,bmax]=range(b,n);
+    return amax<bmin-eps || bmax<amin-eps;
+  });
+  const inside=(a:number[][])=>planes(p2).every((n,i)=>{
+    const p=p2[i], d=p[0]*n[0]+p[1]*n[1];
+    return a.every(v=>orient*(v[0]*n[0]+v[1]*n[1]-d)>eps);
+  });
+  const rings:Trim[]=[], shapes:number[][][]=[];
+  for(const tool of tools){
+    const r=rectangle(tool);
+    if(!r||v3.len(v3.cross(axis,tool.sweep))>eps)return;
+    const poly=r.map(s=>xy(s.from));
+    if(disjoint(p2,poly))continue;
+    if(!inside(poly)||shapes.some(h=>!disjoint(h,poly)))return;
+    const z=v3.dot(v3.sub(r[0].from,origin),axis);
+    const dz=v3.dot(tool.sweep,axis), end=z+dz;
+    const lo=Math.min(z,end),hi=Math.max(z,end);
+    const sign=Math.sign(dz);
+    const first=z+sign*(tool.bevel?.start?tool.bevel.distance:0);
+    const last=end-sign*(tool.bevel?.end?tool.bevel.distance:0);
+    if(hi-lo<eps||Math.min(first,last)>eps || Math.max(first,last)<v3.len(base.sweep)-eps)return;
+    let ring=r.map(s=>({from:v3.sub(s.from,v3.scale(axis,z))}));
+    const signed=poly.reduce((sum,p,i)=>{
+      const q=poly[(i+1)%poly.length];return sum+p[0]*q[1]-q[0]*p[1];
+    },0);
+    if(Math.sign(signed)===orient)ring=ring.reverse();
+    rings.push(ring);shapes.push(poly);
+  }
+  return rings.length ? {...base,loops:[box,...rings]} : undefined;
+}

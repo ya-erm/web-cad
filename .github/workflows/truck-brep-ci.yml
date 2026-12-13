@@ -39,4 +39,4 @@ jobs:
             experiments/truck/app/wasm/
             experiments/truck/kernel/Cargo.lock
           retention-days: 2
-      - run: cargo test --locked --features step-import --manifest-path experiments/truck/kernel/Cargo.toml planar_step --lib
+      - run: cargo test --locked --features step-import --manifest-path experiments/truck/kernel/Cargo.toml --lib

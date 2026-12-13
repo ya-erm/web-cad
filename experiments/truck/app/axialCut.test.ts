@@ -1,5 +1,5 @@
 import { expect,test } from 'vitest';
-import { capPocket, coaxialThroughCut } from './axialCut';
+import { capPocket, coaxialThroughCut, rectThroughCut } from './axialCut';
 import type { Prism } from './model';
 import type { Vec3 } from '../../../src/core/types';
 
@@ -38,4 +38,11 @@ test('converts an exact circle opening into a blind cap pocket without cutting t
   expect(top?.pocket?.sweep[2]).toBeCloseTo(.25);
   expect(capPocket(base,drill(2,2,.5,-1,3))).toBeUndefined();
   expect(capPocket(base,drill(.1,2,.5,.75,2))).toBeUndefined();
+});
+
+test('accepts a straight pin between its bevels, rejects one with the bevel inside the cut',()=>{
+  const pin:Prism={loops:[[[2,2,-1],[3,2,-1],[3,3,-1],[2,3,-1]].map(from=>({from:from as Vec3}))],
+    sweep:[0,0,3],tolerance:.01,bevel:{distance:.2,start:true,end:true}};
+  expect(rectThroughCut(base,[pin])?.loops).toHaveLength(2);
+  expect(rectThroughCut(base,[{...pin,sweep:[0,0,2.1]}])).toBeUndefined();
 });
