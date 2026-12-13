@@ -5,6 +5,7 @@ import { frameFromNormal, offsetFrame, rotateVec, STD_PLANES, toWorld, v3 } from
 import type { BoolOp, CadDocument, Feature, FeatureOf, PartStudioTab, PlaneFrame, SelRef, SkEntity, Vec2, Vec3 } from '../../../src/core/types';
 import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketch/regions';
 import { solveSketch } from '../../../src/sketch/solver';
+import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
@@ -12,7 +13,7 @@ export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolera
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type Command =
-  | { kind: 'import'; index: number; name: string; data: string }
+  | { kind: 'import'; index: number; name: string; data: string; id: string; composite: boolean }
   | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
   | { kind: 'boolean'; index: number; name: string; id: string; op: 'union' | 'subtract' | 'intersect'; tools: string[]; targets: string[]; keep: boolean }
   | { kind: 'transform'; index: number; name: string; id: string; parts: string[]; offset: Vec3; copy: boolean };
@@ -48,6 +49,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
   const prisms: Prism[] = [];
   const commands: Command[] = [];
   const issues: Issue[] = [];
+  const mates: MateResult[] = [];
   let prefix = features.length;
   let priorExtent = 100;
   let stack: AxisStack | undefined;
@@ -95,7 +97,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     return { loops, sweep: v3.scale(frame.normal, depth), tolerance: Math.max(Math.min(profileSize * 6e-4, 0.025), 1e-4) };
   }
   function addGeometry(index: number, name: string, op: BoolOp, mergeAll: boolean, tools: Tool[]) {
-    if (op !== 'new' && !meshOps) throw Error('операции над телами доступны в режиме Truck + Manifold');
+    if (op !== 'new' && !meshOps) throw Error('в Truck B-Rep эта булева операция пока не поддерживается');
     if (op !== 'new' && !mergeAll) throw Error('явная область слияния для выдавливания пока не поддерживается');
     if (!tools.length) throw Error('не выбран профиль');
     for (const t of tools) {
@@ -134,6 +136,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         const p = f.params;
         const loc = (ref?: SelRef): PlaneFrame => ref?.kind === 'origin' ? STD_PLANES.top : plane(ref);
         if (p.orientFace?.length || p.orientFace2?.length) throw Error('ориентация коннектора по грани пока не поддерживается');
+        if (!p.location[0] || p.mode === 'between' && !p.location2?.[0]) throw Error('не задано положение коннектора');
         const base = loc(p.location[0]);
         const origin = p.mode === 'between' ? v3.lerp(base.origin, loc(p.location2?.[0]).origin, 0.5) : base.origin;
         let z = p.primaryAxis[0] ? axis(p.primaryAxis[0]).dir : base.normal;
@@ -145,7 +148,10 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         x = v3.norm(rotateVec(x, z, angle(p.rotation)));
         const y = v3.cross(z, x);
         const pos = v3.add(origin, v3.add(v3.scale(x, length(p.dx)), v3.add(v3.scale(y, length(p.dy)), v3.scale(z, length(p.dz)))));
-        planes.set(f.id, { origin: pos, normal: z, xDir: x, yDir: y });
+        const frame = { origin: pos, normal: z, xDir: x, yDir: y };
+        planes.set(f.id, frame);
+        const owner = p.ownerPart?.[0];
+        if (owner?.kind === 'part') mates.push({ featureId: f.id, name: f.name, frame, owner: owner.partId });
       } else if (f.type === 'sketch') {
         const p = f.params;
         const frame = p.plane.kind === 'std' ? planes.get(p.plane.name) : p.plane.kind === 'feature' ? planes.get(p.plane.featureId) : undefined;
@@ -298,10 +304,10 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         commands[0] = { ...prior, index: i, name: f.name, tools: [{ prism: result }] };
         prisms[0] = result;
       } else if (f.type === 'import') {
-        if (meshOps || f.params.format !== 'step' || f.params.composite)
-          throw Error('доступен только отдельный STEP без композитной группировки в режиме Truck B-Rep');
+        if (meshOps || f.params.format !== 'step')
+          throw Error('STEP доступен только в режиме Truck B-Rep');
         if (!f.params.data || f.params.data.length > 6_666_668) throw Error('STEP пуст или слишком велик для эксперимента');
-        commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data });
+        commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data, id: f.id, composite: !!f.params.composite });
       } else if (f.type === 'boolean' || f.type === 'transform') {
         if (!meshOps) throw Error('эта операция пока поддерживается только в сеточном режиме');
         const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {
@@ -334,7 +340,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
       break;
     }
   }
-  return { prefix, prisms, commands, issues };
+  return { prefix, prisms, commands, issues, mates };
 }
 
 export function demo(depth = '12 mm', hole = false): CadDocument {

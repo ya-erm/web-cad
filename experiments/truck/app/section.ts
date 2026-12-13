@@ -2,7 +2,7 @@ export type SectionMesh = { positions: Float32Array; indices?: Uint32Array };
 
 /** Count closed contours on a section through a single solid mesh.
  * Return undefined for a degenerate/open cut instead of guessing. */
-export function sectionLoops(mesh: SectionMesh, axis: number, plane: number, weld = 0.0002): number | undefined {
+export function sectionContours(mesh: SectionMesh, axis: number, plane: number, weld = 0.0002): Contour[] | undefined {
   const { positions: p, indices } = mesh;
   const n = indices?.length ?? p.length / 3;
   if (n > 900_000) return undefined;
@@ -43,18 +43,49 @@ export function sectionLoops(mesh: SectionMesh, axis: number, plane: number, wel
     }
   }
   if (!nodes.length || nodes.some(n => n.next.size !== 2)) return undefined;
-  const seen = new Set<number>();
-  let loops = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    if (seen.has(i)) continue;
-    loops++;
-    const stack = [i];
-    while (stack.length) {
-      const p = stack.pop()!;
-      if (seen.has(p)) continue;
-      seen.add(p);
-      stack.push(...nodes[p].next);
-    }
+  const seen = new Set<number>(), loops: Contour[] = [];
+  for (let start = 0; start < nodes.length; start++) {
+    if (seen.has(start)) continue;
+    let prev = -1, curr = start, area = 0, sx = 0, sy = 0;
+    const origin = nodes[start];
+    const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    do {
+      if (seen.has(curr)) return undefined;
+      seen.add(curr);
+      const { x, y, next } = nodes[curr];
+      const following = [...next].find(n => n !== prev)!;
+      const p = nodes[following];
+      const ax = x-origin.x, ay = y-origin.y, bx = p.x-origin.x, by = p.y-origin.y;
+      const cross = ax * by - ay * bx;
+      area += cross; sx += (ax + bx) * cross; sy += (ay + by) * cross;
+      bounds[0] = Math.min(bounds[0], x); bounds[1] = Math.min(bounds[1], y);
+      bounds[2] = Math.max(bounds[2], x); bounds[3] = Math.max(bounds[3], y);
+      prev = curr; curr = following;
+    } while (curr !== start);
+    if (Math.abs(area) < eps * eps) return undefined;
+    loops.push({ center: [origin.x + sx / (3 * area), origin.y + sy / (3 * area)], bounds });
   }
   return loops;
+}
+export type Contour = { center: [number, number]; bounds: number[] };
+export function sectionLoops(mesh: SectionMesh, axis: number, plane: number, weld?: number): number | undefined {
+  return sectionContours(mesh, axis, plane, weld)?.length;
+}
+export function contourDifference(a: Contour[], b: Contour[], eps: number): boolean {
+  if (a.length !== b.length) return true;
+  // Find a one-to-one match even when two nearly touching loops are both
+  // candidates. Geometry in model coordinates makes translated holes visible.
+  const matches = a.map(p => b.flatMap((q,i) =>
+    Math.hypot(p.center[0]-q.center[0],p.center[1]-q.center[1]) <= eps
+    && p.bounds.every((v,j) => Math.abs(v-q.bounds[j]) <= eps) ? [i] : []));
+  const owners = new Map<number,number>();
+  const match = (i: number, visited: Set<number>): boolean => matches[i].some(j => {
+    if (visited.has(j)) return false;
+    visited.add(j);
+    const owner = owners.get(j);
+    if (owner !== undefined && !match(owner, visited)) return false;
+    owners.set(j,i);
+    return true;
+  });
+  return matches.some((_,i) => !match(i,new Set()));
 }
