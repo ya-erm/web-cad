@@ -53,7 +53,7 @@ pub(super) fn read(step:&str) -> Result<Vec<TrimmedImport>,String> {
          "CONVERSION_BASED_UNIT("].iter().any(|s|upper.contains(s)) {
         return Err("Unsupported STEP units, placements or non-solid models".into());
     }
-    use truck_stepio::r#in::ruststep::parser;
+    use monstertruck_io::step::load::step_p21::parser;
     let parsed=parser::parse(step).map_err(|_|"Could not parse STEP occurrence metadata")?;
     if parsed.data.len()!=1 {return Err("Expected one STEP data section".into());}
     let rows=&parsed.data[0].entities;
@@ -72,7 +72,7 @@ pub(super) fn read(step:&str) -> Result<Vec<TrimmedImport>,String> {
     if placement.is_some() && upper.contains("BREP_WITH_VOIDS(") {
         return Err("Combined STEP placements and cavity shells are not supported".into());
     }
-    let table=Table::from_step(step).map_err(|e|e.to_string())?;
+    let table=Table::from_data_section(&parsed.data[0]);
     if table.manifold_solid_brep.len()!=definitions.len() {
         return Err("STEP analytic solid definitions do not agree".into());
     }

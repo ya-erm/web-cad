@@ -669,8 +669,16 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
     use truck_stepio::r#in::ruststep::{ast::{EntityInstance, Parameter}, parser};
     let mut parsed=parser::parse(step).map_err(|_| "Could not parse STEP")?;
     if parsed.data.len()!=1 { return Err("Expected exactly one STEP data section".into()); }
-    let occurrences = step_occurrences::occurrences(&parsed.data[0].entities)?;
-    let cavities = step_occurrences::void_shells(&parsed.data[0].entities)?;
+    // Keep using the older geometry table here, but use the same schema-neutral
+    // Part 21 metadata parser as the trim-aware path when placements/cavities
+    // need checking. Simple, unplaced solids do not need a second parse.
+    let (occurrences,cavities)=if ["ITEM_DEFINED_TRANSFORMATION(", "BREP_WITH_VOIDS(",
+        "ORIENTED_CLOSED_SHELL("].iter().any(|key|normalized.contains(key)) {
+        let p=monstertruck_io::step::load::step_p21::parser::parse(step)
+            .map_err(|_|"Could not parse STEP placement metadata")?;
+        if p.data.len()!=1 {return Err("Expected exactly one STEP metadata section".into());}
+        (step_occurrences::occurrences(&p.data[0].entities)?,step_occurrences::void_shells(&p.data[0].entities)?)
+    }else{(None,None)};
     if occurrences.is_some() && cavities.is_some() {
         return Err("Combined STEP placements and cavity shells are not yet supported".into());
     }

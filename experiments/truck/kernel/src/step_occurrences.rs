@@ -3,7 +3,7 @@
 //! remains attached separately and is applied only to the display positions.
 use std::collections::{BTreeMap, BTreeSet};
 use truck_modeling::{InnerSpace, Vector3};
-use truck_stepio::r#in::ruststep::ast::{EntityInstance, Name, Parameter, Record};
+use monstertruck_io::step::load::step_p21::ast::{EntityInstance, Name, Parameter, Record};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pose {
@@ -292,7 +292,7 @@ pub(super) fn void_shells(entities:&[EntityInstance]) -> Result<Option<Vec<Vec<(
 mod tests {
     use super::*;
     fn parse(lines:&str)->Vec<EntityInstance> {
-        use truck_stepio::r#in::ruststep::parser;
+        use monstertruck_io::step::load::step_p21::parser;
         let head="ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('test','2026-12-13',('test'),('test'),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;";
         parser::parse(&format!("{head}{lines}ENDSEC;END-ISO-10303-21;")).unwrap().data.remove(0).entities
     }
@@ -308,6 +308,11 @@ mod tests {
         #9=ITEM_DEFINED_TRANSFORMATION('','',#4,#5);
         #10=(REPRESENTATION_RELATIONSHIP('','',#7,#8) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#9) SHAPE_REPRESENTATION_RELATIONSHIP());
         #11=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#10,#98);";
+    #[test]
+    fn pmi_metadata_accepts_doubled_apostrophes_and_empty_lists() {
+        let rows=parse("#1=DESCRIPTIVE_REPRESENTATION_ITEM('drawing''s label',''); #2=PRESENTATION_LAYER_ASSIGNMENT('layer','',());");
+        assert_eq!(rows.len(),2);
+    }
     #[test]
     fn metres_are_checked_on_solid_contexts_not_drawing_contexts() {
         let rows="
