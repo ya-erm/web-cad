@@ -67,13 +67,21 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
         monstertruck_solid::difference(&model,&tool,0.001)?
     };
     println!("after-box-volume={:.5}",volume(&model)?);
+    if std::env::var_os("WEBCAD_DIAG_TRIM_ONLY").is_some() {return Ok(());}
     let o=Point3::new(nums[6],nums[7],nums[8]);
     // The quarter-circle wire retains an analytic circular section.
     let ring=primitive::circle(o+Vector3::new(0.,nums[9],0.),o,Vector3::unit_x(),4);
     let face=builder::try_attach_plane(vec![ring])?;
     let tool:Solid=builder::extrude(&face,Vector3::new(nums[10],0.,0.));
-    let model=monstertruck_solid::difference(&model,&tool,0.001)
-        .map_err(|e|format!("bore: {e}"))?;
+    let model=if let Ok(interval)=std::env::var("WEBCAD_DIAG_WALL_INTERVAL") {
+        let pair=interval.split(',').map(str::parse::<f64>).collect::<Result<Vec<_>,_>>()?;
+        if pair.len()!=2 || !pair.iter().all(|x|x.is_finite()) || !(o.x<pair[0] && pair[0]<pair[1] && pair[1]<o.x+nums[10]) {
+            return Err("Wall interval must be wholly inside the cutter".into());
+        }
+        join_bore_walls(&model,o,nums[9],pair[0],pair[1])?
+    } else {
+        monstertruck_solid::difference(&model,&tool,0.001).map_err(|e|format!("bore: {e}"))?
+    };
     println!("after-bore-volume={:.5}; shells={}",volume(&model)?,model.boundaries().len());
     Ok(())
 }
@@ -238,4 +246,87 @@ fn curve_kind(curve:&Curve)->&'static str {
         Curve::IntersectionCurve(_)=>"intersection",
         Curve::ParameterCurve(_)=>"parameter",
     }
+}
+
+// Diagnostic for a circular through-hole in one independently verified flat
+// wall. The caller supplies measured analytic boundary planes. Do not use
+// this as a generic Boolean or infer wall membership from bounding boxes alone.
+fn join_bore_walls(solid:&Solid,o:Point3,r:f64,x0:f64,x1:f64)->Result<Solid,ErrBox>{
+    use monstertruck_modeling::bounding::push_curve_hull;
+    let mut source=solid.compress();
+    if source.boundaries.len()!=1 {return Err("Expected one exterior shell".into());}
+    let mut liner=builder::extrude::<_,Solid>(
+        &builder::try_attach_plane::<Curve,Surface>(vec![
+            primitive::circle(Point3::new(x0,o.y+r,o.z),Point3::new(x0,o.y,o.z),Vector3::unit_x(),4)
+        ])?,
+        Vector3::new(x1-x0,0.,0.),
+    ).compress();
+    let tube=liner.boundaries.pop().ok_or("Tube missing")?;
+    let target=&mut source.boundaries[0];
+    let vrt_offset=target.vertices.len();
+    let edge_offset=target.edges.len();
+    let eps=1e-7;
+    let mut ends=[false;2];
+    for mut face in tube.faces {
+        let mut sides=[true;2];
+        for wire in &mut face.boundaries {
+            for e in wire {
+                let (a,b)=tube.edges[e.index].vertices;
+                for (j,x) in [x0,x1].into_iter().enumerate() {
+                    sides[j]&=(tube.vertices[a].x-x).abs()<eps && (tube.vertices[b].x-x).abs()<eps;
+                }
+                e.index+=edge_offset;
+            }
+        }
+        face.orientation=!face.orientation; // use inward-facing cylinder walls
+        if let Some(side)=sides.iter().position(|v|*v) {
+            let x=[x0,x1][side];
+            let mut matches=Vec::new();
+            for (i,f) in target.faces.iter().enumerate() {
+                if !matches!(f.surface,Surface::Plane(_)) || f.surface.normal(0.,0.).x.abs()<1.-eps {continue;}
+                let mut total=Vec::new();
+                let ok=f.boundaries.iter().flatten().all(|entry|{
+                    let edge=&target.edges[entry.index];
+                    let a=target.vertices[edge.vertices.0];let b=target.vertices[edge.vertices.1];
+                    if (a.x-x).abs()>eps || (b.x-x).abs()>eps {return false;}
+                    let c=match &edge.curve {Curve::IntersectionCurve(c)=>c.leader().as_ref(),c=>c};
+                    let mut hull=vec![];
+                    if push_curve_hull(c,&mut hull).is_none() {return false;}
+                    let bb:BoundingBox<Point3>=hull.iter().copied().collect();
+                    if bb.min().y<=o.y+r && bb.max().y>=o.y-r && bb.min().z<=o.z+r && bb.max().z>=o.z-r {return false;}
+                    total.extend(hull);
+                    true
+                });
+                if ok && !total.is_empty(){
+                    let bb:BoundingBox<Point3>=total.into_iter().collect();
+                    if bb.min().y<o.y-r && bb.max().y>o.y+r && bb.min().z<o.z-r && bb.max().z>o.z+r {
+                        matches.push(i);
+                    }
+                }
+            }
+            if matches.len()!=1 || ends[side] || face.boundaries.len()!=1 {
+                return Err(format!("Could not isolate a single supported wall face at x={x}; candidates={matches:?}").into());
+            }
+            ends[side]=true;
+            let t=&mut target.faces[matches[0]];
+            let mut ring=face.boundaries.pop().ok_or("Tube end has no ring")?;
+            if t.orientation!=face.orientation {
+                ring.reverse();
+                for edge in &mut ring {edge.orientation=!edge.orientation;}
+            }
+            t.boundaries.push(ring);
+        } else {
+            target.faces.push(face);
+        }
+    }
+    if ends!=[true,true] {return Err("Tube does not have both planar ends".into());}
+    target.vertices.extend(tube.vertices);
+    target.edges.extend(tube.edges.into_iter().map(|mut e|{
+        e.vertices.0+=vrt_offset;e.vertices.1+=vrt_offset;e
+    }));
+    // Topology is reconstructed with shared edges, unique closed wires and
+    // consistent outward orientation. Keep metadata from the caller separate
+    // for this standalone diagnostic.
+    target.vertex_stable_ids=None;target.edge_stable_ids=None;target.face_stable_ids=None;
+    Ok(Solid::extract(source)?)
 }
