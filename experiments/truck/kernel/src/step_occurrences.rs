@@ -233,7 +233,12 @@ mod tests {
     }
     #[test]
     fn cavities_are_grouped_with_outer_solid_and_keep_orientation() {
-        let step="#1=CLOSED_SHELL('',());#2=CLOSED_SHELL('',());#3=ORIENTED_CLOSED_SHELL('',*,#2,.F.);#4=BREP_WITH_VOIDS('',#1,(#3));";
+        let step="
+#1=CLOSED_SHELL('',(#21));
+#2=CLOSED_SHELL('',(#22));
+#3=ORIENTED_CLOSED_SHELL('',*,#2,.F.);
+#4=BREP_WITH_VOIDS('',#1,(#3));
+";
         assert_eq!(void_shells(&parse(step)).unwrap().unwrap(),vec![vec![(1,true),(2,false)]]);
         assert!(void_shells(&parse(&step.replace("(#3)","(#3,#3)"))).is_err());
     }

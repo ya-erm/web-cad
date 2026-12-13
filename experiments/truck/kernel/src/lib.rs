@@ -640,4 +640,30 @@ mod tests {
         assert!(model.parts[0].0.face_iter().any(|f| matches!(f.surface(), truck_modeling::Surface::RevolutedCurve(_))));
     }
 
+    #[cfg(feature = "step-import")]
+    #[test]
+    fn imported_cavity_subtracts_its_volume_and_stays_one_body() {
+        let cube = |a:f64,b:f64| Prism {
+            loops:vec![[[a,a,a],[b,a,a],[b,b,a],[a,b,a]].into_iter()
+                .map(|from| Segment {from,via:None}).collect()],
+            sweep:[0.,0.,b-a],tolerance:0.01,revolve:None,pocket:None,bevel:None,
+        };
+        let outer=prism_solid(&cube(0.,10.)).unwrap().into_boundaries().remove(0);
+        let inner=prism_solid(&cube(2.,4.)).unwrap().into_boundaries().remove(0);
+        let model=BrepModel {parts:vec![(Solid::new(vec![outer,inner]),0.01)],can_export:true,imports:vec![]};
+        let mut step=model.export_step().unwrap();
+        assert!(step.contains("ORIENTED_CLOSED_SHELL"));
+        step=step.lines().map(|line| if line.contains("ORIENTED_CLOSED_SHELL") {
+            line.replace(".T.",".F.")
+        } else {line.to_owned()}).collect::<Vec<_>>().join("\n");
+        let imported=imported_solids(&step).unwrap();
+        assert_eq!(imported.len(),1);
+        assert_eq!(imported[0].0.len(),2);
+        let volume=|mesh:&[f32]| mesh.chunks_exact(9).map(|t|(
+            t[0]*(t[4]*t[8]-t[5]*t[7])+t[1]*(t[5]*t[6]-t[3]*t[8])+t[2]*(t[3]*t[7]-t[4]*t[6])
+        )/6.).sum::<f32>();
+        let v=imported[0].0.iter().map(|(shell,periodic,_)|volume(&step_display(shell,*periodic).unwrap())).sum::<f32>();
+        assert!((v.abs()-992.).abs()<0.01, "signed volume: {v}");
+    }
+
 }

@@ -50,7 +50,7 @@ let doc = demo(), isDemo = true;
 let tabs: ModelTab[] = [], versions: ProjectVersion[] = [];
 let reference: Reference | undefined;
 function resetReference() { reference?.dispose(); reference=undefined; }
-const nativeCache = new Map<string, Promise<{ parts:PartMesh[]; mates:MateResult[] }>>();
+const nativeCache = new Map<string, Promise<{ parts:PartMesh[]; failures:string[]; mates:MateResult[] }>>();
 function currentTab() { return tabs.find(t=>t.id===select.value); }
 function labelRun() { run.textContent = mode.value === 'pair' ? 'Показать оба' : currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
 function populate() {
