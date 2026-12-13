@@ -1,7 +1,7 @@
 use monstertruck_healing::SplitClosedEdgesAndFaces;
 use monstertruck_io::step::load::Table;
 use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
-use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Point3,Solid,Surface,Vector3};
+use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
 type ErrBox=Box<dyn std::error::Error>;
 
 fn load(path:&str)->Result<Solid,ErrBox> {
@@ -43,7 +43,16 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     let b=Point3::new(nums[3],nums[4],nums[5]);
     let bounds:BoundingBox<Point3>=[a,b].into_iter().collect();
     let tool:Solid=primitive::cuboid(bounds);
-    let model=monstertruck_solid::difference(&model,&tool,0.001)?;
+    let bound=monstertruck_modeling::bounding::certified_solid_bounding_box(&model);
+    let full=bound.is_some_and(|bb|{
+        let lo=bb.min();let hi=bb.max();
+        a.x<lo.x && a.y<lo.y && b.x>hi.x && b.y>hi.y && b.z>hi.z
+    });
+    let model=if full {
+        monstertruck_solid::clip_half_space_z(&model,Matrix4::from_translation(Vector3::new(0.,0.,-a.z)),false,0.001)?
+    } else {
+        monstertruck_solid::difference(&model,&tool,0.001)?
+    };
     println!("after-box-volume={:.5}",volume(&model)?);
     let o=Point3::new(nums[6],nums[7],nums[8]);
     // The quarter-circle wire retains an analytic circular section.
