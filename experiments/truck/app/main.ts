@@ -364,7 +364,11 @@ run.onclick = async () => {
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
       supported < features.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
       comparable ? 'Построены обе модели. Можно вращать и приближать каждую.' : 'Модели построены, но численное сравнение не прошло проверку.';
-    if (!meshOps && comparable && truck) {
+    const exportVerified = commands.every(c => c.kind === 'geometry' && c.tools.every(t => !t.prism.revolve));
+    if (!meshOps && comparable && truck && !exportVerified) {
+      note('Truck хранит тело с поверхностями. Экспорт STEP отключён для вращений и импортированных тел: обратный импорт пока не гарантирует ту же геометрию.');
+    }
+    if (!meshOps && comparable && truck && exportVerified) {
       try {
         const { step } = await truck.step();
         if (!step?.startsWith('ISO-10303-21;')) throw Error('Truck не вернул STEP-геометрию.');

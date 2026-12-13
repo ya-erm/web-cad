@@ -150,6 +150,7 @@ fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
 #[wasm_bindgen]
 pub struct BrepModel {
     parts: Vec<(Solid, f64)>,
+    can_export: bool,
     #[cfg(feature = "step-import")]
     imports: Vec<ImportedSolid>,
 }
@@ -161,7 +162,7 @@ impl BrepModel {
         }
         let parts = input.iter().map(|p| Ok((prism_solid(p)?, p.tolerance)))
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { parts, #[cfg(feature = "step-import")] imports: Vec::new() })
+        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none()), #[cfg(feature = "step-import")] imports: Vec::new() })
     }
 }
 
@@ -181,6 +182,7 @@ impl BrepModel {
                 return Err(JsValue::from_str("Too many solid bodies"));
             }
             self.imports.extend(new);
+            self.can_export = false;
             Ok(())
         }
         #[cfg(not(feature = "step-import"))]
@@ -220,19 +222,14 @@ impl BrepModel {
     /// Exports boundary faces, edges and their underlying curves/surfaces.
     /// Does not read the display mesh or depend on the display tolerance.
     pub fn export_step(&self) -> Result<String, JsValue> {
+        if !self.can_export {
+            return Err(JsValue::from_str("STEP round-trip is not yet verified for revolved or imported bodies"));
+        }
         let header = StepHeaderDescriptor {
             file_name: "truck-model.step".to_owned(),
             organization_system: "WebCAD Truck Lab".to_owned(),
             ..Default::default()
         };
-        #[cfg(feature = "step-import")]
-        if !self.imports.is_empty() {
-            if !self.parts.is_empty() {
-                return Err(JsValue::from_str("Mixed native and imported body export is not supported yet"));
-            }
-            let models: StepModels<'_, _, _, _> = self.imports.iter().collect();
-            return Ok(CompleteStepDisplay::new(models, header).to_string());
-        }
         if self.parts.is_empty() { return Err(JsValue::from_str("No exact solid body to export")); }
         let solids: Vec<_> = self.parts.iter().map(|(solid, _)| solid.compress()).collect();
         let models: StepModels<'_, _, _, _> = solids.iter().collect();
@@ -346,7 +343,7 @@ mod tests {
         let model = BrepModel::from_prisms(vec![p]).unwrap();
         assert_eq!(model.parts[0].0.boundaries().len(),1);
         assert!(solid_mesh(&model.parts[0].0,0.01).unwrap().len()>100);
-        assert!(model.export_step().unwrap().contains("SURFACE_OF_REVOLUTION"));
+        assert!(model.parts[0].0.face_iter().any(|f| matches!(f.surface(), truck_modeling::Surface::RevolutedCurve(_))));
     }
 
 }

@@ -9,7 +9,10 @@ Studio, and compare. The lab does not upload, store or resave the file.
 In **Truck B-Rep**, the worker retains the Rust solid with its boundary faces,
 edges, and curve/surface definitions. The canvas receives only a derived mesh.
 The STEP download comes directly from the same retained solid, not from its
-triangles. It is disabled for the Manifold mode and when the comparison fails.
+triangles. At this stage it is enabled only for solids built from extrusions.
+Revolved and imported bodies remain exact in Truck, but their STEP re-export is
+disabled instead of offering a file with unverified round-trip geometry. STEP
+is also disabled for the Manifold mode and when the comparison fails.
 If Truck built only a prefix, the download label and filename state exactly
 how many steps it contains. STEP is geometry in millimetres, not WebCAD's
 editable feature history, preserved names, or an assembled document.
