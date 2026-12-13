@@ -9,10 +9,12 @@ import { demo, prepare, timeline, type Command } from './model';
 import './style.css';
 
 const lab = document.querySelector<HTMLElement>('#lab')!;
+// Do not filter the native chooser: iOS Files can disable custom extensions
+// in an accept list alongside known types. Validate the file after selection.
 lab.innerHTML = `
 <header><p class="eyebrow">WEBCAD / ЭКСПЕРИМЕНТ</p><h1>Truck vs OpenCascade</h1>
 <p>Сравнение двух ядер на одном Part Studio. Файлы читаются только в этом браузере и никуда не отправляются.</p></header>
-<section class="controls"><label>Файл .webcad или .webcad.json<input id="file" type="file" accept=".webcad,.json"></label>
+<section class="controls"><label>Файл WebCAD (.webcad или .webcad.json)<input id="file" type="file"></label>
 <label>Part Studio<select id="studio"></select></label>
 <label id="demo-mode">Пример<select id="sample"><option value="box">Блок</option><option value="hole">Пластина с круглым отверстием</option></select></label>
 <label id="demo-depth">Глубина, мм<input id="depth" type="number" min="0.1" max="10000" step="1" value="12"></label>
@@ -83,7 +85,10 @@ file.onchange = async () => {
   if (!selected) return;
   lock(true);
   try { clear(); await openFile(selected); }
-  catch (error) { status.textContent = 'Не удалось прочитать проект: ' + String(error); }
+  catch (error) {
+    file.value = '';
+    status.textContent = 'Не удалось открыть проект. Выбери файл .webcad или .webcad.json. ' + String(error);
+  }
   finally { lock(false); }
 };
 reset.onclick = () => { clear(); loadDemo(); };
