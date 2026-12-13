@@ -7,7 +7,7 @@ import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketc
 import { solveSketch } from '../../../src/sketch/solver';
 import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
-import { coaxialThroughCut, capPocket, rectThroughCut } from './axialCut';
+import { coaxialThroughCut, capPocket, rectangle, rectThroughCut } from './axialCut';
 import { addCapPads } from './capPads';
 import { cutAnnulusAtPadTips } from './annularNotches';
 import { isolated, joinStampedStem } from './stampedLead';
@@ -20,7 +20,7 @@ type CapOpening = { floor: { from:Vec3; via?:Vec3 }[]; sweep:Vec3; onEnd:boolean
 export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; slab?: {edits:SlabEdit[];plan:SlabPlan}; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
-export type ImportedCut = { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
+export type ImportedCut = {kind:'seat'; min:Vec3;max:Vec3} | {kind:'seat_window'; loop:Prism['loops'][number];sweep:Vec3} | { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
 export type Command =
   | { kind: 'import'; index: number; name: string; data: string; id: string; composite: boolean; cuts?: ImportedCut[] }
   | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
@@ -34,6 +34,24 @@ export function importedCut(tool:Tool,previous:readonly ImportedCut[]):ImportedC
   const p=tool.prism,eps=1e-7;
   if(tool.revolution || p.revolve || p.bevel || p.pocket || p.slots || p.slab || p.pads || p.loops.length!==1)return;
   const loop=p.loops[0], [dx,dy,dz]=p.sweep;
+  if(Math.abs(dx)<eps&&dy<-eps&&Math.abs(dz)<eps){
+    if(previous.length===0&&rectangle(p)){
+      const minX=Math.min(...loop.map(e=>e.from[0])),maxX=Math.max(...loop.map(e=>e.from[0]));
+      const minZ=Math.min(...loop.map(e=>e.from[2])),maxZ=Math.max(...loop.map(e=>e.from[2]));
+      const y=loop[0].from[1];
+      if(loop.every(({from},i)=>{
+        const q=loop[(i+1)%loop.length].from;
+        return (Math.abs(from[0]-q[0])<eps)!==(Math.abs(from[2]-q[2])<eps);
+      }))return {kind:'seat',min:[minX,y+dy,minZ],max:[maxX,y,maxZ]};
+    }
+    if(previous.length===1&&previous[0].kind==='seat'){
+      const b=previous[0], y=loop[0].from[1];
+      if(y>=b.max[1]-eps&&y+dy<=b.min[1]+eps&&loop.length>=4&&loop.length<=24&&
+         loop.flatMap(e=>e.via?[e.from,e.via]:[e.from]).every(q=>
+           q[0]>b.min[0]+eps&&q[0]<b.max[0]-eps&&q[2]>b.min[2]+eps&&q[2]<b.max[2]-eps))
+        return {kind:'seat_window',loop,sweep:p.sweep};
+    }
+  }
   if(!previous.length && loop.length===4 && loop.every(e=>!e.via) && Math.abs(dx)<eps && Math.abs(dy)<eps && dz>eps){
     const points=loop.map(e=>e.from);
     const minX=Math.min(...points.map(q=>q[0])),maxX=Math.max(...points.map(q=>q[0]));
@@ -282,7 +300,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           if(commands.length===1 && commands[0].kind==='import' && tools.length===1){
             const prior=commands[0].cuts??[];
             const cut=importedCut(tools[0],prior);
-            if(cut){commands[0].cuts=[...prior,cut];continue;}
+            if(cut&&cut.kind!=='seat'){commands[0].cuts=[...prior,cut];continue;}
           }
           if(commands.length===1 && commands[0].kind==='geometry' && drill(commands[0],tools,i,f.name,true))continue;
           if(tools.length===1 && commands.every(c=>c.kind==='geometry'&&c.op==='new')){
@@ -304,6 +322,10 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             if(parallel && candidates.length===1 && candidates[0].kind==='geometry' &&
                drill(candidates[0],tools,i,f.name,true))continue;
           }
+        }
+        if(!meshOps&&p.op==='add'&&p.mergeAll&&commands.length===1&&commands[0].kind==='import'&&tools.length===1){
+          const cut=importedCut(tools[0],commands[0].cuts??[]);
+          if(cut?.kind==='seat'){commands[0].cuts=[cut];continue;}
         }
         if (!meshOps && p.op === 'add' && p.mergeAll && tools.length === 1 && !tools[0].revolution &&
             commands.every(c => c.kind === 'geometry' && c.op === 'new' && c.tools.every(t => !t.revolution))) {

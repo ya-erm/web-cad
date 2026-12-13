@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Vec3 } from '../../../src/core/types';
 import type { Prism } from './model';
-import { editParallelPrism } from './slabBoolean';
+import { editParallelPrism,reframeBox } from './slabBoolean';
 
 const box=(x:number,y:number,w:number,h:number,z:number,d:number):Prism=>({
   loops:[[[x,y,z],[x+w,y,z],[x+w,y+h,z],[x,y+h,z]].map(from=>({from:from as Vec3}))],
@@ -33,4 +33,13 @@ it('splices circle-line intersections without replacing arcs by chords',()=>{
   expect(boundary.some(e=>e.via)).toBe(true);
   expect(boundary.some(e=>!e.via)).toBe(true);
   expect(p.points.some(([x,y])=>Math.abs(Math.abs(x)-2)<1e-7&&Math.abs(Math.abs(y)-Math.sqrt(5))<1e-7)).toBe(true);
+});
+
+it('reframes a rectangular support onto a perpendicular sweep without changing its eight vertices',()=>{
+  const a=box(-2,-4,4,8,.1,1), b=reframeBox(a,[0,-1,0])!;
+  const corners=(p:Prism)=>p.loops[0].flatMap(({from})=>[from,from.map((v,i)=>v+p.sweep[i])])
+    .map(xs=>xs.map(n=>n.toFixed(6)).join(',')).sort();
+  expect(b.sweep).toEqual([0,-8,0]);
+  expect(corners(b)).toEqual(corners(a));
+  expect(reframeBox(a,[1,1,0])).toBeUndefined();
 });

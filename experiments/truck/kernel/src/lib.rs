@@ -25,6 +25,8 @@ mod step_occurrences;
 mod trimmed_step;
 #[cfg(feature = "step-import")]
 mod import_cuts;
+#[cfg(feature = "step-import")]
+mod seat_wall;
 
 // All edits occur on exact model surfaces; only the final display is tessellated.
 #[wasm_bindgen]

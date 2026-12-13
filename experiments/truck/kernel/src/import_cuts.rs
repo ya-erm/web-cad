@@ -260,11 +260,11 @@ fn join_bore_walls(solid:&Solid,o:Point3,r:f64,x0:f64,x1:f64)->Result<Solid,ErrB
     Ok(Solid::extract(source)?)
 }
 
-fn carrier(curve:&Curve)->&Curve {
+pub(super) fn carrier(curve:&Curve)->&Curve {
     match curve {Curve::IntersectionCurve(c)=>c.leader().as_ref(),c=>c}
 }
 
-fn edge_hull(shell:&CompressedShell<Point3,Curve,Surface>, index:usize)->Option<Vec<Point3>> {
+pub(super) fn edge_hull(shell:&CompressedShell<Point3,Curve,Surface>, index:usize)->Option<Vec<Point3>> {
     let e=&shell.edges[index];
     let mut points=vec![];
     match carrier(&e.curve) {
@@ -335,11 +335,13 @@ fn drill(solid:&Solid,o:Point3,r:f64,depth:f64)->Result<Solid,ErrBox>{
     join_bore_walls(solid,o,r,hits[0].0,hits[1].0)
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag="kind",rename_all="snake_case")]
 pub(super) enum CutOp {
     Trim { min:[f64;3], max:[f64;3] },
     Bore { origin:[f64;3], radius:f64, depth:f64 },
+    Seat { min:[f64;3], max:[f64;3] },
+    SeatWindow { #[serde(rename="loop")] outline:Vec<crate::seat_wall::WindowEdge>, sweep:[f64;3] },
 }
 
 fn checked(q:[f64;3])->Result<Point3,ErrBox>{
@@ -357,6 +359,23 @@ pub(super) fn build(step:&str, ops:&[CutOp])->Result<Solid,ErrBox>{
         return Err("Imported cuts require one unplaced millimetre STEP solid".into());
     }
     let raw=load_raw(step)?;
+    if let CutOp::Seat{min,max}=ops[0]{
+        let low=checked(min)?;let high=checked(max)?;
+        let outline=match ops.get(1){
+            Some(CutOp::SeatWindow{outline,sweep})=>{
+                let d=Vector3::from(*sweep);
+                if !d.magnitude().is_finite()||d.x.abs()>1e-7||d.z.abs()>1e-7||d.y>=-1e-7||
+                   outline.iter().flat_map(|e|[Some(e.from),e.via]).flatten().any(|p|
+                       !p.iter().all(|x|x.is_finite()&&x.abs()<1e6)||p[1]<high.y-1e-7||p[1]+d.y>low.y+1e-7){
+                    return Err("Seat window does not cross the complete patch".into());
+                }
+                Some(outline.as_slice())
+            }
+            None=>None,
+            _=>return Err("Expected rounded seat window".into()),
+        };
+        return crate::seat_wall::replace(&heal_raw(raw)?,low,high,outline);
+    }
     let (profile,conics)=raw_model(raw.clone())?;
     let CutOp::Trim{min,max}=ops[0] else{return Err("Expected axial top trim as first operation".into());};
     let lo=checked(min)?;let hi=checked(max)?;
@@ -399,6 +418,22 @@ mod tests {
             let [a,b,c]=t.map(|v|p.positions()[v.pos]);
             (a.x*(b.y*c.z-b.z*c.y)+a.y*(b.z*c.x-b.x*c.z)+a.z*(b.x*c.y-b.y*c.x))/6.
         }).sum::<f64>().abs()
+    }
+
+    #[test]
+    fn stepped_seat_refills_a_smaller_window_in_an_existing_wall() {
+        let rect=|w:f64,h:f64| {
+            let v=[[-w,0.,-h],[-w,0.,h],[w,0.,h],[w,0.,-h]].map(|p|builder::vertex(Point3::from(p)));
+            (0..4).map(|i|builder::line(&v[i],&v[(i+1)%4])).collect::<monstertruck_modeling::Wire>()
+        };
+        let wall:Solid=builder::extrude(
+            &builder::try_attach_plane::<Curve,Surface>(vec![rect(5.,4.),rect(2.,2.).inverse()]).unwrap(),
+            Vector3::new(0.,2.,0.),
+        );
+        let window=[[-1.,2.1,-1.],[-1.,2.1,1.],[1.,2.1,1.],[1.,2.1,-1.]]
+            .map(|from|crate::seat_wall::WindowEdge{from,via:None});
+        let result=crate::seat_wall::replace(&wall,Point3::new(-3.,-1.,-3.),Point3::new(3.,2.,3.),Some(&window)).unwrap();
+        assert!((volume(&result)-184.).abs()<1e-6);
     }
 
     #[test]
