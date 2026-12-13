@@ -6,6 +6,7 @@ import type { PartStudioTab } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
 import type { PartMesh } from '../../../src/kernel/protocol';
 import { demo, prepare, timeline, type Command } from './model';
+import { sectionLoops } from './section';
 import './style.css';
 
 const lab = document.querySelector<HTMLElement>('#lab')!;
@@ -20,7 +21,7 @@ lab.innerHTML = `
 <label id="demo-depth">Глубина, мм<input id="depth" type="number" min="0.1" max="10000" step="1" value="12"></label>
 <label>Операции над телами<select id="mode"><option value="brep">Truck B-Rep</option><option value="mesh">Truck + Manifold (по сетке)</option></select></label>
 <button id="run">Сравнить</button><button id="reset" class="secondary">Вернуть пример</button></section>
-<p id="status" role="status" aria-live="polite"></p><ul id="issues"></ul>
+<p id="status" role="status" aria-live="polite"></p><p><a id="save-step" hidden download>Скачать STEP из Truck</a></p><ul id="issues"></ul>
 <div class="grid">
  <section><h2>OpenCascade <small>C++ / WASM</small></h2><div id="oc-canvas" class="canvas"></div><pre id="oc-stats"></pre></section>
  <section><h2>Truck <small>Rust / WASM</small></h2><div id="truck-canvas" class="canvas"></div><pre id="truck-stats"></pre></section>
@@ -33,6 +34,8 @@ const depth = byId<HTMLInputElement>('depth'), sample = byId<HTMLSelectElement>(
 const mode = byId<HTMLSelectElement>('mode');
 const run = byId<HTMLButtonElement>('run'), reset = byId<HTMLButtonElement>('reset');
 const status = byId('status'), issues = byId('issues');
+const saveStep = byId<HTMLAnchorElement>('save-step');
+let stepUrl: string | undefined;
 const ocStats = byId('oc-stats'), truckStats = byId('truck-stats');
 let doc = demo(), isDemo = true;
 let studios: PartStudioTab[] = [];
@@ -153,7 +156,25 @@ function view(id: string, color: number) {
   }
 }
 const showOc = view('oc-canvas', 0x85abfb), showTruck = view('truck-canvas', 0x64dfb2);
-function clear() { issues.replaceChildren(); ocStats.textContent = truckStats.textContent = ''; showOc([]); showTruck([]); }
+function clear() {
+  if (stepUrl) URL.revokeObjectURL(stepUrl);
+  stepUrl = undefined;
+  saveStep.hidden = true;
+  saveStep.removeAttribute('href');
+  issues.replaceChildren();
+  ocStats.textContent = truckStats.textContent = '';
+  showOc([]);
+  showTruck([]);
+}
+function offerStep(step: string, studio: PartStudioTab, steps: number, total: number) {
+  const partial = steps !== total;
+  const name = studio.name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_') || 'truck-model';
+  stepUrl = URL.createObjectURL(new Blob([step], { type: 'application/step' }));
+  saveStep.href = stepUrl;
+  saveStep.download = `${name}${partial ? `-часть-${steps}-из-${total}` : ''}.step`;
+  saveStep.textContent = partial ? `Скачать STEP: только ${steps} из ${total} шагов` : 'Скачать точное тело Truck в STEP';
+  saveStep.hidden = false;
+}
 function lock(busy: boolean) {
   for (const el of [file, select, mode, run, reset, depth, sample]) el.disabled = busy;
   if (!busy) run.disabled = !studios.length;
@@ -179,7 +200,7 @@ function stats(parts: Mesh[]) {
   }
   return { box, tri, volume };
 }
-type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; ms?: number; error?: string };
+type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; ms?: number; error?: string; step?: string };
 function truckClient(meshOps: boolean) {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const wait = (id?: number) => new Promise<WorkerReply>((resolve, reject) => {
@@ -201,11 +222,20 @@ function truckClient(meshOps: boolean) {
   });
   const ready = wait();
   let id = 0;
-  return { ready, terminate: () => worker.terminate(), build: (commands: Command[]) => {
-    const promise = wait(++id);
-    worker.postMessage({ id, commands, meshOps });
-    return promise;
-  } };
+  return {
+    ready,
+    terminate: () => worker.terminate(),
+    build: (commands: Command[]) => {
+      const promise = wait(++id);
+      worker.postMessage({ id, type: 'build', commands, meshOps });
+      return promise;
+    },
+    step: () => {
+      const promise = wait(++id);
+      worker.postMessage({ id, type: 'step' });
+      return promise;
+    },
+  };
 }
 function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -308,11 +338,41 @@ run.onclick = async () => {
       comparable = false;
       note('Результаты отличаются по телам, габаритам или объёму сетки. Не сравнивай их как эквивалентные.');
     }
+    if (comparable && a.length === 1 && b.length === 1) {
+      const names = ['X', 'Y', 'Z'];
+      const mins = left.box.min.toArray(), maxs = left.box.max.toArray();
+      const passed: string[] = [];
+      for (let axis = 0; axis < 3; axis++) {
+        const commonMin = Math.max(mins[axis], right.box.min.toArray()[axis]);
+        const commonMax = Math.min(maxs[axis], right.box.max.toArray()[axis]);
+        if (commonMax - commonMin < 0.01) continue;
+        for (const fraction of [0.487, 0.439]) {
+          const plane = commonMin + fraction * (commonMax - commonMin);
+          const al = sectionLoops(a[0], axis, plane), bl = sectionLoops(b[0], axis, plane);
+          if (al === undefined || bl === undefined) continue;
+          if (al !== bl) {
+            comparable = false;
+            note(`В сечении ${names[axis]} = ${fmt(plane)} мм разное число контуров: OpenCascade ${al}, Truck ${bl}. Замеры скрыты.`);
+          } else passed.push(names[axis]);
+          break;
+        }
+      }
+      if (comparable && passed.length) note(`Число контуров в пробных сечениях совпало: ${passed.join(', ')}. Это не заменяет проверку размеров.`);
+    }
     ocStats.textContent = summary(a, comparable ? at : undefined);
     truckStats.textContent = both ? summary(b, comparable ? bt : undefined) : 'Нет сравнимых тел. См. ограничения выше.';
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
       supported < features.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
       comparable ? 'Построены обе модели. Можно вращать и приближать каждую.' : 'Модели построены, но численное сравнение не прошло проверку.';
+    if (!meshOps && comparable && truck) {
+      try {
+        const { step } = await truck.step();
+        if (!step?.startsWith('ISO-10303-21;')) throw Error('Truck не вернул STEP-геометрию.');
+        offerStep(step, studio, supported, features.length);
+      } catch (e) {
+        note(`Модель построена, но экспорт STEP не удался: ${String(e)}`);
+      }
+    }
   } catch (error) { status.textContent = 'Эксперимент остановился: ' + String(error); }
   finally { oc?.dispose(); truck?.terminate(); lock(false); }
 };

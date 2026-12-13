@@ -1,4 +1,4 @@
-import init, { build_prism } from './wasm/truck.js';
+import init, { BrepModel, build_prism } from './wasm/truck.js';
 import createManifold, { type Manifold } from 'manifold-3d';
 import manifoldUrl from 'manifold-3d/manifold.wasm?url';
 import { combine, fromTriangleSoup, revolveMesh, toTriangleSoup } from './meshOps';
@@ -8,13 +8,36 @@ import wasmUrl from './wasm/truck_bg.wasm?url';
 const ready = init({ module_or_path: wasmUrl });
 void ready.then(() => self.postMessage({ ready: true }), (error) => self.postMessage({ error: String(error) }));
 
+let brep: BrepModel | undefined;
+function freeBrep() { brep?.free(); brep = undefined; }
 function build(commands: Command[]) {
-  const parts: Float32Array[] = [];
-  for (const c of commands) {
-    if (c.kind !== 'geometry' || c.op !== 'new') throw Error('Операция доступна только в сеточном режиме');
-    try { for (const { prism } of c.tools) parts.push(build_prism(JSON.stringify(prism))); }
+  const prisms = commands.flatMap(c => {
+    if (c.kind === 'import') return [];
+    if (c.kind !== 'geometry' || c.op !== 'new' || c.tools.some(t => t.revolution))
+      throw Error('Операция доступна только в сеточном режиме');
+    return c.tools.map(t => t.prism);
+  });
+  brep = new BrepModel(JSON.stringify(prisms));
+  for (const c of commands) if (c.kind === 'import') {
+    const decoded = atob(c.data);
+    const bytes = new Uint8Array(decoded.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+    try { brep.import_step(new TextDecoder().decode(bytes)); }
     catch (e) { throw Error(`${c.name}: ${String(e)}`); }
   }
+  const flat = brep.display_meshes();
+  const count = flat[0];
+  if (!Number.isInteger(count) || count < 1 || count > 500) throw Error('Некорректный ответ Truck');
+  let cursor = 1;
+  const parts: Float32Array[] = [];
+  for (let i = 0; i < count; i++) {
+    const size = flat[cursor++];
+    if (!Number.isInteger(size) || size <= 0 || size % 9 || cursor + size > flat.length)
+      throw Error('Некорректная сетка для отображения');
+    parts.push(flat.slice(cursor, cursor + size));
+    cursor += size;
+  }
+  if (cursor !== flat.length) throw Error('Некорректный ответ Truck');
   return parts;
 }
 
@@ -41,6 +64,7 @@ async function meshBuild(commands: Command[]) {
   try {
     for (const cmd of commands) {
       try {
+        if (cmd.kind === 'import') throw Error('Точный импорт STEP доступен только в режиме Truck B-Rep');
         if (cmd.kind === 'boolean') {
           if (cmd.op === 'union' || cmd.op === 'intersect' && !cmd.keep) {
             const inputs = cmd.tools.map(get);
@@ -89,15 +113,28 @@ async function meshBuild(commands: Command[]) {
   } finally { bodies.forEach(x => x.delete()); }
 }
 
-self.addEventListener('message', async (e: MessageEvent<{ id: number; commands: Command[]; meshOps?: boolean }>) => {
+type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean }
+  | { id: number; type: 'step' };
+self.addEventListener('message', async (e: MessageEvent<Request>) => {
   try {
     await ready;
+    const r = e.data;
+    if (r.type === 'step') {
+      if (!brep) throw Error('Нет точного тела Truck для экспорта');
+      const step = brep.export_step();
+      self.postMessage({ id: r.id, step });
+      return;
+    }
+    freeBrep();
     const t = performance.now();
-    const parts = e.data.meshOps && e.data.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
-      ? await meshBuild(e.data.commands) : build(e.data.commands);
+    const parts = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
+      ? await meshBuild(r.commands) : build(r.commands);
     const ms = performance.now() - t;
-    self.postMessage({ id: e.data.id, parts, ms }, { transfer: parts.map((p) => p.buffer) });
+    // In the mesh mode never let caller mistake its output for a STEP-ready model.
+    if (r.meshOps) freeBrep();
+    self.postMessage({ id: r.id, parts, ms }, { transfer: parts.map((p) => p.buffer) });
   } catch (error) {
+    freeBrep();
     self.postMessage({ id: e.data.id, error: String(error) });
   }
 });

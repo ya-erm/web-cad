@@ -5,11 +5,14 @@ import { frameFromNormal, offsetFrame, rotateVec, STD_PLANES, toWorld, v3 } from
 import type { BoolOp, CadDocument, Feature, FeatureOf, PartStudioTab, PlaneFrame, SelRef, SkEntity, Vec2, Vec3 } from '../../../src/core/types';
 import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketch/regions';
 import { solveSketch } from '../../../src/sketch/solver';
+import { treatPrismEdges } from './prismEdges';
+import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type Command =
+  | { kind: 'import'; index: number; name: string; data: string }
   | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
   | { kind: 'boolean'; index: number; name: string; id: string; op: 'union' | 'subtract' | 'intersect'; tools: string[]; targets: string[]; keep: boolean }
   | { kind: 'transform'; index: number; name: string; id: string; parts: string[]; offset: Vec3; copy: boolean };
@@ -47,6 +50,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
   const issues: Issue[] = [];
   let prefix = features.length;
   let priorExtent = 100;
+  let stack: AxisStack | undefined;
   const length = (s: string) => evaluate(s, 'length', ec);
   const angle = (s: string) => evaluate(s, 'angle', ec);
   const plane = (ref?: SelRef): PlaneFrame => {
@@ -96,7 +100,8 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     if (!tools.length) throw Error('не выбран профиль');
     for (const t of tools) {
       for (const l of t.prism.loops) for (const { from, via } of l) for (const p of via ? [from, via] : [from]) {
-        const bound = t.revolution ? v3.len(t.revolution.origin) + v3.dist(p, t.revolution.origin) : v3.len(p) + v3.len(t.prism.sweep);
+        const origin = t.revolution?.origin ?? t.prism.revolve?.origin;
+        const bound = origin ? v3.len(origin) + v3.dist(p, origin) : v3.len(p) + v3.len(t.prism.sweep);
         priorExtent = Math.max(priorExtent, bound);
       }
     }
@@ -184,10 +189,25 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             throw Error('недопустимая глубина или смещение');
           return { prism: prism(ref, start * sign, end * sign) };
         });
+        if (!meshOps && p.op === 'add' && p.mergeAll && commands.length === 1 && tools.length === 1) {
+          const a = commands[0], b = diskOf(tools[0].prism);
+          if (a.kind === 'geometry' && a.op === 'new' && a.tools.length === 1 && b) {
+            const previous = stack ?? diskOf(a.tools[0].prism);
+            const next = previous && unionDisks(previous, b);
+            if (next) {
+              stack = next;
+              const exact = revolveStack(next);
+              commands[0] = { ...a, index: i, name: f.name, tools: [{ prism: exact }] };
+              prisms[0] = exact;
+              priorExtent = Math.max(priorExtent, v3.len(next.zero) + Math.max(...next.bands.map(b => Math.max(Math.abs(b.low), Math.abs(b.high)) + b.radius)));
+              continue;
+            }
+          }
+        }
         addGeometry(i, f.name, p.op, p.mergeAll, tools);
       } else if (f.type === 'revolve') {
         const p = f.params;
-        if (!meshOps || p.bodyType === 'surface') throw Error('вращение твёрдых тел доступно в сеточном режиме');
+        if (p.bodyType === 'surface') throw Error('вращение поверхности пока не поддерживается');
         const ax = axis(p.axis[0]);
         let dir = p.flip ? v3.neg(ax.dir) : ax.dir;
         let sweep = p.revolveType === 'full' ? Math.PI * 2 : angle(p.angle);
@@ -206,6 +226,14 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           const distances = input.flatMap(loop => loop.map(q => v3.dot(along(q), radial)));
           if (distances.some(d => d < -1e-7) && distances.some(d => d > 1e-7)) throw Error('профиль пересекает ось вращения');
           if (distances.some(d => d < -1e-7)) radial = v3.neg(radial);
+          if (!meshOps) {
+            if (distances.some(d => Math.abs(d) < 1e-5)) throw Error('Truck B-Rep пока не вращает профиль, касающийся оси');
+            const turn = (p: Vec3) => v3.add(ax.origin, rotateVec(v3.sub(p, ax.origin), dir, start));
+            const pr = prism(ref, 0, 1);
+            pr.loops = pr.loops.map(loop => loop.map(s => ({ from: turn(s.from), ...(s.via ? { via: turn(s.via) } : {}) })));
+            pr.revolve = { origin: ax.origin, direction: dir, radians: sweep };
+            return { prism: pr };
+          }
           const contours = input.map(loop => loop.map((q): Vec2 => {
             const v = along(q);
             return [Math.max(0, v3.dot(v, radial)), v3.dot(v, dir)];
@@ -249,6 +277,31 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           return result;
         });
         addGeometry(i, f.name, 'remove', p.scopeAll, tools);
+      } else if (f.type === 'fillet' || f.type === 'chamfer') {
+        if (commands.length !== 1 || commands[0].kind !== 'geometry' || commands[0].op !== 'new'
+          || commands[0].tools.length !== 1 || commands[0].tools[0].revolution)
+          throw Error('пока поддерживается только обработка рёбер одного простого тела');
+        const prior = commands[0];
+        if (features[prior.index]?.type !== 'extrude') throw Error('последовательная обработка разных рёбер пока не поддерживается');
+        if (f.type === 'fillet' && (f.params.filletType === 'variable' || f.params.crossSection === 'conic'))
+          throw Error('переменный радиус и конический профиль не поддерживаются');
+        if (f.type === 'chamfer' && f.params.chamferType !== 'equal')
+          throw Error('поддерживается только фаска с равными отступами');
+        const amount = length(f.type === 'fillet' ? f.params.radius : f.params.distance);
+        const partId = `${prior.id}.0`;
+        const kind = f.type === 'fillet' ? 'round' : 'chamfer';
+        const disk = !meshOps ? stack ?? diskOf(prior.tools[0].prism) : undefined;
+        const result = disk && f.params.edges.some(r => r.kind === 'edge' && r.sig.type === 'CIRCLE')
+          ? revolveStack(disk, { refs: f.params.edges, amount, partId, kind })
+          : treatPrismEdges(prior.tools[0].prism, partId, f.params.edges, amount, kind);
+        stack = undefined;
+        commands[0] = { ...prior, index: i, name: f.name, tools: [{ prism: result }] };
+        prisms[0] = result;
+      } else if (f.type === 'import') {
+        if (meshOps || f.params.format !== 'step' || f.params.composite)
+          throw Error('доступен только отдельный STEP без композитной группировки в режиме Truck B-Rep');
+        if (!f.params.data || f.params.data.length > 6_666_668) throw Error('STEP пуст или слишком велик для эксперимента');
+        commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data });
       } else if (f.type === 'boolean' || f.type === 'transform') {
         if (!meshOps) throw Error('эта операция пока поддерживается только в сеточном режиме');
         const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {

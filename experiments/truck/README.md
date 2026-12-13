@@ -5,6 +5,15 @@ storage, cloud sync, Service Worker and GitHub Pages workflow are unchanged.
 Open a copy exported from WebCAD as `.webcad` or `.webcad.json`, choose a Part
 Studio, and compare. The lab does not upload, store or resave the file.
 
+## Exact surfaces and STEP
+In **Truck B-Rep**, the worker retains the Rust solid with its boundary faces,
+edges, and curve/surface definitions. The canvas receives only a derived mesh.
+The STEP download comes directly from the same retained solid, not from its
+triangles. It is disabled for the Manifold mode and when the comparison fails.
+If Truck built only a prefix, the download label and filename state exactly
+how many steps it contains. STEP is geometry in millimetres, not WebCAD's
+editable feature history, preserved names, or an assembled document.
+
 ## What the comparison supports
 
 | WebCAD feature | Experimental coverage |
@@ -13,12 +22,15 @@ Studio, and compare. The lab does not upload, store or resave the file.
 | Solid extrude | Blind, symmetric, two blind depths, numeric/plane starting offset, ending at a reference plane, and through-all cuts with a conservative extent computed from native bodies; no face-to-face, thin walls, surfaces or draft. |
 | **Truck + Manifold (mesh)** | Explicitly opt-in. Truck builds extrusions, Manifold performs add/remove/intersect on closed triangle meshes and solid revolutions around an in-plane axis (touching is allowed, crossing is rejected); also supports standalone Boolean from explicit native body IDs and non-copy XYZ translations. Extrusion Boolean operations currently require one existing body with default scope. No B-Rep topology or exact CAD dimensions are promised by this mode. |
 | Hole | Custom simple / counterbore cylinders from sketch points, through-all or flat-bottom blind, default scope. No tip cone, standards, tapped hole or countersink. |
-| Other features | Native B-Rep revolve and Boolean, STEP/STL import, fillet, chamfer, shell, sweep, loft, pattern, derived models, arbitrary transformations, faces/edges as anchors, assembly constraints, assemblies, and drawings are not implemented in Truck Lab. Ordinary WebCAD is unchanged. |
+| STEP (opt-in Rust build) | Read-only exact bodies in standalone millimetre STEP with one closed shell per solid; reject product placements, cavities and incomplete faces. Geometry only, no STEP colors or assembly tree. |
+| Solid revolve (Truck B-Rep) | Full and partial rotations of a profile about an in-plane axis without touching or crossing the axis. Exact surfaces are retained. |
+| Fillet and chamfer (Truck B-Rep) | Constant circular radius or equal-distance bevel along straight full-height edges immediately after one straight-sided solid extrusion, or along the full top rim of a coaxial circular solid. The latter uses an exact revolved outline for the union of connected coaxial disks. Edges must match uniquely. Other rims, multi-body parts, imported edges, compound blends and variable radii are not supported. |
+| Other features | Native B-Rep Boolean, placed/composite STEP and STL import, general fillet/chamfer, shell, sweep, loft, pattern, derived models, arbitrary transformations, faces/edges as anchors, assembly constraints, assemblies, and drawings are not implemented in Truck Lab. Ordinary WebCAD is unchanged. |
 
 Both modes stop on the first unavailable step. The stand compares the prefix
 that both can build without falling back to OpenCascade on the Truck side. It
 shows a caught Truck geometry failure separately from missing feature support.
-Matching bounds, body count and approximate volume are sanity checks, not a
+Matching bounds, body count, approximate volume and sampled section contour counts are sanity checks, not a
 proof of matching holes, face identities or topology. A full archive can be
 read while only some Part Studios (or their prefixes) can be rebuilt.
 
@@ -29,7 +41,7 @@ read while only some Part Studios (or their prefixes) can be rebuilt.
 ```sh
 npm ci
 rustup target add wasm32-unknown-unknown
-bash experiments/truck/build.sh
+TRUCK_CARGO_FEATURES=step-import bash experiments/truck/build.sh
 npx vite build --config experiments/truck/vite.config.ts
 python3 -m http.server 8186 --directory dist-truck
 # http://localhost:8186/truck.html
