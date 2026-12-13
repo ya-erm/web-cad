@@ -389,8 +389,15 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           for(const m of c.members)live.delete(m);
           live.add(`${c.id}.0`);
         }
+        const consumed=new Set<string>();
+        for(const c of commands)if(c.kind==='composite')for(const id of c.members)consumed.add(id);
+        const fromImport=(id:string)=>commands.some(c=>{
+          if (c.kind!=='import' || !id.startsWith(c.id+'.'))return false;
+          const suffix=id.slice(c.id.length+1);
+          return c.composite ? suffix==='0' : /^(0|[1-9][0-9]*)$/.test(suffix);
+        });
         const members=[...new Set(f.params.parts.map(p=>p.kind==='part'?p.partId:''))];
-        if(!members.length || members.some(id=>!live.has(id)))throw Error('композит требует однозначные построенные детали');
+        if(!members.length || members.some(id=>consumed.has(id) || (!live.has(id) && !fromImport(id))))throw Error('композит требует однозначные построенные детали');
         commands.push({kind:'composite',index:i,id:f.id,name:f.name,members});
       } else if (f.type === 'boolean' || f.type === 'transform') {
         const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {

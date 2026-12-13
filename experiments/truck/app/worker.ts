@@ -1,3 +1,4 @@
+import { directStepBodyOrder } from './stepBodyOrder';
 import init, { BrepModel, build_prism } from './wasm/truck.js';
 import createManifold, { type Manifold } from 'manifold-3d';
 import manifoldUrl from 'manifold-3d/manifold.wasm?url';
@@ -27,11 +28,13 @@ function build(commands: Command[]) {
     const bytes = new Uint8Array(decoded.length);
     for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
     try {
-      const count = brep.import_step(new TextDecoder().decode(bytes));
-      // For non-composite multi-body files the index order must not be
-      // presented as identity until it agrees with the reference importer.
+      const step = new TextDecoder().decode(bytes);
+      const count = brep.import_step(step);
       if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
-      else for (let i = 0; i < count; i++) groups.push({ id: '', count: 1 });
+      else {
+        if (!directStepBodyOrder(step,count)) throw Error('Порядок тел STEP нельзя однозначно сопоставить с исходником');
+        for (let i = 0; i < count; i++) groups.push({ id: c.id + '.' + i, count: 1 });
+      }
     }
     catch (e) { throw Error(`${c.name}: ${String(e)}`); }
   }

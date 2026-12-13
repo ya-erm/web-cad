@@ -38,7 +38,7 @@ export function groupBodies(studio: PartStudioTab, meshes: Float32Array[], group
 
 /** Build sources with Truck only; solve using kernel-independent WebCAD placement code. */
 export async function truckAssembly(doc: CadDocument, tab: AssemblyTab,
-  load: (studio: PartStudioTab) => Promise<{ parts: PartMesh[]; mates?: MateResult[]; cached: boolean }>): Promise<ReferenceResult> {
+  load: (studio: PartStudioTab) => Promise<{ parts: PartMesh[]; mates?: MateResult[]; failures?: string[]; cached: boolean }>): Promise<ReferenceResult> {
   const start = performance.now();
   const sources: AssemblySources = new Map();
   const failedMates: string[] = [], failures: string[] = [];
@@ -52,6 +52,7 @@ export async function truckAssembly(doc: CadDocument, tab: AssemblyTab,
     try {
       const r = await load(configuration ? variantStudio(studio, configuration) : studio);
       cached &&= r.cached;
+      failures.push(...(r.failures ?? []).map(f => studio.name + ": " + f));
       sources.set(key, { parts: new Map(r.parts.map(p => [p.id, p])), mates: r.mates ?? [] });
     } catch (e) {
       cached = false;

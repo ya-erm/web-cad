@@ -1,3 +1,4 @@
+import { independentImports } from './independentImports';
 import { unzipSync } from 'fflate';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -336,20 +337,34 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
   const previous = cache ? nativeCache.get(tab.id) : undefined;
   if (previous) return { ...await previous, cached: true };
   const task = (async () => {
-    const check = prepare(timeline(tab), doc.units, false);
+    const features = timeline(tab);
+    const check = prepare(features, doc.units, false);
     if (check.issues.length) {
       const issue = check.issues[0];
       throw Error(issue.feature + ': ' + issue.reason);
     }
     if (!check.commands.length) throw Error('Нет твёрдых тел для замера Truck');
-    const client = truckClient(false);
-    try {
-      await client.ready;
-      const r = await client.build(check.commands);
-      const parts=groupBodies(tab, r.parts ?? [], r.groups ?? []);
-      const ids=new Set(parts.map(p=>p.id));
-      return { parts, mates:check.mates.filter(m=>m.owner && ids.has(m.owner)) };
-    } finally { client.terminate(); }
+    const build = async (commands: typeof check.commands) => {
+      const client = truckClient(false);
+      try {
+        await client.ready;
+        const r = await client.build(commands);
+        return groupBodies(tab, r.parts ?? [], r.groups ?? []);
+      } finally { client.terminate(); }
+    };
+    const independent = independentImports(features, check.commands);
+    const failures: string[] = [];
+    const parts: Awaited<ReturnType<typeof build>> = [];
+    if (independent) {
+      // Each independent model owns a worker: a Rust trap cannot invalidate
+      // completed siblings or leak half-built parts from the failed one.
+      for (const group of independent) {
+        try { parts.push(...await build(group)); }
+        catch(e) { failures.push(group.map(c=>c.name).join(", ") + ': ' + (e instanceof Error ? e.message : String(e))); }
+      }
+    } else parts.push(...await build(check.commands));
+    const ids=new Set(parts.map(p=>p.id));
+    return { parts, failures, mates:check.mates.filter(m=>m.owner && ids.has(m.owner)) };
   })();
   if (cache) nativeCache.set(tab.id, task);
   return { ...await task, cached: false };
@@ -377,7 +392,7 @@ async function buildNativeTab(tab: ModelTab): Promise<ReferenceResult> {
   const start=performance.now();
   const r=await buildTruckStudio(tab, true);
   return {...r, parts:r.parts.filter(p=>!p.hidden), prepMs:performance.now()-start,
-    failures:[], missing:[], failedMates:[]};
+    missing:[], failedMates:[]};
 }
 function firstDifference(tab: ModelTab, reference: ReferenceResult, result: ReferenceResult): string | undefined {
     const a=stats(reference.parts), b=stats(result.parts);
