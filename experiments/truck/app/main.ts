@@ -224,7 +224,7 @@ function lock(busy: boolean) {
 function note(message: string) { const li = document.createElement('li'); li.textContent = message; issues.append(li); }
 function stats(parts: Mesh[]) {
   const box = new THREE.Box3(), point = new THREE.Vector3();
-  let tri = 0, volume = 0;
+  let tri = 0, volume = 0, area = 0;
   for (const { positions: p, indices: ix } of parts) {
     for (let i = 0; i < p.length; i += 3) box.expandByPoint(point.fromArray(p, i));
     const n = ix?.length ?? p.length / 3;
@@ -237,10 +237,12 @@ function stats(parts: Mesh[]) {
       const bx = p[b]-ox, by = p[b+1]-oy, bz = p[b+2]-oz;
       const cx = p[c]-ox, cy = p[c+1]-oy, cz = p[c+2]-oz;
       v += (ax*(by*cz-bz*cy) + ay*(bz*cx-bx*cz) + az*(bx*cy-by*cx))/6;
+      const ux=bx-ax, uy=by-ay, uz=bz-az, vx=cx-ax, vy=cy-ay, vz=cz-az;
+      area += Math.hypot(uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx)/2;
     }
     volume += Math.abs(v);
   }
-  return { box, tri, volume };
+  return { box, tri, volume, area };
 }
 type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; groups?: BodyGroup[]; ms?: number; error?: string; step?: string };
 function truckClient(meshOps: boolean) {
@@ -421,7 +423,8 @@ function firstDifference(tab: ModelTab, reference: ReferenceResult, result: Refe
       const size=x.box.getSize(new THREE.Vector3());
       const eps = Math.max(0.02,size.length()*0.002);
       if (x.box.min.distanceTo(y.box.min)>eps || x.box.max.distanceTo(y.box.max)>eps
-        || Math.abs(x.volume-y.volume)>Math.max(0.01,x.volume*0.02)) return 'Различается геометрия · '+part.name;
+        || Math.abs(x.volume-y.volume)>Math.max(0.01,x.volume*0.02)
+        || Math.abs(x.area-y.area)>Math.max(0.02,x.area*0.02)) return 'Различается геометрия · '+part.name;
       // Check contour locations, not only count. A sampled section is a
       // screening step, not a guarantee about every surface or tolerance.
       const min=x.box.min.toArray(),max=x.box.max.toArray();
@@ -667,12 +670,13 @@ run.onclick = async () => {
       const eps=Math.max(0.02,left.box.getSize(new THREE.Vector3()).length()*0.002);
       return a.length===b.length && !left.box.isEmpty() && !right.box.isEmpty()
         && left.box.min.distanceTo(right.box.min) <= eps && left.box.max.distanceTo(right.box.max) <= eps
-        && Math.abs(left.volume-right.volume) <= Math.max(0.01,left.volume*0.02);
+        && Math.abs(left.volume-right.volume) <= Math.max(0.01,left.volume*0.02)
+        && Math.abs(left.area-right.area) <= Math.max(0.02,left.area*0.02);
     };
     const left = stats(a), right = stats(b);
     if(comparable && !roughMatch(left,right)){
       comparable=false;
-      note('Результаты отличаются по телам, габаритам или объёму сетки. Не сравнивай их как эквивалентные.');
+      note('Результаты отличаются по телам, габаритам, объёму или площади сетки. Не сравнивай их как эквивалентные.');
     }
     if (comparable && a.length === 1 && b.length === 1) {
       const names = ['X', 'Y', 'Z'];

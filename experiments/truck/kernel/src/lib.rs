@@ -171,11 +171,17 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
             {
                 return Err("The closing edge must lie on the axis".into());
             }
+            let ring=&input.loops[0];
+            let planar=|seg:usize, tip:Point3| {
+                let d=Point3::from(ring[(seg+1)%ring.len()].from)-Point3::from(ring[seg].from);
+                (ring[seg].via.is_none() && d.dot(axis).abs()<1e-7).then_some((tip-center).dot(axis))
+            };
+            let caps=[planar(ring.len()-2,start),planar(0,end)];
             let motion = samples.iter().map(|q| axis.cross(*q + (origin - center)))
                 .find(|d| d.magnitude() > 1e-7).ok_or("Degenerate axis profile")?;
             if normal.dot(motion) < 0. { wire = wire.inverse(); }
             let shell = builder::cone(&wire, axis, Rad(std::f64::consts::TAU));
-            return Solid::try_new(vec![shell]).map_err(|e| format!("Invalid revolved solid: {e}"));
+            return plane_axis_caps(shell,center,axis,caps);
         }
         let motion = axis.cross(origin - center);
         if motion.magnitude() < 1e-7 { return Err("A profile touches the axis".into()); }
@@ -202,6 +208,42 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
         None => Ok(body),
         Some(pads) => make_cap_pads(body, input, pads, origin, sweep),
     }
+}
+
+// For a planar radial end, retain the shared circular rim left by the
+// lateral faces and use its actual planar surface. Cone's sectors meet at
+// a singular pole; meshing those sectors as revolved surfaces can cover
+// a disk more than once. True nonplanar poles are left unchanged.
+fn plane_axis_caps(
+    shell: truck_modeling::Shell, origin: Point3, axis: Vector3, caps: [Option<f64>;2],
+) -> Result<Solid,String> {
+    use truck_modeling::Shell;
+    let level=|p:Point3,z:f64| ((p-origin).dot(axis)-z).abs()<1e-7;
+    let mut has=[false;2];
+    let mut side:Shell=shell.into_iter().filter(|f|{
+        for (i,z) in caps.into_iter().enumerate(){
+            let Some(z)=z else {continue;};
+            let mut verts=f.vertex_iter().peekable();
+            if verts.peek().is_some() && verts.all(|v| level(v.point(),z)){
+                has[i]=true;
+                return false;
+            }
+        }
+        true
+    }).collect();
+    let mut rims=side.extract_boundaries();
+    for (i,z) in caps.into_iter().enumerate(){
+        let Some(z)=z else {continue;};
+        if !has[i]{continue;}
+        let at=rims.iter().position(|w| !w.is_empty() && w.vertex_iter().all(|v| level(v.point(),z)))
+            .ok_or("No circular rim for planar revolution cap")?;
+        let rim=rims.remove(at).inverse();
+        side.push(builder::try_attach_plane(&[rim]).map_err(|e|format!("Planar revolution cap: {e}"))?);
+    }
+    if !rims.is_empty(){return Err("Unexpected opening in revolved shell".into());}
+    let solid=Solid::try_new(vec![side]).map_err(|e|format!("Invalid revolved solid: {e}"))?;
+    if !solid.is_geometric_consistent(){return Err("Revolution caps are not geometrically consistent".into());}
+    Ok(solid)
 }
 
 fn bevel_rectangle(input:&Prism, sweep:Vector3, bevel:CapBevel) -> Result<Solid,String> {
@@ -818,6 +860,36 @@ mod tests {
         assert_eq!(model.parts[0].0.boundaries().len(),1);
         assert!(solid_mesh(&model.parts[0].0,0.01).unwrap().len()>100);
         assert!(model.parts[0].0.face_iter().any(|f| matches!(f.surface(), truck_modeling::Surface::RevolutedCurve(_))));
+    }
+
+    #[test]
+    fn rounded_revolution_uses_one_planar_disk_at_each_end() {
+        let (r,f,low,high)=(2.,0.3,4.,7.);
+        let mid=f*(1.-std::f64::consts::FRAC_1_SQRT_2);
+        let outline=[
+            ([0.,0.,low],None),([r,0.,low],None),([r,0.,high-f],Some([r-mid,0.,high-mid])),
+            ([r-f,0.,high],None),([0.,0.,high],None),
+        ];
+        let input=Prism{loops:vec![outline.into_iter().map(|(from,via)|Segment{from,via}).collect()],
+            sweep:[0.,0.,1.],tolerance:0.001,pocket:None,pads:None,slots:vec![],bevel:None,
+            revolve:Some(Revolution{origin:[0.,0.,low],direction:[0.,0.,1.],radians:std::f64::consts::TAU,axis_edge:true})};
+        let solid=prism_solid(&input).unwrap();
+        assert_eq!(solid.face_iter().filter(|face| matches!(face.surface(),truck_modeling::Surface::Plane(_))).count(),2);
+        let mut area=0.;
+        let mut volume=0.;
+        for q in solid_mesh(&solid,0.001).unwrap().chunks_exact(9){
+            let p=|i|Vector3::new(q[i] as f64,q[i+1] as f64,q[i+2] as f64);
+            let (a,b,c)=(p(0),p(3),p(6));
+            area+=(b-a).cross(c-a).magnitude()/2.;
+            volume+=a.dot(b.cross(c))/6.;
+        }
+        let pi=std::f64::consts::PI;
+        let s=r-f;
+        let h=high-low-f;
+        let expected_area=pi*(r*r+s*s)+2.*pi*r*h+2.*pi*f*(s*pi/2.+f);
+        let expected_volume=pi*(r*r*h+s*s*f+s*pi*f*f/2.+2.*f*f*f/3.);
+        assert!((area-expected_area).abs()<0.06,"area {area} expected {expected_area}");
+        assert!((volume-expected_volume).abs()<0.06,"volume {volume} expected {expected_volume}");
     }
 
     #[cfg(feature = "step-import")]
