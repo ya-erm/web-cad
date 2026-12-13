@@ -57,8 +57,9 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     }
     // Explicitly opt in only for diagnosis. An uncertified infinite cut is not the requested finite cut.
     let force=std::env::var_os("WEBCAD_DIAG_INFINITE_CLIP").is_some();
-    eprintln!("box route={}",if full || force {"half-space"}else{"difference"});
-    let model=if std::env::var_os("WEBCAD_DIAG_PRISMATIC_CLIP").is_some() {
+    let prismatic=std::env::var_os("WEBCAD_DIAG_PRISMATIC_CLIP").is_some();
+    eprintln!("box route={}",if prismatic {"prismatic"}else if full || force {"half-space"}else{"difference"});
+    let model=if prismatic {
         shorten_prismatic_tops(&model,a,b)?
     } else if full || force {
         monstertruck_solid::clip_half_space_z(&model,Matrix4::from_translation(Vector3::new(0.,0.,-a.z)),false,0.001)?
@@ -71,7 +72,8 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     let ring=primitive::circle(o+Vector3::new(0.,nums[9],0.),o,Vector3::unit_x(),4);
     let face=builder::try_attach_plane(vec![ring])?;
     let tool:Solid=builder::extrude(&face,Vector3::new(nums[10],0.,0.));
-    let model=monstertruck_solid::difference(&model,&tool,0.001)?;
+    let model=monstertruck_solid::difference(&model,&tool,0.001)
+        .map_err(|e|format!("bore: {e}"))?;
     println!("after-bore-volume={:.5}; shells={}",volume(&model)?,model.boundaries().len());
     Ok(())
 }
@@ -118,10 +120,12 @@ fn regression()->Result<(),ErrBox>{
     let ring=primitive::circle(bore_center+Vector3::new(0.,2.,0.),bore_center,Vector3::unit_x(),4);
     let face=builder::try_attach_plane(vec![ring])?;
     let bore:Solid=builder::extrude(&face,Vector3::new(32.,0.,0.));
-    let drilled=monstertruck_solid::difference(&section.solid,&bore,0.001)?;
+    let drilled=monstertruck_solid::difference(&section.solid,&bore,0.001)
+        .map_err(|e| format!("synthetic bore: {e}"))?;
     near(volume(&drilled)?.abs(),2457.6-48.*std::f64::consts::PI,2.0)?;
     let bounds:BoundingBox<Point3>=[Point3::new(-1.,1.,19.6),Point3::new(20.,11.,26.)].into_iter().collect();
-    let finite=monstertruck_solid::difference(&fork,&primitive::cuboid(bounds),0.001)?;
+    let finite=monstertruck_solid::difference(&fork,&primitive::cuboid(bounds),0.001)
+        .map_err(|e| format!("synthetic finite control: {e}"))?;
     near(volume(&finite)?.abs(),2760.,0.02)?;
     println!("synthetic two-cap trim, bore and finite-cutter control passed");
     Ok(())
@@ -143,9 +147,24 @@ fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,Err
     for shell in &mut shape.boundaries {
         let mut hulls=Vec::with_capacity(shell.edges.len());
         let on_top=|z:f64|(z-top).abs()<=eps;
-        for edge in &shell.edges {
+        for (index,edge) in shell.edges.iter().enumerate() {
             let mut points=Vec::new();
-            push_curve_hull(&edge.curve,&mut points).ok_or("Cannot bound edge")?;
+            // Diagnostic only: use the explicit STEP 3-D carrier where the
+            // trim-aware wrapper cannot certify a bound. Keep the wrapper on
+            // unchanged edges. This is not sufficient certification for a
+            // general STEP file whose declared pcurve disagrees with the carrier.
+            let carrier=match &edge.curve {
+                Curve::IntersectionCurve(c)=>c.leader().as_ref(),
+                c=>c,
+            };
+            let hull=match carrier {
+                Curve::Line(_) => {
+                    points.extend([shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]]);
+                    Some(())
+                }
+                c => push_curve_hull(c,&mut points),
+            };
+            hull.ok_or_else(||format!("Cannot bound edge {index} ({})",curve_kind(carrier)))?;
             if points.is_empty() || points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()) {
                 return Err("Invalid edge bound".into());
             }
@@ -153,10 +172,13 @@ fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,Err
             match (on_top(start.z),on_top(end.z)) {
                 (true,true) if points.iter().all(|p|on_top(p.z))=> (),
                 (false,false) if points.iter().all(|p|p.z<low.z-eps)=> (),
-                (true,false)|(false,true) if matches!(edge.curve,Curve::Line(_)) &&
+                (true,false)|(false,true) if matches!(carrier,Curve::Line(_)) &&
                       (start.x-end.x).abs()<eps && (start.y-end.y).abs()<eps &&
                       start.z.min(end.z)<low.z-eps=> (),
-                _=> return Err("Uncertified edge crossing the cutoff slab".into()),
+                _=> return Err(format!(
+                    "Uncertified slab edge {index} {} {:?}->{:?}, hull z {:?}",
+                    curve_kind(carrier),start,end,points.iter().map(|p|p.z).collect::<Vec<_>>()
+                ).into()),
             }
             hulls.push(points);
         }
@@ -206,4 +228,14 @@ fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,Err
     let result=Solid::extract(shape)?;
     println!("shortened exact prismatic slab: caps={caps}; z={top} -> {}",low.z);
     Ok(result)
+}
+
+fn curve_kind(curve:&Curve)->&'static str {
+    match curve {
+        Curve::Line(_)=>"line",
+        Curve::BsplineCurve(_)=>"spline",
+        Curve::NurbsCurve(_)=>"nurbs",
+        Curve::IntersectionCurve(_)=>"intersection",
+        Curve::ParameterCurve(_)=>"parameter",
+    }
 }
