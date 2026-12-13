@@ -97,8 +97,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     return { loops, sweep: v3.scale(frame.normal, depth), tolerance: Math.max(Math.min(profileSize * 6e-4, 0.025), 1e-4) };
   }
   function addGeometry(index: number, name: string, op: BoolOp, mergeAll: boolean, tools: Tool[]) {
-    if (op !== 'new' && !meshOps && (prisms.length !== 1 || commands.some(c => c.kind === 'import')))
-      throw Error('булева операция Truck требует одно собственное B-Rep тело');
+    if (op !== 'new' && !meshOps) throw Error('в Truck B-Rep эта булева операция пока не поддерживается');
     if (op !== 'new' && !mergeAll) throw Error('явная область слияния для выдавливания пока не поддерживается');
     if (!tools.length) throw Error('не выбран профиль');
     for (const t of tools) {

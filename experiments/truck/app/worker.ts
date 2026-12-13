@@ -9,28 +9,19 @@ const ready = init({ module_or_path: wasmUrl });
 void ready.then(() => self.postMessage({ ready: true }), (error) => self.postMessage({ error: String(error) }));
 
 let brep: BrepModel | undefined;
-function freeBrep() { brep?.free(); brep = undefined; }
+function freeBrep() { const old=brep; brep=undefined; old?.free(); }
 function build(commands: Command[]) {
   const groups: { id: string; count: number }[] = [];
-  brep = new BrepModel('[]');
-  let importedBefore = false;
-  for (const c of commands) {
-    if (c.kind === 'import') { importedBefore = true; continue; }
-    if (c.kind !== 'geometry' || c.tools.some(t => t.revolution))
-      throw Error('Операция доступна только в сеточном режиме');
-    try {
-      for (let i = 0; i < c.tools.length; i++) {
-        const json = JSON.stringify(c.tools[i].prism);
-        if (c.op === 'new') {
-          brep.push_prism(json);
-          groups.push({ id: c.id + '.' + i, count: 1 });
-        } else {
-          if (importedBefore) throw Error('Булева операция над STEP пока не поддерживается');
-          brep.combine_prism(c.op, json);
-        }
-      }
-    } catch (e) { throw Error(c.name + ': ' + String(e)); }
-  }
+  const prisms = commands.flatMap(c => {
+    if (c.kind === 'import') return [];
+    if (c.kind !== 'geometry' || c.op !== 'new' || c.tools.some(t => t.revolution))
+      throw Error('Нативная булева операция для этой геометрии не поддерживается');
+    return c.tools.map((t, i) => {
+      groups.push({ id: c.id + '.' + i, count: 1 });
+      return t.prism;
+    });
+  });
+  brep = new BrepModel(JSON.stringify(prisms));
   for (const c of commands) if (c.kind === 'import') {
     const decoded = atob(c.data);
     const bytes = new Uint8Array(decoded.length);
@@ -153,7 +144,9 @@ self.addEventListener('message', async (e: MessageEvent<Request>) => {
     if (r.meshOps) freeBrep();
     self.postMessage({ id: r.id, parts, groups, ms }, { transfer: parts.map((p) => p.buffer) });
   } catch (error) {
-    freeBrep();
+    // A Rust panic can trap while the exported object is borrowed. Do not
+    // replace the original failing feature or strand a pending UI request.
+    try { freeBrep(); } catch { /* worker is discarded by the caller on build failure */ }
     self.postMessage({ id: e.data.id, error: String(error) });
   }
 });
