@@ -8,6 +8,7 @@ type Treatment = 'round' | 'chamfer';
  * chamfer along a straight, full-height prismatic edge. Other edge kinds or
  * ambiguous references are refused; no mesh or OpenCascade lookup is used. */
 export function treatPrismEdges(body: Prism, partId: string, refs: SelRef[], amount: number, kind: Treatment): Prism {
+  if (body.pads || body.pocket) throw Error("обработка кромок на призме с выемкой или выступами пока не поддерживается");
   if (body.revolve || !Number.isFinite(amount) || amount <= 1e-6 || !refs.length)
     throw Error('Нужна положительная величина и рёбра простого выдавливания');
   const length = v3.len(body.sweep), dir = v3.norm(body.sweep);

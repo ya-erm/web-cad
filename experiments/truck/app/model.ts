@@ -8,10 +8,11 @@ import { solveSketch } from '../../../src/sketch/solver';
 import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
 import { coaxialThroughCut, capPocket, rectThroughCut } from './axialCut';
+import { addCapPads } from './capPads';
 import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type ImportedCut = { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
@@ -26,7 +27,7 @@ export type Issue = { feature: string; reason: string };
 /** Recognize exact axis-aligned cutter geometry, not feature names or IDs. */
 export function importedCut(tool:Tool,previous:readonly ImportedCut[]):ImportedCut|undefined {
   const p=tool.prism,eps=1e-7;
-  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.loops.length!==1)return;
+  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.pads || p.loops.length!==1)return;
   const loop=p.loops[0], [dx,dy,dz]=p.sweep;
   if(!previous.length && loop.length===4 && loop.every(e=>!e.via) && Math.abs(dx)<eps && Math.abs(dy)<eps && dz>eps){
     const points=loop.map(e=>e.from);
@@ -276,6 +277,19 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             }
             if(parallel && candidates.length===1 && candidates[0].kind==='geometry' &&
                drill(candidates[0],tools,i,f.name,true))continue;
+          }
+        }
+        if (!meshOps && p.op === 'add' && p.mergeAll && commands.length === 1 && !tools.some(t => t.revolution)) {
+          const a = commands[0];
+          const exact = a.kind === 'geometry' && a.op === 'new' && a.tools.length === 1 && !a.tools[0].revolution
+            ? addCapPads(a.tools[0].prism, tools.map(t => t.prism)) : undefined;
+          if (exact && a.kind === 'geometry') {
+            commands[0] = {...a, index: i, name: f.name, tools: [{prism: exact}]};
+            prisms[0] = exact;
+            for (const pad of exact.pads!.patches)
+              for (const {from} of pad.loop) priorExtent = Math.max(priorExtent, v3.len(from) + v3.len(pad.sweep));
+            stack = undefined;
+            continue;
           }
         }
         if (!meshOps && p.op === 'add' && p.mergeAll && commands.length === 1 && tools.length === 1) {

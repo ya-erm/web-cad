@@ -8,7 +8,7 @@ const eps = 1e-5;
 
 export function diskOf(p: Prism): AxisStack | undefined {
   const loop = p.loops[0];
-  if (p.revolve || p.loops.length !== 1 || loop?.length !== 4 || loop.some(e => !e.via)) return;
+  if (p.revolve || p.pocket || p.pads || p.bevel || p.loops.length !== 1 || loop?.length !== 4 || loop.some(e => !e.via)) return;
   const h = v3.len(p.sweep);
   if (h < eps) return;
   const axis = v3.norm(p.sweep);

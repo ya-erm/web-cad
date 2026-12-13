@@ -4,6 +4,7 @@ import type { Prism } from './model';
 import { rectangle } from './axialCut';
 
 export function capChamfers(p: Prism, refs: SelRef[], distance:number): Prism | undefined {
+  if (p.pads || p.pocket) return;
   const ring=rectangle(p);
   if(!ring || p.bevel || !Number.isFinite(distance) || distance<=1e-7)return;
   const edges: {u:number; isEnd:boolean}[]=[];
