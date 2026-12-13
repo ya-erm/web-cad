@@ -584,6 +584,13 @@ mod tests {
     fn inspect_local_trimmed_step() {
         let path=std::env::var_os("WEBCAD_LOCAL_STEP_DIAGNOSTIC").expect("supply a local STEP fixture");
         let text=std::fs::read_to_string(path).expect("read local STEP");
+        if std::env::var_os("WEBCAD_LOCAL_STEP_PARSE_ONLY").is_some() {
+            match truck_stepio::r#in::ruststep::parser::parse(&text) {
+                Ok(p)=>eprintln!("STEP parse accepted: {} sections",p.data.len()),
+                Err(e)=>eprintln!("STEP parse refused: {}",e.to_string().chars().take(500).collect::<String>()),
+            }
+            return;
+        }
         match heal_trimmed_step(&text) {
             Ok(shape)=>eprintln!("Topology extraction succeeded: {} shells",shape.boundaries().len()),
             Err(e)=>eprintln!("Topology extraction refused: {e}"),
