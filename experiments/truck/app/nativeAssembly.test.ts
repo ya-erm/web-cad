@@ -32,3 +32,26 @@ test('Truck-only placement uses stable body IDs, multiplies nested transforms, a
   expect([...parts[0].positions.slice(0,3)]).toEqual([0,0,0]);
   expect(asm.instances[0].position).toEqual([10,0,0]);
 });
+
+test('assembly solves connectors supplied by the native source rather than the saved snapshot', async () => {
+  const doc=demo(), studio=doc.tabs[0] as PartStudioTab;
+  const asm: AssemblyTab = {id:'fastened',name:'Fastened',type:'assembly',instances:[
+    {id:'a',name:'A',studioId:studio.id,partId:'one.0',position:[0,0,0],rotation:[0,0,0],fixed:true},
+    {id:'b',name:'B',studioId:studio.id,partId:'two.0',position:[50,0,0],rotation:[0,0,0]},
+  ],mates:[{id:'mate',name:'Mate',type:'fastened',
+    a:{instance:'a',connector:{kind:'connector',featureId:'ca'}},
+    b:{instance:'b',connector:{kind:'connector',featureId:'cb'}}}]};
+  doc.tabs.push(asm);
+  const parts=groupBodies(studio,[triangle(),triangle()],[{id:'one.0',count:1},{id:'two.0',count:1}]);
+  const use=async () => ({ parts,cached:false,mates:[
+    {featureId:'ca',name:'A',owner:'one.0',frame:{origin:[5,0,0] as [number,number,number],normal:[0,0,1] as [number,number,number],xDir:[1,0,0] as [number,number,number],yDir:[0,1,0] as [number,number,number]}},
+    {featureId:'cb',name:'B',owner:'two.0',frame:{origin:[0,0,0] as [number,number,number],normal:[0,0,1] as [number,number,number],xDir:[1,0,0] as [number,number,number],yDir:[0,1,0] as [number,number,number]}},
+  ]});
+  const r=await truckAssembly(doc,asm,use);
+  expect(r.failedMates).toEqual([]);
+  expect(r.shown).toBe(2);
+  expect(r.parts[1].positions[0]).toBeCloseTo(5);
+  expect(asm.instances[1].position[0]).toBe(50);
+  const missing=await truckAssembly(doc,asm,async()=>({parts,cached:false}));
+  expect(missing.failedMates).toEqual(['Fastened: Mate']);
+});

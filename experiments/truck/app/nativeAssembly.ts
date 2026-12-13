@@ -1,5 +1,5 @@
 import type { AssemblyTab, CadDocument, PartStudioTab, Vec3 } from '../../../src/core/types';
-import type { PartMesh } from '../../../src/kernel/protocol';
+import type { PartMesh, MateResult } from '../../../src/kernel/protocol';
 import { sourceKey, variantStudio } from '../../../src/core/config';
 import { composeAssembly, type AssemblySources } from '../../../src/assembly/compose';
 import { expandAssembly, usedTabs } from '../../../src/assembly/expand';
@@ -38,7 +38,7 @@ export function groupBodies(studio: PartStudioTab, meshes: Float32Array[], group
 
 /** Build sources with Truck only; solve using kernel-independent WebCAD placement code. */
 export async function truckAssembly(doc: CadDocument, tab: AssemblyTab,
-  load: (studio: PartStudioTab) => Promise<{ parts: PartMesh[]; cached: boolean }>): Promise<ReferenceResult> {
+  load: (studio: PartStudioTab) => Promise<{ parts: PartMesh[]; mates?: MateResult[]; cached: boolean }>): Promise<ReferenceResult> {
   const start = performance.now();
   const sources: AssemblySources = new Map();
   const failedMates: string[] = [], failures: string[] = [];
@@ -52,7 +52,7 @@ export async function truckAssembly(doc: CadDocument, tab: AssemblyTab,
     try {
       const r = await load(configuration ? variantStudio(studio, configuration) : studio);
       cached &&= r.cached;
-      sources.set(key, { parts: new Map(r.parts.map(p => [p.id, p])), mates: [] });
+      sources.set(key, { parts: new Map(r.parts.map(p => [p.id, p])), mates: r.mates ?? [] });
     } catch (e) {
       cached = false;
       failures.push(studio.name + ': ' + (e instanceof Error ? e.message : String(e)));
@@ -62,10 +62,10 @@ export async function truckAssembly(doc: CadDocument, tab: AssemblyTab,
   for (const variant of variants) await add(variant.studioId, variant.configuration);
   const solve = (a: AssemblyTab) => {
     const clone = structuredClone(a);
-    // Face, edge and feature-connector anchor resolution is intentionally not synthesized from triangles.
-    const unresolved = (expandAssembly(clone, sources).mates ?? []).filter(m => !m.suppressed);
-    if (unresolved.length) failedMates.push(...unresolved.map(m => a.name + ': ' + m.name));
-    else failedMates.push(...applySolve(clone, sources));
+    // Only explicit Truck-backed connector frames are available. Missing
+    // face/edge anchors are reported by the same solver, never fabricated.
+    failedMates.push(...applySolve(clone, sources).map(id => a.name + ': ' +
+      ((a.mates ?? []).find(m => m.id === id)?.name ?? id)));
     return clone;
   };
   for (const sub of subs) sources.set(sub.id, { parts: new Map(), mates: [], assembly: solve(sub) });

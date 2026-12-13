@@ -5,7 +5,7 @@ use truck_modeling::{builder, InnerSpace, Point3, Rad, Solid, Vector3, Wire};
 use truck_stepio::out::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "step-import")]
-use truck_meshalgo::{tessellation::RobustMeshableShape, filters::OptimizingFilter, prelude::ShellCondition};
+use truck_meshalgo::{tessellation::RobustMeshableShape, filters::OptimizingFilter, analyzers::{ShellCondition, Topology}};
 #[cfg(feature = "step-import")]
 use truck_stepio::r#in::{alias::{Curve3D, Surface}, Table};
 #[cfg(feature = "step-import")]
@@ -172,6 +172,56 @@ impl BrepModel {
     pub fn new(json: &str) -> Result<BrepModel, JsValue> {
         let input = serde_json::from_str::<Vec<Prism>>(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
         Self::from_prisms(input).map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn push_prism(&mut self, json: &str) -> Result<(), JsValue> {
+        let prism: Prism = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        if self.parts.len() >= 500 { return Err(JsValue::from_str("Too many solid bodies")); }
+        let solid = prism_solid(&prism).map_err(|e| JsValue::from_str(&e))?;
+        self.can_export &= prism.revolve.is_none();
+        self.parts.push((solid, prism.tolerance));
+        Ok(())
+    }
+
+    /// Experimental transversal B-Rep CSG. No mesh-based fallback.
+    pub fn combine_prism(&mut self, op: &str, json: &str) -> Result<(), JsValue> {
+        #[cfg(feature = "step-import")]
+        {
+            if self.parts.len() != 1 || !self.imports.is_empty() {
+                return Err(JsValue::from_str("Native Boolean needs one native target body"));
+            }
+            let prism: Prism = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let tool = prism_solid(&prism).map_err(|e| JsValue::from_str(&e))?;
+            let target = &self.parts[0].0;
+            let tol = 0.0005;
+            let result = match op {
+                "add" => truck_shapeops::or(target, &tool, tol),
+                "intersect" => truck_shapeops::and(target, &tool, tol),
+                "remove" => {
+                    let mut complement = tool;
+                    complement.not();
+                    truck_shapeops::and(target, &complement, tol)
+                }
+                _ => return Err(JsValue::from_str("Unknown Boolean operation")),
+            }.ok_or_else(|| JsValue::from_str("Truck could not resolve the B-Rep intersection"))?;
+            if result.boundaries().len() != 1 || result.boundaries()[0].is_empty() || !result.is_geometric_consistent() {
+                return Err(JsValue::from_str("Result does not form one valid B-Rep solid"));
+            }
+            let mut polygon = result.triangulation(0.015).to_polygon();
+            polygon.put_together_same_attrs(0.00001).remove_degenerate_faces().remove_unused_attrs();
+            if polygon.shell_condition() != ShellCondition::Closed {
+                return Err(JsValue::from_str("Boolean result has open or non-manifold edges"));
+            }
+            self.parts[0].0 = result;
+            self.parts[0].1 = self.parts[0].1.min(prism.tolerance);
+            self.can_export = false;
+            Ok(())
+        }
+        #[cfg(not(feature = "step-import"))]
+        {
+            let _ = (op,json);
+            Err(JsValue::from_str("Native Boolean is not included in this build"))
+        }
     }
 
     pub fn import_step(&mut self, step: &str) -> Result<usize, JsValue> {

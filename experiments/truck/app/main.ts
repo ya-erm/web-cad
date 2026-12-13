@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { decodeProject, readProject } from '../../../src/core/projectFile';
 import type { PartStudioTab, ProjectVersion } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
-import type { PartMesh } from '../../../src/kernel/protocol';
+import type { PartMesh, MateResult } from '../../../src/kernel/protocol';
 import { demo, prepare, timeline, type Command } from './model';
 import { sectionContours, contourDifference } from './section';
 import { groupBodies, truckAssembly, type BodyGroup } from './nativeAssembly';
@@ -49,7 +49,7 @@ let doc = demo(), isDemo = true;
 let tabs: ModelTab[] = [], versions: ProjectVersion[] = [];
 let reference: Reference | undefined;
 function resetReference() { reference?.dispose(); reference=undefined; }
-const nativeCache = new Map<string, Promise<PartMesh[]>>();
+const nativeCache = new Map<string, Promise<{ parts:PartMesh[]; mates:MateResult[] }>>();
 function currentTab() { return tabs.find(t=>t.id===select.value); }
 function labelRun() { run.textContent = currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
 function populate() {
@@ -330,7 +330,7 @@ async function openReference(tab:ModelTab){
 }
 async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
   const previous = cache ? nativeCache.get(tab.id) : undefined;
-  if (previous) return { parts: await previous, cached: true };
+  if (previous) return { ...await previous, cached: true };
   const task = (async () => {
     const check = prepare(timeline(tab), doc.units, false);
     if (check.issues.length) {
@@ -342,11 +342,13 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
     try {
       await client.ready;
       const r = await client.build(check.commands);
-      return groupBodies(tab, r.parts ?? [], r.groups ?? []);
+      const parts=groupBodies(tab, r.parts ?? [], r.groups ?? []);
+      const ids=new Set(parts.map(p=>p.id));
+      return { parts, mates:check.mates.filter(m=>m.owner && ids.has(m.owner)) };
     } finally { client.terminate(); }
   })();
   if (cache) nativeCache.set(tab.id, task);
-  return { parts: await task, cached: false };
+  return { ...await task, cached: false };
 }
 function drawNative(result: ReferenceResult, box?: THREE.Box3) {
   const meshes = result.parts.map(p => ({ positions: p.positions, color: p.color }));
@@ -361,6 +363,9 @@ async function openTruckAssembly(tab: Extract<ModelTab,{type:'assembly'}>) {
     truckStats.textContent = describe(r, frame);
     warn(r);
     status.textContent = tab.name + (warningCount(r) ? ': неполная сборка в Truck B-Rep.' : ': построено в Truck B-Rep.');
+  } catch (e) {
+    status.textContent = tab.name + ': ошибка построения Truck.';
+    note(String(e));
   } finally { lock(false); }
 }
 async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
