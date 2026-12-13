@@ -24,7 +24,9 @@ export class Reference {
   private readonly cache = new Map<string, BuildResult>();
   private readonly derived = new Set<string>();
 
-  constructor(private readonly doc: CadDocument, versions: ProjectVersion[]) {
+  private readonly doc: CadDocument;
+  constructor(doc: CadDocument, versions: ProjectVersion[]) {
+    this.doc=doc;
     registerLinks(doc.tabs);
     for (const v of versions) if (v?.id && Array.isArray(v.tabs) && v.units) setVersionSnapshot(v.id,v);
   }
