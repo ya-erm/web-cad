@@ -1,17 +1,23 @@
 use monstertruck_healing::SplitClosedEdgesAndFaces;
-use monstertruck_io::step::load::{Table,step_geometry::{Curve3D,Conic3D}};
+use monstertruck_io::step::load::{Table,step_geometry::{Curve3D,Conic3D,Surface as StepSurface}};
 use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
 use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
 use monstertruck_modeling::{BoundedCurve,Cut,InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
 use monstertruck_topology::compress::{CompressedSolid,CompressedShell,CompressedEdge,CompressedFace};
+type RawPacked=CompressedSolid<Point3,Curve3D,StepSurface>;
 type Packed=CompressedSolid<Point3,Curve,Surface>;
 type ErrBox=Box<dyn std::error::Error>;
 
-fn load(path:&str)->Result<Solid,ErrBox> {
+fn load_raw(path:&str)->Result<RawPacked,ErrBox>{
     let source=std::fs::read_to_string(path)?;
     let table=Table::from_step(&source)?;
     if table.manifold_solid_brep.len()!=1 {return Err("CSG probe requires one solid".into());}
-    let mut native=table.to_compressed_solid(table.manifold_solid_brep.values().next().ok_or("no source")?)?;
+    Ok(table.to_compressed_solid(table.manifold_solid_brep.values().next().ok_or("no source")?)?)
+}
+
+fn load(path:&str)->Result<Solid,ErrBox> { heal_raw(load_raw(path)?) }
+
+fn heal_raw(mut native:RawPacked)->Result<Solid,ErrBox>{
     if monstertruck_topology::Solid::extract(native.clone()).is_err() {
         native.split_closed_edges_and_faces(0.0001);
     }
@@ -62,10 +68,14 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     let prismatic=std::env::var_os("WEBCAD_DIAG_PRISMATIC_CLIP").is_some();
     eprintln!("box route={}",if prismatic {"prismatic"}else if full || force {"half-space"}else{"difference"});
     let model=if prismatic {
-        let (shape,conics)=if std::env::var_os("WEBCAD_DIAG_POST_HEAL").is_some() {
-            (model.compress(),vec![])
-        } else {raw_model(path)?};
-        shorten_packed_tops(shape,&conics,a,b)?
+        let (shape,conics,raw)=if std::env::var_os("WEBCAD_DIAG_POST_HEAL").is_some() {
+            (model.compress(),vec![],None)
+        } else {
+            let raw=load_raw(path)?;
+            let (shape,conics)=raw_model(raw.clone())?;
+            (shape,conics,Some(raw))
+        };
+        shorten_packed_tops(shape,&conics,raw,a,b)?
     } else if full || force {
         monstertruck_solid::clip_half_space_z(&model,Matrix4::from_translation(Vector3::new(0.,0.,-a.z)),false,0.001)?
     } else {
@@ -147,16 +157,12 @@ fn regression()->Result<(),ErrBox>{
 // Exact narrow case: all material in the cutting slab has an invariant XY section.
 // Pull its existing cap faces down; their inner loops and edge incidence survive.
 fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,ErrBox>{
-    shorten_packed_tops(solid.compress(),&[],low,high)
+    shorten_packed_tops(solid.compress(),&[],None,low,high)
 }
 
 type ConicBoxes=Vec<Vec<Option<[Point3;8]>>>;
 
-fn raw_model(path:&str)->Result<(Packed,ConicBoxes),ErrBox>{
-    let source=std::fs::read_to_string(path)?;
-    let table=Table::from_step(&source)?;
-    if table.manifold_solid_brep.len()!=1 {return Err("Expected one STEP solid".into());}
-    let shape=table.to_compressed_solid(table.manifold_solid_brep.values().next().ok_or("No STEP body")?)?;
+fn raw_model(shape:RawPacked)->Result<(Packed,ConicBoxes),ErrBox>{
     let conics=shape.boundaries.iter().map(|s|s.edges.iter().map(|e|conic_box(&e.curve)).collect()).collect();
     let boundaries=shape.boundaries.into_iter().map(|s|{
         let edges=s.edges.into_iter().map(|e|Ok::<_,ErrBox>(CompressedEdge {
@@ -203,7 +209,7 @@ fn conic_box(curve:&Curve3D)->Option<[Point3;8]> {
     )))
 }
 
-fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],low:Point3,high:Point3)->Result<Solid,ErrBox>{
+fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],mut raw:Option<RawPacked>,low:Point3,high:Point3)->Result<Solid,ErrBox>{
     let eps=1e-7;
     let top=shape.boundaries.iter().flat_map(|s|s.vertices.iter())
         .map(|p|p.z).fold(f64::NEG_INFINITY,f64::max);
@@ -256,7 +262,7 @@ fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],low:Po
             }
             hulls.push(points);
         }
-        for face in &mut shell.faces {
+        for (face_index,face) in shell.faces.iter_mut().enumerate() {
             let ids=face.boundaries.iter().flatten().map(|e|e.index).collect::<Vec<_>>();
             let points=ids.iter().flat_map(|&i|hulls[i].iter()).copied().collect::<Vec<_>>();
             let is_top=points.iter().all(|p|on_top(p.z));
@@ -273,6 +279,7 @@ fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],low:Po
             if is_top {
                 if !planar || face.surface.normal(0.0,0.0).z.abs()<1.-eps {return Err("Non-planar top".into());}
                 face.surface.transform_by(tr);
+                if let Some(raw)=&mut raw {raw.boundaries[shell_index].faces[face_index].surface.transform_by(tr);}
                 caps+=1;
             } else if has_top {
                 if !vertical {return Err("Slab has non-prismatic walls".into());}
@@ -285,25 +292,33 @@ fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],low:Po
                 return Err("Finite tool does not contain the complete slab footprint".into());
             }
         }
-        for edge in &mut shell.edges {
+        for (edge_index,edge) in shell.edges.iter_mut().enumerate() {
             let (mut a,mut b)=(shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]);
             match (on_top(a.z),on_top(b.z)) {
-                (true,true)=>edge.curve.transform_by(tr),
+                (true,true)=>{
+                    edge.curve.transform_by(tr);
+                    if let Some(raw)=&mut raw {raw.boundaries[shell_index].edges[edge_index].curve.transform_by(tr);}
+                },
                 (x,y) if x||y=>{
                     if x {a.z=low.z;} if y {b.z=low.z;}
                     edge.curve=Curve::Line(Line(a,b));
+                    if let Some(raw)=&mut raw {raw.boundaries[shell_index].edges[edge_index].curve=Curve3D::Line(Line(a,b));}
                 },
                 _=>(),
             }
         }
         for p in &mut shell.vertices {if on_top(p.z) {p.z=low.z;}}
+        if let Some(raw)=&mut raw {raw.boundaries[shell_index].vertices.clone_from(&shell.vertices);}
     }
     if caps==0 {return Err("No planar caps in the prismatic region".into());}
-    let result=match Solid::extract(shape.clone()) {
-        Ok(model)=>model,
-        Err(_)=>{
-            shape.split_closed_edges_and_faces(0.0001);
-            Solid::extract(shape)?
+    eprintln!("certified {caps} planar caps before STEP closed-wire healing");
+    let result=if let Some(raw)=raw {heal_raw(raw)?} else {
+        match Solid::extract(shape.clone()) {
+            Ok(model)=>model,
+            Err(_)=>{
+                shape.split_closed_edges_and_faces(0.0001);
+                Solid::extract(shape)?
+            }
         }
     };
     println!("shortened exact prismatic slab: caps={caps}; z={top} -> {}",low.z);
