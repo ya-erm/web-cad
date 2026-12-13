@@ -1,8 +1,20 @@
 //! Experimental subset: exact planar wires -> Truck B-Rep -> display triangles.
 use serde::Deserialize;
 use truck_meshalgo::tessellation::{MeshableShape, MeshedShape};
-use truck_modeling::{builder, Point3, Vector3, Wire};
+use truck_modeling::{builder, InnerSpace, Point3, Rad, Solid, Vector3, Wire};
+use truck_stepio::out::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
 use wasm_bindgen::prelude::*;
+#[cfg(feature = "step-import")]
+use truck_meshalgo::tessellation::RobustMeshableShape;
+#[cfg(feature = "step-import")]
+use truck_stepio::r#in::{alias::{Curve3D, Surface}, Table};
+#[cfg(feature = "step-import")]
+use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid as TopologicalSolid};
+#[cfg(feature = "step-import")]
+type ImportedSolid = CompressedSolid<Point3, Curve3D, Surface>;
+#[cfg(feature = "step-import")]
+use truck_shapeops::RobustSplitClosedEdgesAndFaces;
+
 
 #[derive(Deserialize)]
 struct Segment {
@@ -14,9 +26,21 @@ struct Prism {
     loops: Vec<Vec<Segment>>,
     sweep: [f64; 3],
     tolerance: f64,
+    #[serde(default)]
+    revolve: Option<Revolution>,
 }
 
-fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Revolution {
+    origin: [f64; 3],
+    direction: [f64; 3],
+    radians: f64,
+    #[serde(default)]
+    axis_edge: bool,
+}
+
+fn prism_solid(input: &Prism) -> Result<Solid, String> {
     if !input.tolerance.is_finite() || input.tolerance < 1e-4
         || input.sweep.iter().any(|x| !x.is_finite())
         || input.sweep.iter().all(|x| x.abs() < 1e-7)
@@ -29,6 +53,9 @@ fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
         if !(2..=2048).contains(&segments.len()) {
             return Err("Unsupported loop size".into());
         }
+        if segments.iter().any(|s| !s.from.iter().all(|x| x.is_finite()) || s.via.is_some_and(|p| !p.iter().all(|x| x.is_finite()))) {
+            return Err("Non-finite profile coordinate".into());
+        }
         let vertices: Vec<_> = segments.iter().map(|s| builder::vertex(Point3::from(s.from))).collect();
         let mut edges = Vec::new();
         for (i, segment) in segments.iter().enumerate() {
@@ -36,7 +63,6 @@ fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
             let a = Point3::from(segment.from);
             let b = Point3::from(segments[next].from);
             let chord = b - a;
-            use truck_modeling::InnerSpace;
             if chord.magnitude2() < 1e-14 {
                 return Err("Degenerate edge".into());
             }
@@ -52,9 +78,55 @@ fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
         }
         wires.push(Wire::from(edges));
     }
-    let face = builder::try_attach_plane(&wires).map_err(|e| format!("Truck planar face: {e}"))?;
-    let solid = builder::tsweep(&face, Vector3::from(input.sweep));
-    let polygons = solid.triangulation(input.tolerance).to_polygon();
+    let mut face = builder::try_attach_plane(&wires).map_err(|e| format!("Truck planar face: {e}"))?;
+    let sweep = Vector3::from(input.sweep);
+    // The wire orientation is initially relative to the sketch, not the
+    // direction of the sweep. Make the resulting solid outward for either direction.
+    let origin = Point3::from(input.loops[0][0].from);
+    let samples: Vec<_> = input.loops[0].iter().flat_map(|s| [Some(s.from), s.via])
+        .flatten().map(|p| Point3::from(p) - origin).collect();
+    let normal = samples.iter().zip(samples.iter().cycle().skip(1)).fold(Vector3::new(0., 0., 0.), |acc, (a, b)| acc + a.cross(*b));
+    if let Some(r) = &input.revolve {
+        let axis = Vector3::from(r.direction);
+        let center = Point3::from(r.origin);
+        if !r.radians.is_finite() || r.radians <= 1e-6 || r.radians > std::f64::consts::TAU + 1e-10
+            || !axis.magnitude().is_finite() || (axis.magnitude() - 1.).abs() > 1e-7
+            || !r.origin.iter().all(|x| x.is_finite()) {
+            return Err("Invalid revolution axis or angle".into());
+        }
+        if r.axis_edge {
+            if wires.len() != 1 || (r.radians - std::f64::consts::TAU).abs() > 1e-10 {
+                return Err("An axis-bound profile needs a single loop and a full turn".into());
+            }
+            let mut wire = wires[0].clone();
+            let closing = wire.pop_back().ok_or("Missing axis edge")?;
+            let start = closing.back().point();
+            let end = closing.front().point();
+            if (start - center).cross(axis).magnitude() > 1e-6
+                || (end - center).cross(axis).magnitude() > 1e-6
+            {
+                return Err("The closing edge must lie on the axis".into());
+            }
+            let motion = samples.iter().map(|q| axis.cross(*q + (origin - center)))
+                .find(|d| d.magnitude() > 1e-7).ok_or("Degenerate axis profile")?;
+            if normal.dot(motion) < 0. { wire = wire.inverse(); }
+            let shell = builder::cone(&wire, axis, Rad(std::f64::consts::TAU));
+            return Solid::try_new(vec![shell]).map_err(|e| format!("Invalid revolved solid: {e}"));
+        }
+        let motion = axis.cross(origin - center);
+        if motion.magnitude() < 1e-7 { return Err("A profile touches the axis".into()); }
+        if normal.dot(motion) < 0. { face.invert(); }
+        return Ok(builder::rsweep(&face, center, axis, Rad(r.radians.min(std::f64::consts::TAU))));
+    }
+    if normal.dot(sweep) < 0. { face.invert(); }
+    Ok(builder::tsweep(&face, sweep))
+}
+
+fn solid_mesh(solid: &Solid, tolerance: f64) -> Result<Vec<f32>, String> {
+    polygon_positions(solid.triangulation(tolerance).to_polygon())
+}
+
+fn polygon_positions(polygons: truck_meshalgo::prelude::PolygonMesh) -> Result<Vec<f32>, String> {
     let mut result = Vec::new();
     for face in polygons.face_iter() {
         for i in 1..face.len().saturating_sub(1) {
@@ -70,6 +142,142 @@ fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
     Ok(result)
 }
 
+fn prism_mesh(input: &Prism) -> Result<Vec<f32>, String> {
+    solid_mesh(&prism_solid(input)?, input.tolerance)
+}
+
+/// Exact bodies owned by the worker. Tessellation is an output operation, not the model.
+#[wasm_bindgen]
+pub struct BrepModel {
+    parts: Vec<(Solid, f64)>,
+    can_export: bool,
+    #[cfg(feature = "step-import")]
+    imports: Vec<ImportedSolid>,
+}
+
+impl BrepModel {
+    fn from_prisms(input: Vec<Prism>) -> Result<Self, String> {
+        if input.len() > 500 {
+            return Err("Too many solid profiles".into());
+        }
+        let parts = input.iter().map(|p| Ok((prism_solid(p)?, p.tolerance)))
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none()), #[cfg(feature = "step-import")] imports: Vec::new() })
+    }
+}
+
+#[wasm_bindgen]
+impl BrepModel {
+    #[wasm_bindgen(constructor)]
+    pub fn new(json: &str) -> Result<BrepModel, JsValue> {
+        let input = serde_json::from_str::<Vec<Prism>>(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Self::from_prisms(input).map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn import_step(&mut self, step: &str) -> Result<(), JsValue> {
+        #[cfg(feature = "step-import")]
+        {
+            let new = imported_solids(step).map_err(|e| JsValue::from_str(&e))?;
+            if self.parts.len() + self.imports.len() + new.len() > 500 {
+                return Err(JsValue::from_str("Too many solid bodies"));
+            }
+            self.imports.extend(new);
+            self.can_export = false;
+            Ok(())
+        }
+        #[cfg(not(feature = "step-import"))]
+        {
+            let _ = step;
+            Err(JsValue::from_str("STEP input is not included in this build"))
+        }
+    }
+
+    pub fn display_meshes(&self) -> Result<Box<[f32]>, JsValue> {
+        let mut packed = vec![0.];
+        let mut add = |part: Vec<f32>| -> Result<(), JsValue> {
+            if part.len() > 16_777_216 || packed.len() + part.len() > 33_554_432 {
+                return Err(JsValue::from_str("Display mesh is too large"));
+            }
+            packed[0] += 1.;
+            packed.push(part.len() as f32);
+            packed.extend_from_slice(&part);
+            Ok(())
+        };
+        for (solid, tolerance) in &self.parts {
+            add(solid_mesh(solid, *tolerance).map_err(|e| JsValue::from_str(&e))?)?;
+        }
+        #[cfg(feature = "step-import")]
+        for solid in &self.imports {
+            // Each accepted STEP solid has one closed shell. Tessellation
+            // borrows the original topology and never replaces it.
+            let mesh = solid.boundaries[0].robust_triangulation(0.025);
+            if mesh.faces.iter().any(|face| face.surface.is_none()) {
+                return Err(JsValue::from_str("A STEP face could not be tessellated completely"));
+            }
+            add(polygon_positions(mesh.to_polygon()).map_err(|e| JsValue::from_str(&e))?)?;
+        }
+        Ok(packed.into_boxed_slice())
+    }
+
+    /// Exports boundary faces, edges and their underlying curves/surfaces.
+    /// Does not read the display mesh or depend on the display tolerance.
+    pub fn export_step(&self) -> Result<String, JsValue> {
+        if !self.can_export {
+            return Err(JsValue::from_str("STEP round-trip is not yet verified for revolved or imported bodies"));
+        }
+        let header = StepHeaderDescriptor {
+            file_name: "truck-model.step".to_owned(),
+            organization_system: "WebCAD Truck Lab".to_owned(),
+            ..Default::default()
+        };
+        if self.parts.is_empty() { return Err(JsValue::from_str("No exact solid body to export")); }
+        let solids: Vec<_> = self.parts.iter().map(|(solid, _)| solid.compress()).collect();
+        let models: StepModels<'_, _, _, _> = solids.iter().collect();
+        Ok(CompleteStepDisplay::new(models, header).to_string())
+    }
+}
+
+#[cfg(feature = "step-import")]
+fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
+    if step.len() > 5_000_000 { return Err("STEP resource exceeds the experimental limit".into()); }
+    let normalized = step.chars().filter(|c| !c.is_ascii_whitespace()).collect::<String>().to_ascii_uppercase();
+    // This release handles standalone, unplaced millimetre solids. Never
+    // quietly drop product transforms, void shells, or switch measurement units.
+    if !normalized.starts_with("ISO-10303-21;") || !normalized.contains("DATA;#")
+        || !normalized.contains("SI_UNIT(.MILLI.,.METRE.)")
+        || normalized.matches(",.METRE.)").count() != normalized.matches("SI_UNIT(.MILLI.,.METRE.)").count()
+        || ["MAPPED_ITEM(", "ITEM_DEFINED_TRANSFORMATION(", "BREP_WITH_VOIDS(", "OPEN_SHELL(",
+            "ORIENTED_CLOSED_SHELL(", "FACETED_BREP(", "SHELL_BASED_SURFACE_MODEL(",
+            "CONVERSION_BASED_UNIT('INCH'", "CONVERSION_BASED_UNIT('FOOT'"].iter().any(|x| normalized.contains(x))
+    {
+        return Err("Supported: standalone millimetre STEP solids with no placements or void shells".into());
+    }
+    let table = Table::from_step(step).ok_or("Could not parse STEP")?;
+    let solid_count = normalized.matches("MANIFOLD_SOLID_BREP(").count();
+    if table.shell.is_empty() || table.shell.len() > 128 || table.shell.len() != solid_count {
+        return Err("STEP must have one closed shell per solid".into());
+    }
+    let mut shells: Vec<_> = table.shell.iter().collect();
+    shells.sort_by_key(|(id, _)| **id);
+    shells.into_iter().map(|(_, raw)| {
+        let mut shell: CompressedShell<Point3, Curve3D, Surface> = table.to_compressed_shell(raw)
+            .map_err(|e| format!("Unsupported STEP geometry: {e}"))?;
+        if shell.faces.len() != raw.cfs_faces.len() { return Err("Some STEP faces were not imported".into()); }
+        let topology = match Shell::extract(shell.clone()) {
+            Ok(t) => t,
+            Err(_) => {
+                // A full circle can use one vertex and a periodic face may
+                // reuse a seam edge. Split those exact curves/surfaces in their
+                // parameter domains instead of approximating the body as a mesh.
+                shell.robust_split_closed_edges_and_faces(0.0001);
+                Shell::extract(shell).map_err(|e| format!("Invalid STEP topology after splitting periodic edges: {e}"))?
+            }
+        };
+        let solid = TopologicalSolid::try_new(vec![topology]).map_err(|e| format!("STEP shell is not a closed solid: {e}"))?;
+        Ok(solid.compress())
+    }).collect()
+}
+
 #[wasm_bindgen]
 pub fn build_prism(json: &str) -> Result<Box<[f32]>, JsValue> {
     let input: Prism = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -83,7 +291,7 @@ mod tests {
     fn rectangle_volume_and_bounds() {
         let input = Prism { loops: vec![
             [[0.,0.,0.],[40.,0.,0.],[40.,30.,0.],[0.,30.,0.]].into_iter().map(|from| Segment {from, via: None}).collect(),
-        ], sweep: [0.,0.,12.], tolerance: 0.02 };
+        ], sweep: [0.,0.,12.], tolerance: 0.02, revolve: None };
         let mesh = prism_mesh(&input).unwrap();
         assert_eq!(mesh.len(), 12 * 9);
         assert!(mesh.chunks_exact(3).all(|p| p[0] >= 0. && p[0] <= 40. && p[1] >= 0. && p[1] <= 30. && p[2] >= 0. && p[2] <= 12.));
@@ -92,4 +300,50 @@ mod tests {
         )/6.).sum();
         assert!((volume.abs() - 14400.).abs() < 0.01);
     }
+    fn disk(tolerance: f64) -> Prism {
+        let circle = |r: f64, sign: f64| (0..4).map(|i| {
+            let at = |part: f64| {
+                let a = sign * part * std::f64::consts::FRAC_PI_2;
+                [r * a.cos(), r * a.sin(), 0.]
+            };
+            Segment { from: at(i as f64), via: Some(at(i as f64 + 0.5)) }
+        }).collect::<Vec<_>>();
+        Prism { loops: vec![circle(10., 1.), circle(2., -1.)], sweep: [0.,0.,5.], tolerance, revolve: None }
+    }
+
+    #[test]
+    fn step_keeps_curved_faces_and_is_independent_of_display_resolution() {
+        let a = BrepModel::from_prisms(vec![disk(0.02)]).unwrap();
+        let b = BrepModel::from_prisms(vec![disk(0.5)]).unwrap();
+        assert_ne!(solid_mesh(&a.parts[0].0, 0.02).unwrap().len(), solid_mesh(&b.parts[0].0, 0.5).unwrap().len());
+        let a_step = a.export_step().unwrap();
+        let b_step = b.export_step().unwrap();
+        assert_eq!(a_step.split("DATA;").nth(1), b_step.split("DATA;").nth(1));
+        assert!(a_step.contains("ADVANCED_FACE") || a_step.contains("FACE_SURFACE"));
+        assert!(a_step.contains("B_SPLINE_SURFACE_WITH_KNOTS") || a_step.contains("CYLINDRICAL_SURFACE"));
+        assert!(a_step.contains("SI_UNIT(.MILLI.,.METRE.)"));
+        assert!(!a_step.contains("TRIANGULATED_FACE"));
+    }
+
+    #[test]
+    fn coaxial_round_retains_a_revolved_surface_and_closed_solid() {
+        let r = 3.4;
+        let top = 4.5;
+        let round = 0.6;
+        let mid = round * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        let outline = [
+            ([0.,0.,0.], None), ([4.45,0.,0.], None), ([4.45,0.,0.8], None),
+            ([r,0.,0.8], None), ([r,0.,top-round], Some([r-mid,0.,top-mid])),
+            ([r-round,0.,top], None), ([0.,0.,top], None),
+        ];
+        let p = Prism { loops: vec![outline.into_iter().map(|(from,via)| Segment {from,via}).collect()],
+            sweep: [0.,0.,1.], tolerance: 0.01, revolve: Some(Revolution {
+                origin: [0.,0.,0.], direction: [0.,0.,1.], radians: std::f64::consts::TAU, axis_edge: true,
+            }) };
+        let model = BrepModel::from_prisms(vec![p]).unwrap();
+        assert_eq!(model.parts[0].0.boundaries().len(),1);
+        assert!(solid_mesh(&model.parts[0].0,0.01).unwrap().len()>100);
+        assert!(model.parts[0].0.face_iter().any(|f| matches!(f.surface(), truck_modeling::Surface::RevolutedCurve(_))));
+    }
+
 }
