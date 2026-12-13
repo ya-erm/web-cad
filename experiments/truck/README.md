@@ -86,3 +86,13 @@ additional editing metadata, so this measures each application's pipeline,
 not identical kernel calls. No speed comparison is shown for unequal geometry
 or a supported prefix. Assembly series timings include cache labels and are
 not interchangeable with these uncached studio timings.
+
+### Experimental cuts on imported solids
+
+The experimental source branch accepts one unplaced STEP solid in millimetres
+and a narrow subset of authored subtract extrusions: an axis-aligned rectangular
+top trim of a prismatic region, optionally followed by a circular through-cut in
+one flat wall. The cut extents come from the saved sketch and extrusion. If the
+kernel cannot certify the geometry, it rejects the operation rather than skipping
+it or replacing the exact model with triangles. This is not general STEP Boolean
+support and does not change the production WebCAD kernel.

@@ -14,13 +14,41 @@ import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
+export type ImportedCut = { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
 export type Command =
-  | { kind: 'import'; index: number; name: string; data: string; id: string; composite: boolean }
+  | { kind: 'import'; index: number; name: string; data: string; id: string; composite: boolean; cuts?: ImportedCut[] }
   | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
   | { kind: 'boolean'; index: number; name: string; id: string; op: 'union' | 'subtract' | 'intersect'; tools: string[]; targets: string[]; keep: boolean }
   | { kind: 'composite'; index: number; name: string; id: string; members: string[] }
   | { kind: 'transform'; index: number; name: string; id: string; parts: string[]; offset: Vec3; copy: boolean };
 export type Issue = { feature: string; reason: string };
+
+/** Recognize exact axis-aligned cutter geometry, not feature names or IDs. */
+export function importedCut(tool:Tool,previous:readonly ImportedCut[]):ImportedCut|undefined {
+  const p=tool.prism,eps=1e-7;
+  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.loops.length!==1)return;
+  const loop=p.loops[0], [dx,dy,dz]=p.sweep;
+  if(!previous.length && loop.length===4 && loop.every(e=>!e.via) && Math.abs(dx)<eps && Math.abs(dy)<eps && dz>eps){
+    const points=loop.map(e=>e.from);
+    const minX=Math.min(...points.map(q=>q[0])),maxX=Math.max(...points.map(q=>q[0]));
+    const minY=Math.min(...points.map(q=>q[1])),maxY=Math.max(...points.map(q=>q[1]));
+    const z=points[0][2];
+    if(maxX-minX<=eps||maxY-minY<=eps||points.some(q=>Math.abs(q[2]-z)>eps))return;
+    const corners=points.map(q=>[q[0],q[1]].map((v,i)=>{
+      const lo=i?minY:minX,hi=i?maxY:maxX;
+      return Math.abs(v-lo)<eps?0:Math.abs(v-hi)<eps?1:-1;
+    }));
+    if(corners.some(q=>q.includes(-1))||new Set(corners.map(q=>q.join(','))).size!==4 ||
+      corners.some((q,i)=>q.filter((v,j)=>v!==corners[(i+1)%4][j]).length!==1))return;
+    return {kind:'trim',min:[minX,minY,z],max:[maxX,maxY,z+dz]};
+  }
+  if(previous.length===1 && previous[0].kind==='trim' && dx>eps && Math.abs(dy)<eps && Math.abs(dz)<eps){
+    const d=diskOf(p);
+    if(d && d.axis[0]>1-eps && d.bands.length===1){
+      return {kind:'bore',origin:d.zero,radius:d.bands[0].radius,depth:dx};
+    }
+  }
+}
 
 function wire(loop: ProfileLoop, frame: PlaneFrame, offset: number) {
   const world = (p: Vec2) => v3.add(toWorld(frame, p), v3.scale(frame.normal, offset));
@@ -224,6 +252,11 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           return { prism: prism(ref, start * sign, end * sign) };
         });
         if (!meshOps && p.op==='remove' && p.mergeAll) {
+          if(commands.length===1 && commands[0].kind==='import' && tools.length===1){
+            const prior=commands[0].cuts??[];
+            const cut=importedCut(tools[0],prior);
+            if(cut){commands[0].cuts=[...prior,cut];continue;}
+          }
           if(commands.length===1 && commands[0].kind==='geometry' && drill(commands[0],tools,i,f.name,true))continue;
           if(tools.length===1 && commands.every(c=>c.kind==='geometry'&&c.op==='new')){
             // For a default-scope pocket with multiple live bodies, every

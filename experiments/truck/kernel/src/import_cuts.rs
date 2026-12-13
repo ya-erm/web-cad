@@ -1,0 +1,430 @@
+use monstertruck_healing::SplitClosedEdgesAndFaces;
+use monstertruck_io::step::load::{Table,step_geometry::{Curve3D,Conic3D,Surface as StepSurface}};
+use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
+use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
+use monstertruck_modeling::{BoundedCurve,Cut,InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
+use serde::Deserialize;
+use monstertruck_topology::compress::{CompressedSolid,CompressedShell,CompressedEdge,CompressedFace};
+type RawPacked=CompressedSolid<Point3,Curve3D,StepSurface>;
+type Packed=CompressedSolid<Point3,Curve,Surface>;
+type ErrBox=Box<dyn std::error::Error>;
+
+fn load_raw(source:&str)->Result<RawPacked,ErrBox>{
+    let table=Table::from_step(source)?;
+    if table.manifold_solid_brep.len()!=1 {return Err("CSG probe requires one solid".into());}
+    Ok(table.to_compressed_solid(table.manifold_solid_brep.values().next().ok_or("no source")?)?)
+}
+
+fn heal_raw(mut native:RawPacked)->Result<Solid,ErrBox>{
+    if monstertruck_topology::Solid::extract(native.clone()).is_err() {
+        native.split_closed_edges_and_faces(0.0001);
+    }
+    let native=monstertruck_topology::Solid::extract(native)?;
+    let shells=native.boundaries().iter().map(|shell| shell.try_mapped(
+        |p|Some(*p),
+        |c|Curve::try_from(c).ok(),
+        |s|Surface::try_from(s).ok(),
+    ).ok_or("Could not map exact surfaces")).collect::<Result<Vec<_>,_>>()?;
+    Ok(Solid::try_new(shells)?)
+}
+
+// Exact narrow case: all material in the cutting slab has an invariant XY section.
+// Pull its existing cap faces down; their inner loops and edge incidence survive.
+type ConicBoxes=Vec<Vec<Option<[Point3;8]>>>;
+
+fn raw_model(shape:RawPacked)->Result<(Packed,ConicBoxes),ErrBox>{
+    let conics=shape.boundaries.iter().map(|s|s.edges.iter().map(|e|conic_box(&e.curve)).collect()).collect();
+    let boundaries=shape.boundaries.into_iter().map(|s|{
+        let edges=s.edges.into_iter().map(|e|Ok::<_,ErrBox>(CompressedEdge {
+            vertices:e.vertices,curve:Curve::try_from(&e.curve).map_err(|e|format!("STEP curve: {e}"))?,
+        })).collect::<Result<Vec<_>,_>>()?;
+        let faces=s.faces.into_iter().map(|f|Ok::<_,ErrBox>(CompressedFace {
+            boundaries:f.boundaries, orientation:f.orientation,
+            surface:Surface::try_from(&f.surface).map_err(|e|format!("STEP surface: {e}"))?,
+        })).collect::<Result<Vec<_>,_>>()?;
+        Ok::<_,ErrBox>(CompressedShell {vertices:s.vertices,edges,faces,
+            vertex_stable_ids:s.vertex_stable_ids,edge_stable_ids:s.edge_stable_ids,face_stable_ids:s.face_stable_ids})
+    }).collect::<Result<Vec<_>,_>>()?;
+    Ok((CompressedSolid{boundaries,id_allocator:shape.id_allocator,attributes:shape.attributes},conics))
+}
+
+fn rational_hull(curve:&Curve,points:&mut Vec<Point3>,depth:u8)->Option<()> {
+    let before=points.len();
+    if monstertruck_modeling::bounding::push_curve_hull(curve,points).is_some() {return Some(());}
+    points.truncate(before);
+    if depth==0 || !matches!(curve,Curve::NurbsCurve(_)) {return None;}
+    let (a,b)=curve.range_tuple();
+    if !a.is_finite() || !b.is_finite() || b-a<1e-10 {return None;}
+    let mut head=curve.clone();
+    let tail=head.cut(a+(b-a)*0.5);
+    rational_hull(&head,points,depth-1)?;
+    rational_hull(&tail,points,depth-1)
+}
+
+// Full analytic ellipse bound, conservative for every trimmed sub-arc.
+// Affine image of cos(t), sin(t) along unit X and Y.
+fn conic_box(curve:&Curve3D)->Option<[Point3;8]> {
+    let c=match curve {
+        Curve3D::SurfaceCurve(c)=>c.leader(),
+        c=>c,
+    };
+    let Curve3D::Conic(Conic3D::Ellipse(e))=c else{return None;};
+    let m=e.transform();
+    let center=m.transform_point(Point3::new(0.,0.,0.));
+    let a=m.transform_vector(Vector3::unit_x());
+    let b=m.transform_vector(Vector3::unit_y());
+    let d=Vector3::new(a.x.hypot(b.x),a.y.hypot(b.y),a.z.hypot(b.z));
+    Some(std::array::from_fn(|i| center+Vector3::new(
+        if i&1==0 {-d.x} else {d.x}, if i&2==0 {-d.y} else {d.y}, if i&4==0 {-d.z} else {d.z},
+    )))
+}
+
+fn shorten_packed_tops(mut shape:Packed,conics:&[Vec<Option<[Point3;8]>>],mut raw:Option<RawPacked>,low:Point3,high:Point3)->Result<Solid,ErrBox>{
+    let eps=1e-7;
+    let top=shape.boundaries.iter().flat_map(|s|s.vertices.iter())
+        .map(|p|p.z).fold(f64::NEG_INFINITY,f64::max);
+    if !top.is_finite() || low.z+eps>=top || high.z<=top+eps {
+        return Err("Tool does not pass through the top of the prismatic slab".into());
+    }
+    let mut caps=0;
+    let tr=Matrix4::from_translation(Vector3::new(0.,0.,low.z-top));
+    for (shell_index,shell) in shape.boundaries.iter_mut().enumerate() {
+        let mut hulls=Vec::with_capacity(shell.edges.len());
+        let on_top=|z:f64|(z-top).abs()<=eps;
+        for (index,edge) in shell.edges.iter().enumerate() {
+            let mut points=Vec::new();
+            // Bound the explicit STEP 3-D carrier. Preserve its attached
+            // trims on unchanged and translated cap edges.
+            let carrier=match &edge.curve {
+                Curve::IntersectionCurve(c)=>c.leader().as_ref(),
+                c=>c,
+            };
+            let hull=match carrier {
+                Curve::Line(_) => {
+                    points.extend([shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]]);
+                    Some(())
+                }
+                c => rational_hull(c,&mut points,8).or_else(||{
+                    // Closed OC STEP circles can have nonpositive homogeneous
+                    // weights in the imported modeling representation.
+                    points.clear();
+                    points.extend_from_slice(conics.get(shell_index)?.get(index)?.as_ref()?);
+                    Some(())
+                }),
+            };
+            hull.ok_or_else(||format!("Cannot bound edge {index} ({})",curve_kind(carrier)))?;
+            if points.is_empty() || points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()) {
+                return Err("Invalid edge bound".into());
+            }
+            let (start,end)=(shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]);
+            match (on_top(start.z),on_top(end.z)) {
+                (true,true) if points.iter().all(|p|on_top(p.z))=> (),
+                (false,false) if points.iter().all(|p|p.z<low.z-eps)=> (),
+                (true,false)|(false,true) if matches!(carrier,Curve::Line(_)) &&
+                      (start.x-end.x).abs()<eps && (start.y-end.y).abs()<eps &&
+                      start.z.min(end.z)<low.z-eps=> (),
+                _=> return Err(format!(
+                    "Uncertified slab edge {index} {} {:?}->{:?}, hull z {:?}",
+                    curve_kind(carrier),start,end,points.iter().map(|p|p.z).collect::<Vec<_>>()
+                ).into()),
+            }
+            hulls.push(points);
+        }
+        for (face_index,face) in shell.faces.iter_mut().enumerate() {
+            let ids=face.boundaries.iter().flatten().map(|e|e.index).collect::<Vec<_>>();
+            let points=ids.iter().flat_map(|&i|hulls[i].iter()).copied().collect::<Vec<_>>();
+            let is_top=points.iter().all(|p|on_top(p.z));
+            let has_top=points.iter().any(|p|on_top(p.z));
+            let planar=matches!(face.surface,Surface::Plane(_));
+            let vertical=if planar {
+                face.surface.normal(0.0,0.0).z.abs()<eps
+            } else if let Surface::RevolutionSurface(p)=&face.surface {
+                let axis=p.transform().transform_vector(p.entity().axis()).normalize();
+                let line=p.entity().entity_curve();
+                matches!(line,Curve::Line(Line(a,b)) if ((*b-*a).normalize().cross(p.entity().axis())).magnitude()<eps)
+                    && axis.cross(Vector3::unit_z()).magnitude()<eps
+            } else {false};
+            if is_top {
+                if !planar || face.surface.normal(0.0,0.0).z.abs()<1.-eps {return Err("Non-planar top".into());}
+                face.surface.transform_by(tr);
+                if let Some(raw)=&mut raw {raw.boundaries[shell_index].faces[face_index].surface.transform_by(tr);}
+                caps+=1;
+            } else if has_top {
+                if !vertical {return Err("Slab has non-prismatic walls".into());}
+            } else {
+                let upper=monstertruck_modeling::bounding::certified_surface_bounding_box(&face.surface,Some(&points))
+                    .ok_or("Cannot bound a face below the cut")?.max().z;
+                if upper>=low.z-eps {return Err(format!("A lower face may reach the cutoff slab: z={upper}").into());}
+            }
+            if has_top && points.iter().filter(|p|on_top(p.z)).any(|p| p.x<=low.x+eps || p.x>=high.x-eps || p.y<=low.y+eps || p.y>=high.y-eps) {
+                return Err("Finite tool does not contain the complete slab footprint".into());
+            }
+        }
+        for (edge_index,edge) in shell.edges.iter_mut().enumerate() {
+            let (mut a,mut b)=(shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]);
+            match (on_top(a.z),on_top(b.z)) {
+                (true,true)=>{
+                    edge.curve.transform_by(tr);
+                    if let Some(raw)=&mut raw {raw.boundaries[shell_index].edges[edge_index].curve.transform_by(tr);}
+                },
+                (x,y) if x||y=>{
+                    if x {a.z=low.z;} if y {b.z=low.z;}
+                    edge.curve=Curve::Line(Line(a,b));
+                    if let Some(raw)=&mut raw {raw.boundaries[shell_index].edges[edge_index].curve=Curve3D::Line(Line(a,b));}
+                },
+                _=>(),
+            }
+        }
+        for p in &mut shell.vertices {if on_top(p.z) {p.z=low.z;}}
+        if let Some(raw)=&mut raw {raw.boundaries[shell_index].vertices.clone_from(&shell.vertices);}
+    }
+    if caps==0 {return Err("No planar caps in the prismatic region".into());}
+    let result=if let Some(raw)=raw {heal_raw(raw)?} else {
+        match Solid::extract(shape.clone()) {
+            Ok(model)=>model,
+            Err(_)=>{
+                shape.split_closed_edges_and_faces(0.0001);
+                Solid::extract(shape)?
+            }
+        }
+    };
+    Ok(result)
+}
+
+fn curve_kind(curve:&Curve)->&'static str {
+    match curve {
+        Curve::Line(_)=>"line",
+        Curve::BsplineCurve(_)=>"spline",
+        Curve::NurbsCurve(_)=>"nurbs",
+        Curve::IntersectionCurve(_)=>"intersection",
+        Curve::ParameterCurve(_)=>"parameter",
+    }
+}
+
+// A certified circular through-hole in one flat wall. CSG outside
+// the explicitly supported topology is rejected.
+fn join_bore_walls(solid:&Solid,o:Point3,r:f64,x0:f64,x1:f64)->Result<Solid,ErrBox>{
+    let mut source=solid.compress();
+    if source.boundaries.len()!=1 {return Err("Expected one exterior shell".into());}
+    let mut liner=builder::extrude::<_,Solid>(
+        &builder::try_attach_plane::<Curve,Surface>(vec![
+            primitive::circle(Point3::new(x0,o.y+r,o.z),Point3::new(x0,o.y,o.z),Vector3::unit_x(),4)
+        ])?,
+        Vector3::new(x1-x0,0.,0.),
+    ).compress();
+    let tube=liner.boundaries.pop().ok_or("Tube missing")?;
+    let target=&mut source.boundaries[0];
+    let vrt_offset=target.vertices.len();
+    let edge_offset=target.edges.len();
+    let eps=1e-7;
+    let mut ends=[false;2];
+    for mut face in tube.faces {
+        let mut sides=[true;2];
+        for wire in &mut face.boundaries {
+            for e in wire {
+                let (a,b)=tube.edges[e.index].vertices;
+                for (j,x) in [x0,x1].into_iter().enumerate() {
+                    sides[j]&=(tube.vertices[a].x-x).abs()<eps && (tube.vertices[b].x-x).abs()<eps;
+                }
+                e.index+=edge_offset;
+            }
+        }
+        face.orientation=!face.orientation; // use inward-facing cylinder walls
+        if let Some(side)=sides.iter().position(|v|*v) {
+            let x=[x0,x1][side];
+            let matches=find_wall_faces(target,o,r,x,eps);
+            if matches.len()!=1 || ends[side] || face.boundaries.len()!=1 {
+                return Err(format!("Could not isolate a single supported wall face at x={x}").into());
+            }
+            ends[side]=true;
+            let t=&mut target.faces[matches[0]];
+            let mut ring=face.boundaries.pop().ok_or("Tube end has no ring")?;
+            if t.orientation!=face.orientation {
+                ring.reverse();
+                for edge in &mut ring {edge.orientation=!edge.orientation;}
+            }
+            t.boundaries.push(ring);
+        } else {
+            target.faces.push(face);
+        }
+    }
+    if ends!=[true,true] {return Err("Tube does not have both planar ends".into());}
+    target.vertices.extend(tube.vertices);
+    target.edges.extend(tube.edges.into_iter().map(|mut e|{
+        e.vertices.0+=vrt_offset;e.vertices.1+=vrt_offset;e
+    }));
+    // Topology is reconstructed with shared edges, unique closed wires and
+    // consistent outward orientation. Keep metadata from the caller separate
+    // for this standalone diagnostic.
+    target.vertex_stable_ids=None;target.edge_stable_ids=None;target.face_stable_ids=None;
+    Ok(Solid::extract(source)?)
+}
+
+fn carrier(curve:&Curve)->&Curve {
+    match curve {Curve::IntersectionCurve(c)=>c.leader().as_ref(),c=>c}
+}
+
+fn edge_hull(shell:&CompressedShell<Point3,Curve,Surface>, index:usize)->Option<Vec<Point3>> {
+    let e=&shell.edges[index];
+    let mut points=vec![];
+    match carrier(&e.curve) {
+        Curve::Line(_)=>points.extend([shell.vertices[e.vertices.0],shell.vertices[e.vertices.1]]),
+        c=>rational_hull(c,&mut points,8)?,
+    }
+    (!points.is_empty() && points.iter().all(|p|p.x.is_finite()&&p.y.is_finite()&&p.z.is_finite())).then_some(points)
+}
+
+fn inside_wall(shell:&CompressedShell<Point3,Curve,Surface>,f:&CompressedFace<Surface>,o:Point3,r:f64,eps:f64)->bool {
+    let mut parity=false;
+    for wire in &f.boundaries {
+        for edge in wire {
+            let Some(hull)=edge_hull(shell,edge.index) else{return false;};
+            let bb:BoundingBox<Point3>=hull.into_iter().collect();
+            if bb.min().y<=o.y+r+eps && bb.max().y>=o.y-r-eps && bb.min().z<=o.z+r+eps && bb.max().z>=o.z-r-eps {return false;}
+            // The original edge and its chord lie in the same bounded convex
+            // region disjoint from the disk. Chord substitution preserves
+            // winding at the disk center, including holes in the face.
+            let (a,b)=shell.edges[edge.index].vertices;
+            let (a,b)=(shell.vertices[a],shell.vertices[b]);
+            if (a.z>o.z)!=(b.z>o.z)
+                && o.y<a.y+(b.y-a.y)*(o.z-a.z)/(b.z-a.z) {parity=!parity;}
+        }
+    }
+    parity
+}
+
+fn wall_x(shell:&CompressedShell<Point3,Curve,Surface>,f:&CompressedFace<Surface>,eps:f64)->Option<(f64,f64)> {
+    if !matches!(f.surface,Surface::Plane(_)) {return None;}
+    let normal=f.surface.normal(0.,0.).x * if f.orientation {1.} else {-1.};
+    if normal.abs()<1.-eps {return None;}
+    let edge=shell.edges.get(f.boundaries.first()?.first()?.index)?;
+    Some((shell.vertices[edge.vertices.0].x,normal))
+}
+
+fn find_wall_faces(shell:&CompressedShell<Point3,Curve,Surface>,o:Point3,r:f64,x:f64,eps:f64)->Vec<usize> {
+    shell.faces.iter().enumerate().filter_map(|(i,f)|{
+        let (plane,_)=wall_x(shell,f,eps)?;
+        ((x-plane).abs()<eps && inside_wall(shell,f,o,r,eps)).then_some(i)
+    }).collect()
+}
+
+fn drill(solid:&Solid,o:Point3,r:f64,depth:f64)->Result<Solid,ErrBox>{
+    use monstertruck_modeling::bounding::certified_surface_bounding_box;
+    let model=solid.compress();
+    if model.boundaries.len()!=1 {return Err("Bore requires one exterior shell".into());}
+    let shell=&model.boundaries[0];
+    let eps=1e-7;
+    let mut hits=vec![];
+    for f in &shell.faces {
+        let hull=f.boundaries.iter().flatten().map(|e|edge_hull(shell,e.index)).collect::<Option<Vec<_>>>()
+            .ok_or("Cannot certify bore footprint against a boundary edge")?;
+        let hull=hull.into_iter().flatten().collect::<Vec<_>>();
+        let b=certified_surface_bounding_box(&f.surface,Some(&hull)).ok_or("Cannot certify bore footprint against a face")?;
+        let a=b.min();let b=b.max();
+        if b.x<o.x-eps || a.x>o.x+depth+eps || b.y<o.y-r-eps || a.y>o.y+r+eps || b.z<o.z-r-eps || a.z>o.z+r+eps {continue;}
+        let (x,normal)=wall_x(shell,f,eps).ok_or("Bore may meet a nonparallel face")?;
+        if x<=o.x+eps || x>=o.x+depth-eps || !inside_wall(shell,f,o,r,eps) {
+            return Err("Bore is not isolated inside two flat wall faces".into());
+        }
+        hits.push((x,normal));
+    }
+    hits.sort_by(|a,b|a.0.total_cmp(&b.0));
+    if hits.len()!=2 || hits[0].1>=0. || hits[1].1<=0. {
+        return Err("Bore does not enter and leave one flat wall".into());
+    }
+    join_bore_walls(solid,o,r,hits[0].0,hits[1].0)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag="kind",rename_all="snake_case")]
+pub(super) enum CutOp {
+    Trim { min:[f64;3], max:[f64;3] },
+    Bore { origin:[f64;3], radius:f64, depth:f64 },
+}
+
+fn checked(q:[f64;3])->Result<Point3,ErrBox>{
+    if !q.iter().all(|x|x.is_finite()&&x.abs()<1e6) {return Err("Invalid tool point".into());}
+    Ok(Point3::new(q[0],q[1],q[2]))
+}
+
+pub(super) fn build(step:&str, ops:&[CutOp])->Result<Solid,ErrBox>{
+    if step.len()>5_000_000 || ops.is_empty() || ops.len()>2 {return Err("Unsupported STEP or edit count".into());}
+    let upper:String=step.chars().filter(|c|!c.is_ascii_whitespace()).collect::<String>().to_ascii_uppercase();
+    if !upper.starts_with("ISO-10303-21;") || !upper.contains("SI_UNIT(.MILLI.,.METRE.)")
+        || upper.matches(",.METRE.)").count()!=upper.matches("SI_UNIT(.MILLI.,.METRE.)").count()
+        || ["ITEM_DEFINED_TRANSFORMATION(", "MAPPED_ITEM(", "OPEN_SHELL(", "FACETED_BREP(",
+            "BREP_WITH_VOIDS(", "SHELL_BASED_SURFACE_MODEL("].iter().any(|k|upper.contains(k)) {
+        return Err("Imported cuts require one unplaced millimetre STEP solid".into());
+    }
+    let raw=load_raw(step)?;
+    let (profile,conics)=raw_model(raw.clone())?;
+    let CutOp::Trim{min,max}=ops[0] else{return Err("Expected axial top trim as first operation".into());};
+    let lo=checked(min)?;let hi=checked(max)?;
+    if !(lo.x<hi.x && lo.y<hi.y && lo.z<hi.z) {return Err("Invalid trim extents".into());}
+    let solid=shorten_packed_tops(profile,&conics,Some(raw),lo,hi)?;
+    if let Some(op)=ops.get(1) {
+        let CutOp::Bore{origin,radius,depth}=*op else{return Err("Expected circular bore as second operation".into());};
+        if !radius.is_finite()||!depth.is_finite()||radius<=0.||radius>=1e6||depth<=0.||depth>=1e6 {
+            return Err("Invalid bore dimensions".into());
+        }
+        drill(&solid,checked(origin)?,radius,depth)
+    } else {Ok(solid)}
+}
+
+pub(super) fn display(solid:&Solid)->Result<Vec<f32>,String>{
+    let m=solid.robust_triangulation(0.004);
+    if m.boundaries().iter().flatten().any(|f|f.surface().is_none()){
+        return Err("Could not tessellate every edited B-Rep face".into());
+    }
+    let p=m.to_polygon();
+    let mut out=vec![];
+    for t in p.faces().triangle_iter(){
+        if out.len()>16_777_207{return Err("Edited STEP mesh exceeds limits".into());}
+        for v in t {
+            let q=p.positions()[v.pos];
+            if [q.x,q.y,q.z].iter().any(|x|!x.is_finite()||x.abs()>1e9){return Err("Nonfinite edited STEP vertex".into());}
+            out.extend([q.x as f32,q.y as f32,q.z as f32]);
+        }
+    }
+    if out.is_empty(){return Err("Empty edited STEP mesh".into());}
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn volume(s:&Solid)->f64{
+        let p=s.robust_triangulation(0.002).to_polygon();
+        p.faces().triangle_iter().map(|t|{
+            let [a,b,c]=t.map(|v|p.positions()[v.pos]);
+            (a.x*(b.y*c.z-b.z*c.y)+a.y*(b.z*c.x-b.x*c.z)+a.z*(b.x*c.y-b.y*c.x))/6.
+        }).sum::<f64>().abs()
+    }
+
+    #[test]
+    fn drills_through_one_wall_and_keeps_exact_shell(){
+        let bounds:BoundingBox<Point3>=[Point3::new(0.,0.,0.),Point3::new(3.,20.,14.)].into_iter().collect();
+        let wall:Solid=primitive::cuboid(bounds);
+        let center=Point3::new(-1.,9.,6.);
+        let bored=drill(&wall,center,2.,5.).unwrap();
+        assert_eq!(bored.boundaries().len(),1);
+        assert!((volume(&bored)-(840.-12.*std::f64::consts::PI)).abs()<0.08);
+        assert!(drill(&wall,center,2.,2.).is_err());
+        assert!(drill(&wall,Point3::new(-1.,0.5,6.),2.,5.).is_err());
+    }
+
+    #[test]
+    fn trim_keeps_two_cap_faces_and_rejects_partial_cutter(){
+        let profile=[(0.,0.),(30.,0.),(30.,4.),(28.,4.),(28.,25.),(21.,25.),
+            (21.,4.),(7.,4.),(7.,25.),(2.,25.),(2.,4.),(0.,4.)];
+        let v=profile.map(|(x,z)|builder::vertex(Point3::new(x,2.,z)));
+        let ring:monstertruck_modeling::Wire=(0..v.len())
+            .map(|i|builder::line(&v[v.len()-1-i],&v[(2*v.len()-2-i)%v.len()])).collect();
+        let face:monstertruck_modeling::Face=builder::try_attach_plane(vec![ring]).unwrap();
+        let fork:Solid=builder::extrude(&face,Vector3::new(0.,8.,0.));
+        let a=Point3::new(-1.,1.,19.6);
+        let trimmed=shorten_packed_tops(fork.compress(),&[],None,a,Point3::new(31.,11.,26.)).unwrap();
+        assert!((volume(&trimmed)-2457.6).abs()<0.02);
+        assert!(shorten_packed_tops(fork.compress(),&[],None,a,Point3::new(20.,11.,26.)).is_err());
+    }
+}

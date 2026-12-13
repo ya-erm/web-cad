@@ -22,6 +22,26 @@ mod planar_step;
 mod step_occurrences;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
+#[cfg(feature = "step-import")]
+mod import_cuts;
+
+// All edits occur on exact model surfaces; only the final display is tessellated.
+#[wasm_bindgen]
+pub fn display_import_cuts(step:&str, ops:&str)->Result<Box<[f32]>,JsValue>{
+    #[cfg(feature = "step-import")]
+    {
+        let commands=serde_json::from_str::<Vec<import_cuts::CutOp>>(ops)
+            .map_err(|e|JsValue::from_str(&e.to_string()))?;
+        let solid=import_cuts::build(step,&commands).map_err(|e|JsValue::from_str(&e.to_string()))?;
+        return import_cuts::display(&solid).map(Vec::into_boxed_slice).map_err(|e|JsValue::from_str(&e));
+    }
+    #[cfg(not(feature = "step-import"))]
+    {
+        let _=(step,ops);
+        Err(JsValue::from_str("STEP input is not included in this build"))
+    }
+}
+
 
 
 #[derive(Clone, Deserialize)]

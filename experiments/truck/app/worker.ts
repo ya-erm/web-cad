@@ -1,5 +1,5 @@
 import { directStepBodyOrder } from './stepBodyOrder';
-import init, { BrepModel, build_prism } from './wasm/truck.js';
+import init, { BrepModel, build_prism, display_import_cuts } from './wasm/truck.js';
 import createManifold, { type Manifold } from 'manifold-3d';
 import manifoldUrl from 'manifold-3d/manifold.wasm?url';
 import { combine, fromTriangleSoup, revolveMesh, toTriangleSoup } from './meshOps';
@@ -11,7 +11,19 @@ void ready.then(() => self.postMessage({ ready: true }), (error) => self.postMes
 
 let brep: BrepModel | undefined;
 function freeBrep() { const old=brep; brep=undefined; old?.free(); }
+function decodeStep(data:string){
+  const decoded=atob(data);
+  const bytes=new Uint8Array(decoded.length);
+  for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
 function build(commands: Command[], trimmed = false) {
+  const edited=commands.find(c=>c.kind==='import' && c.cuts?.length);
+  if(edited?.kind==='import'){
+    if(commands.length!==1)throw Error('Точная обработка STEP требует ровно одного тела');
+    const mesh=display_import_cuts(decodeStep(edited.data),JSON.stringify(edited.cuts));
+    return {parts:[mesh],groups:[{id:edited.id+'.0',count:1}]};
+  }
   const groups: { id: string; count: number }[] = [];
   const prisms = commands.flatMap(c => {
     if (c.kind === 'import' || c.kind === 'composite') return [];
@@ -23,12 +35,7 @@ function build(commands: Command[], trimmed = false) {
     });
   });
   brep = new BrepModel(JSON.stringify(prisms));
-  const stepCommands = commands.filter(c => c.kind === 'import').map(c => {
-    const decoded = atob(c.data);
-    const bytes = new Uint8Array(decoded.length);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
-    return { c, step: new TextDecoder().decode(bytes) };
-  });
+  const stepCommands = commands.filter(c => c.kind === 'import').map(c => ({c,step:decodeStep(c.data)}));
   const exactTrims = trimmed || stepCommands.some(({step})=>/\bITEM_DEFINED_TRANSFORMATION\s*\(/i.test(step));
   for (const {c,step} of stepCommands) {
     try {
