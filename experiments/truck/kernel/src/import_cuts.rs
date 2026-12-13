@@ -121,8 +121,48 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     }
     // Inspect remaining true topological repeats after the crate's supported
     // seam pass. Don't move or weld those vertices to get a mesh.
+    #[cfg(test)]
+    let snapshot=|stage:&str, shape:&monstertruck_topology::compress::CompressedTrimmedSolid<
+        Point3,Curve3D,StepSurface,monstertruck_io::step::load::step_geometry::StepParameterCurve
+    >| {
+        if std::env::var_os("WEBCAD_LOCAL_STEP_DIAGNOSTIC").is_none(){return;}
+        for shell in &shape.boundaries {
+            let mut repeat_wires=0;
+            let mut discontinuous=0;
+            let mut incidences=vec![(0u32,0i32);shell.edges.len()];
+            for face in &shell.faces {
+                for wire in &face.boundaries {
+                    let mut starts=std::collections::HashSet::new();
+                    let mut prior=None;
+                    let mut first=None;
+                    let mut repeats=false;
+                    for edge in wire {
+                        let (a,b)=shell.edges[edge.index].vertices;
+                        let (a,b)=if edge.orientation{(a,b)}else{(b,a)};
+                        if let Some(p)=prior{if p!=a{discontinuous+=1;}}
+                        first.get_or_insert(a);prior=Some(b);
+                        if !starts.insert(a){repeats=true;}
+                        let uses=&mut incidences[edge.index];
+                        uses.0+=1;
+                        uses.1+=if edge.orientation==face.orientation{1}else{-1};
+                    }
+                    if first!=prior{discontinuous+=1;}
+                    if repeats{repeat_wires+=1;}
+                }
+            }
+            eprintln!("{stage}: faces={} edges={} vertices={} repeat_wires={repeat_wires} discontinuities={discontinuous} nonpaired_edges={}",
+                shell.faces.len(),shell.edges.len(),shell.vertices.len(),
+                incidences.iter().filter(|(count,balance)|*count!=2||*balance!=0).count());
+        }
+    };
+    #[cfg(test)]
+    snapshot("Raw trim import",&detail);
     let seam_count=detail.boundaries.iter_mut().map(unbridge_cylinders_with_holes).sum::<usize>();
+    #[cfg(test)]
+    snapshot("After unbridging",&detail);
     detail.split_closed_edges_and_faces(0.0001);
+    #[cfg(test)]
+    snapshot("After split",&detail);
     let mut residual=Vec::new();
     let mut remaining=0usize;
     for (si,shell) in detail.boundaries.iter().enumerate(){
@@ -539,6 +579,16 @@ pub(super) fn display(solid:&Solid)->Result<Vec<f32>,String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "operator-supplied local STEP diagnostic; no fixture required by CI"]
+    fn inspect_local_trimmed_step() {
+        let path=std::env::var_os("WEBCAD_LOCAL_STEP_DIAGNOSTIC").expect("supply a local STEP fixture");
+        let text=std::fs::read_to_string(path).expect("read local STEP");
+        match heal_trimmed_step(&text) {
+            Ok(shape)=>eprintln!("Topology extraction succeeded: {} shells",shape.boundaries().len()),
+            Err(e)=>eprintln!("Topology extraction refused: {e}"),
+        }
+    }
     fn volume(s:&Solid)->f64{
         let p=s.robust_triangulation(0.002).to_polygon();
         p.faces().triangle_iter().map(|t|{

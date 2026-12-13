@@ -40,3 +40,14 @@ jobs:
             experiments/truck/kernel/Cargo.lock
           retention-days: 2
       - run: cargo test --locked --features step-import --manifest-path experiments/truck/kernel/Cargo.toml --lib
+      - name: Package native trim diagnostic (no model data)
+        run: |
+          mkdir -p /tmp/truck-native-diagnostic
+          cargo test --locked --features step-import --manifest-path experiments/truck/kernel/Cargo.toml --lib --no-run --message-format=json > /tmp/truck-test-build.jsonl
+          jq -er 'select(.reason == "compiler-artifact" and .profile.test == true and .target.name == "webcad_truck_experiment" and .executable != null) | .executable' /tmp/truck-test-build.jsonl | xargs -r -I '{}' cp '{}' /tmp/truck-native-diagnostic/trim-diagnostic
+          test -x /tmp/truck-native-diagnostic/trim-diagnostic
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truck-native-diagnostic
+          path: /tmp/truck-native-diagnostic/trim-diagnostic
+          retention-days: 2
