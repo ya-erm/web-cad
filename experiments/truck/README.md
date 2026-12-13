@@ -5,6 +5,23 @@ storage, cloud sync, Service Worker and GitHub Pages workflow are unchanged.
 Open a copy exported from WebCAD as `.webcad` or `.webcad.json`, choose a Part
 Studio, and compare. The lab does not upload, store or resave the file.
 
+## Full reference viewer and render timing
+The tab picker includes every Part Studio and assembly in the archive. **Полная
+модель · OpenCascade** uses the regular WebCAD feature builder and its assembly
+solver, including nested placement, configuration variants and visibility.
+Assemblies are identified as OpenCascade reference results, never as Truck
+builds. Missing parts, feature failures and unsolved mates are shown. The file
+and measured results stay in memory and are not uploaded or saved.
+
+**Замерить все вкладки** visits each model tab in the archive. It reports
+geometry preparation, first completed WebGL frame (includes geometry buffer
+setup/upload), median of three warm frames, and visible assembly leaves.
+A series keeps its source cache, so assembly preparation can reuse the Part
+Studio meshes. These are measurements on this browser/device, not time to
+presentation on a physical display. The side-by-side Studio comparison has
+separate frame times on both sides; the existing common-prefix limitations
+still apply.
+
 ## Exact surfaces and STEP
 In **Truck B-Rep**, the worker retains the Rust solid with its boundary faces,
 edges, and curve/surface definitions. The canvas receives only a derived mesh.

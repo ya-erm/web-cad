@@ -1,12 +1,13 @@
 import { unzipSync } from 'fflate';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { decodeProject } from '../../../src/core/projectFile';
-import type { PartStudioTab } from '../../../src/core/types';
+import { decodeProject, readProject } from '../../../src/core/projectFile';
+import type { PartStudioTab, ProjectVersion } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
 import type { PartMesh } from '../../../src/kernel/protocol';
 import { demo, prepare, timeline, type Command } from './model';
 import { sectionLoops } from './section';
+import { modelTabs, Reference, type ModelTab, type ReferenceResult } from './reference';
 import './style.css';
 
 const lab = document.querySelector<HTMLElement>('#lab')!;
@@ -14,19 +15,22 @@ const lab = document.querySelector<HTMLElement>('#lab')!;
 // in an accept list alongside known types. Validate the file after selection.
 lab.innerHTML = `
 <header><p class="eyebrow">WEBCAD / ЭКСПЕРИМЕНТ</p><h1>Truck vs OpenCascade</h1>
-<p>Сравнение двух ядер на одном Part Studio. Файлы читаются только в этом браузере и никуда не отправляются.</p></header>
+<p>Просмотр деталей и сборок и сравнение геометрических движков. Файлы читаются только в этом браузере и никуда не отправляются.</p></header>
 <section class="controls"><label>Файл WebCAD (.webcad или .webcad.json)<input id="file" type="file"></label>
-<label>Part Studio<select id="studio"></select></label>
+<label>Деталь или сборка<select id="studio"></select></label>
 <label id="demo-mode">Пример<select id="sample"><option value="box">Блок</option><option value="hole">Пластина с круглым отверстием</option></select></label>
 <label id="demo-depth">Глубина, мм<input id="depth" type="number" min="0.1" max="10000" step="1" value="12"></label>
-<label>Операции над телами<select id="mode"><option value="brep">Truck B-Rep</option><option value="mesh">Truck + Manifold (по сетке)</option></select></label>
-<button id="run">Сравнить</button><button id="reset" class="secondary">Вернуть пример</button></section>
+<label>Режим<select id="mode"><option value="ref">Полная модель · OpenCascade</option><option value="brep" selected>Truck B-Rep</option><option value="mesh">Truck + Manifold (по сетке)</option></select></label>
+<button id="run">Сравнить</button><button id="survey" class="secondary" hidden>Замерить все вкладки</button><button id="stop-survey" class="secondary" hidden>Остановить</button><button id="reset" class="secondary">Вернуть пример</button></section>
 <p id="status" role="status" aria-live="polite"></p><p><a id="save-step" hidden download>Скачать STEP из Truck</a></p><ul id="issues"></ul>
+<details id="survey-results" hidden><summary>Замеры вкладок</summary><div class="bench-scroll"><table><thead><tr>
+<th scope="col">Вкладка</th><th scope="col">Геометрия</th><th scope="col">Первый кадр</th><th scope="col">Тёплый кадр</th><th scope="col">Результат</th><th scope="col">Truck B-Rep</th>
+</tr></thead><tbody id="survey-rows"></tbody></table></div><p>Первые три колонки времени относятся к OpenCascade. Замер на текущем устройстве. Сборки OpenCascade используют уже подготовленные детали из этой серии. В колонке Truck время есть только там, где он сам построил всю вкладку.</p></details>
 <div class="grid">
  <section><h2>OpenCascade <small>C++ / WASM</small></h2><div id="oc-canvas" class="canvas"></div><pre id="oc-stats"></pre></section>
  <section><h2>Truck <small>Rust / WASM</small></h2><div id="truck-canvas" class="canvas"></div><pre id="truck-stats"></pre></section>
 </div>
-<footer>Габариты и объём не подтверждают совпадение отверстий, кромок и топологии. Замер: медиана 3 пересборок без кэша после прогрева. Не включает загрузку WASM и отрисовку. Время включает подготовку эскизов и сетку; набор выходных данных и алгоритмы сетки у ядер различаются. Это не прогноз скорости всей программы.</footer>`;
+<footer>Геометрия и отрисовка измеряются отдельно. Первый кадр включает подготовку мешей в WebGL, загрузку буферов и ожидание завершения команд отрисовки. Тёплый кадр: медиана трёх повторных кадров. Эти замеры не измеряют появление картинки на дисплее. В режиме сравнения геометрия измеряется без загрузки WASM и кэша, медиана трёх прогретых пересборок; проверки формы не гарантируют совпадение всей топологии.</footer>`;
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const file = byId<HTMLInputElement>('file'), select = byId<HTMLSelectElement>('studio');
@@ -34,36 +38,48 @@ const depth = byId<HTMLInputElement>('depth'), sample = byId<HTMLSelectElement>(
 const mode = byId<HTMLSelectElement>('mode');
 const run = byId<HTMLButtonElement>('run'), reset = byId<HTMLButtonElement>('reset');
 const status = byId('status'), issues = byId('issues');
+const survey = byId<HTMLButtonElement>('survey'), stopSurvey = byId<HTMLButtonElement>('stop-survey');
+const surveyResults=byId<HTMLDetailsElement>('survey-results'), surveyRows=byId('survey-rows');
+let stopping=false;
 const saveStep = byId<HTMLAnchorElement>('save-step');
 let stepUrl: string | undefined;
 const ocStats = byId('oc-stats'), truckStats = byId('truck-stats');
 let doc = demo(), isDemo = true;
-let studios: PartStudioTab[] = [];
+let tabs: ModelTab[] = [], versions: ProjectVersion[] = [];
+let reference: Reference | undefined;
+function currentTab() { return tabs.find(t=>t.id===select.value); }
+function labelRun() { run.textContent = currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
 function populate() {
-  studios = doc.tabs.filter((tab): tab is PartStudioTab => tab.type === 'partStudio');
-  select.replaceChildren(...studios.map((s) => new Option(s.name, s.id)));
-  const active = doc.tabs.find((tab) => tab.id === doc.activeTab);
-  if (active?.type === 'partStudio') select.value = active.id;
-  else {
-    // An assembly often lists imported catalog parts first. Prefer a studio
-    // with editable geometry so the initial selection can be compared.
-    const firstSketch = studios.find((studio) =>
-      timeline(studio).find((f) => !f.suppressed && f.type !== 'variable')?.type === 'sketch');
-    if (firstSketch) select.value = firstSketch.id;
-  }
+  tabs = modelTabs(doc);
+  const selectables = (type:ModelTab['type'],name:string) => {
+    const g=document.createElement('optgroup');
+    g.label=name;
+    g.replaceChildren(...tabs.filter(t=>t.type===type).map(t=>new Option(t.name,t.id)));
+    return g;
+  };
+  const groups=[selectables('partStudio','Part Studio'),selectables('assembly','Сборки')];
+  select.replaceChildren(...groups.filter(g=>g.children.length));
+  select.value=tabs.some(t=>t.id===doc.activeTab)?doc.activeTab:(tabs[0]?.id??'');
   byId('demo-mode').hidden = byId('demo-depth').hidden = !isDemo;
-  run.disabled = !studios.length;
-  status.textContent = studios.length
-    ? active?.type === 'assembly'
-      ? `${doc.name}: файл открыт. Активная вкладка — сборка «${active.name}». Для сравнения движков выбери отдельную вкладку Part Studio; сборка здесь не перестраивается.`
-      : `${doc.name}: ${studios.length} Part Studio. Сборки и чертежи не сравниваются.`
-    : 'В файле нет Part Studio.';
+  run.disabled = !tabs.length;
+  survey.hidden = isDemo || !tabs.length;
+  surveyResults.hidden = true;
+  surveyRows.replaceChildren();
+  labelRun();
+  const p = tabs.filter(t=>t.type==='partStudio').length, a=tabs.length-p;
+  status.textContent = tabs.length ? `${doc.name} · Part Studio: ${p} · Сборки: ${a}.` : 'В файле нет деталей или сборок.';
+}
+function replaceProject() {
+  reference?.dispose();
+  reference=undefined;
+  populate();
 }
 function loadDemo() {
   file.value = '';
   doc = demo(`${depth.value} mm`, sample.value === 'hole');
+  versions = [];
   isDemo = true;
-  populate();
+  replaceProject();
 }
 async function openFile(selected: File) {
   if (selected.size > 50 * 1024 * 1024) throw Error('Файл больше 50 МБ; для лаборатории выбери меньшую копию.');
@@ -79,9 +95,12 @@ async function openFile(selected: File) {
   }
   const loaded = decodeProject(bytes);
   if (!loaded || !Array.isArray(loaded.tabs) || !loaded.units) throw Error('Некорректный файл WebCAD.');
-  doc = loaded;
+  const parsed=readProject(loaded,selected.name);
+  doc = parsed.doc;
+  versions = parsed.versions;
   isDemo = false;
-  populate();
+  mode.value = 'ref';
+  replaceProject();
 }
 file.onchange = async () => {
   const selected = file.files?.[0];
@@ -96,9 +115,10 @@ file.onchange = async () => {
 };
 reset.onclick = () => { clear(); loadDemo(); };
 sample.onchange = () => { clear(); loadDemo(); };
-select.onchange = mode.onchange = clear;
+select.onchange = mode.onchange = () => { clear();labelRun(); };
 
-type Mesh = { positions: Float32Array; indices?: Uint32Array; normals?: Float32Array };
+type Mesh = { positions: Float32Array; indices?: Uint32Array; normals?: Float32Array; color?: string };
+type FrameTimes={first:number;warm:number};
 function view(id: string, color: number) {
   const host = byId(id);
   try {
@@ -116,7 +136,9 @@ function view(id: string, color: number) {
     const material = new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide, roughness: 0.72 });
     host.append(renderer.domElement);
     const controls = new OrbitControls(camera, renderer.domElement);
-    const draw = () => renderer.render(scene, camera);
+    const gl=renderer.getContext();
+    let fitting=false;
+    const draw = () => { if(!fitting)renderer.render(scene, camera); };
     controls.addEventListener('change', draw);
     new ResizeObserver(() => {
       const { clientWidth: w, clientHeight: h } = host;
@@ -125,18 +147,27 @@ function view(id: string, color: number) {
       camera.updateProjectionMatrix();
       draw();
     }).observe(host);
-    return (parts: Mesh[], shared?: THREE.Box3) => {
+    const materialByColor = new Map<string,THREE.MeshStandardMaterial>();
+    return (parts: Mesh[], shared?: THREE.Box3, measure=false, preserveColor=false):FrameTimes|undefined => {
+      const t0=performance.now();
       for (const child of [...model.children]) {
         (child as THREE.Mesh).geometry.dispose();
         model.remove(child);
       }
       for (const part of parts) {
+        if (!part.positions.length)continue;
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
         if (part.indices) g.setIndex(new THREE.BufferAttribute(part.indices, 1));
         if (part.normals) g.setAttribute('normal', new THREE.BufferAttribute(part.normals, 3));
         else g.computeVertexNormals();
-        model.add(new THREE.Mesh(g, material));
+        let mat=material;
+        if(preserveColor&&part.color){
+          mat=materialByColor.get(part.color)??material.clone();
+          mat.color.set(part.color);
+          materialByColor.set(part.color,mat);
+        }
+        model.add(new THREE.Mesh(g, mat));
       }
       if (shared && !shared.isEmpty()) {
         const c = shared.getCenter(new THREE.Vector3());
@@ -146,13 +177,20 @@ function view(id: string, color: number) {
         camera.near = d / 1000;
         camera.far = d * 100;
         camera.updateProjectionMatrix();
-        controls.update();
+        fitting=true;
+        try {controls.update();} finally {fitting=false;}
       }
       draw();
+      if(!measure || !model.children.length || gl.isContextLost())return;
+      gl.finish();
+      if(gl.isContextLost() || renderer.info.render.triangles===0)return;
+      const first=performance.now()-t0, warm=[];
+      for(let i=0;i<3;i++){const t=performance.now();draw();gl.finish();warm.push(performance.now()-t);}
+      return {first,warm:median(warm)};
     };
   } catch {
     host.textContent = 'WebGL недоступен; численные результаты всё равно появятся ниже.';
-    return () => {};
+    return ():FrameTimes|undefined => undefined;
   }
 }
 const showOc = view('oc-canvas', 0x85abfb), showTruck = view('truck-canvas', 0x64dfb2);
@@ -176,8 +214,8 @@ function offerStep(step: string, studio: PartStudioTab, steps: number, total: nu
   saveStep.hidden = false;
 }
 function lock(busy: boolean) {
-  for (const el of [file, select, mode, run, reset, depth, sample]) el.disabled = busy;
-  if (!busy) run.disabled = !studios.length;
+  for (const el of [file, select, mode, run, reset, depth, sample, survey]) el.disabled = busy;
+  if (!busy) run.disabled = !tabs.length;
 }
 function note(message: string) { const li = document.createElement('li'); li.textContent = message; issues.append(li); }
 function stats(parts: Mesh[]) {
@@ -251,13 +289,142 @@ function summary(parts: Mesh[], times?: number[]) {
   if (!parts.length) return ms + 'Нет тел';
   return ms + `Тел: ${parts.length} · треугольников: ${s.tri}\nГабариты: ${s.box.getSize(new THREE.Vector3()).toArray().map((n) => fmt(n)).join(' × ')} мм\nОбъём по сетке: ≈ ${fmt(s.volume)} мм³`;
 }
+function frameText(t?:FrameTimes) {
+  return t ? `Первый кадр WebGL: ${fmt(t.first)} мс\nТёплый кадр WebGL: ${fmt(t.warm)} мс` : 'Кадр WebGL не замерен';
+}
+const ms=(n:number)=>`${fmt(n)} мс`;
+const brief=(r:ReferenceResult)=> r.wanted!==undefined ? `Видимых экземпляров: ${r.shown} из ${r.wanted}` : `Видимых тел: ${r.parts.length}`;
+const warningCount=(r:ReferenceResult)=>r.failures.length+r.missing.length+r.failedMates.length;
+function describe(r:ReferenceResult,t?:FrameTimes){
+  return `Подготовка геометрии: ${ms(r.prepMs)}${r.cached?' (кэш)':''}\n${brief(r)}\n${frameText(t)}`;
+}
+function warn(r:ReferenceResult) {
+  if (r.missing.length) note(`Не найдены источники экземпляров: ${r.missing.join(', ')}.`);
+  if (r.failedMates.length) note(`Не решены сопряжения: ${r.failedMates.join(', ')}.`);
+  for (const f of r.failures) note(f);
+}
+const ref=()=>reference??=new Reference(doc,versions);
+function drawReference(r:ReferenceResult) {
+  const box=new THREE.Box3();
+  for(const p of r.parts)for(const v of p.bbox)box.expandByPoint(new THREE.Vector3(...v));
+  return showOc(r.parts, box, true, true);
+}
+async function openReference(tab:ModelTab){
+  clear();lock(true);
+  status.textContent=`${tab.name}: подготовка полной модели в OpenCascade…`;
+  try{
+    const r=await deadline(ref().build(tab),165_000);
+    const frame=drawReference(r);
+    ocStats.textContent=describe(r,frame);
+    warn(r);
+    truckStats.textContent=tab.type==='assembly' ? 'Полная сборка в Truck пока не поддерживается.' : 'Режим просмотра. Для замера Truck выбери режим сравнения.';
+    status.textContent=`${tab.name}: ${warningCount(r)?'неполное построение':'открыто'} в OpenCascade.`;
+  }catch(e){
+    status.textContent=`${tab.name}: не удалось открыть эталонную модель.`;
+    note(String(e));
+    reference?.dispose();reference=undefined;
+  }finally{lock(false);}
+}
+async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
+  if(tab.type==='assembly')return 'Сборка в Truck не поддерживается';
+  const features=timeline(tab);
+  const check=prepare(features,doc.units,false);
+  if(check.issues.length){
+    const issue=check.issues[0];
+    return `Нет полной модели · ${issue.feature}: ${issue.reason}`;
+  }
+  if(!check.commands.length)return 'Нет твёрдых тел для замера Truck';
+  const client=truckClient(false);
+  try{
+    await client.ready;
+    const start=performance.now(), result=await client.build(check.commands);
+    const prepMs=performance.now()-start;
+    const parts=(result.parts??[]).map(positions=>({positions}));
+    const a=stats(reference.parts), b=stats(parts);
+    const eps = Math.max(0.02,a.box.getSize(new THREE.Vector3()).length()*0.002);
+    if(!parts.length || reference.parts.length!==parts.length || a.box.isEmpty() || b.box.isEmpty()
+      || a.box.min.distanceTo(b.box.min)>eps || a.box.max.distanceTo(b.box.max)>eps
+      || Math.abs(a.volume-b.volume)>Math.max(0.01,a.volume*0.02)){
+      return 'Результат отличается, время не сравнивается';
+    }
+    if(parts.length===1){
+      const min=a.box.min.toArray(),max=a.box.max.toArray();
+      for(let i=0;i<3;i++){
+        const at=min[i]+(max[i]-min[i])*0.487;
+        const u=sectionLoops(reference.parts[0],i,at), v=sectionLoops(parts[0],i,at);
+        if(u!==undefined&&v!==undefined&&u!==v)return 'Различаются пробные сечения';
+      }
+    }
+    const draw=showTruck(parts,a.box.clone().union(b.box),true);
+    return draw ? `Геометрия ${ms(prepMs)} · первый ${ms(draw.first)} · тёплый ${ms(draw.warm)}` : 'Построено, кадр не замерен';
+  }catch(e){return `Нет полной модели · ${String(e)}`;}
+  finally{client.terminate();}
+}
+function showRow(tab:ModelTab,r?:ReferenceResult,t?:FrameTimes,error?:unknown,truck?:string){
+  const row=document.createElement('tr');
+  row.dataset.tab=tab.id;
+  row.dataset.state=error!==undefined?'error':r&&warningCount(r)?'partial':r?'ok':'waiting';
+  const first=document.createElement('th');
+  first.scope='row';
+  const open=document.createElement('button');
+  open.type='button';open.className='secondary bench-link';open.textContent=tab.name;
+  open.onclick=()=>{if(run.disabled)return;select.value=tab.id;mode.value='ref';labelRun();void openReference(tab);};
+  first.append(open);row.append(first);
+  const cells=r?[
+    ms(r.prepMs)+(r.cached?' · кэш':''),
+    t?ms(t.first):'Нет кадра',t?ms(t.warm):'—',
+    brief(r)+(warningCount(r)?` · предупреждений: ${warningCount(r)}`:''),
+  ]: ['—','—','—',error!==undefined?String(error):'Ожидает замера'];
+  cells.push(truck??'—');
+  for(const val of cells){const td=document.createElement('td');td.textContent=val;row.append(td);}
+  const old=[...surveyRows.children].find(x=>(x as HTMLElement).dataset.tab===tab.id);
+  if(old)old.replaceWith(row);else surveyRows.append(row);
+}
+stopSurvey.onclick=()=>{stopping=true;stopSurvey.disabled=true;stopSurvey.textContent='Остановка после текущей вкладки…';};
+survey.onclick=async()=>{
+  if(!tabs.length || isDemo)return;
+  clear();lock(true);
+  mode.value='ref';labelRun();
+  truckStats.textContent='Серия замеров OpenCascade. Truck сравнивается отдельно на поддерживаемых Part Studio.';
+  stopping=false;stopSurvey.hidden=false;stopSurvey.disabled=false;stopSurvey.textContent='Остановить';
+  surveyResults.hidden=false;surveyResults.open=true;surveyRows.replaceChildren();
+  const items=[...tabs];for(const tab of items)showRow(tab);
+  let done=0, ok=0;
+  try{
+    for(const tab of items){
+      if(stopping)break;
+      select.value=tab.id;
+      status.textContent=`Замер ${done+1} из ${items.length}: ${tab.name} · OpenCascade`;
+      await new Promise(r=>setTimeout(r,0));
+      try{
+        const result=await deadline(ref().build(tab),165_000);
+        const frame=drawReference(result);
+        showRow(tab,result,frame,undefined,'Проверяется…');
+        if(!warningCount(result)&&frame)ok++;
+        ocStats.textContent=`${tab.name}\n${describe(result,frame)}`;
+        const native=warningCount(result)?'Неполный эталон, нет сравнения':await surveyTruck(tab,result);
+        showRow(tab,result,frame,undefined,native);
+        truckStats.textContent=native;
+      }catch(e){
+        showRow(tab,undefined,undefined,e);
+        showOc([]);
+        ocStats.textContent='';
+        reference?.dispose();reference=undefined;
+      }
+      done++;
+    }
+    status.textContent=`Замерено ${done} из ${items.length}. Полная геометрия и кадр: ${ok}. OpenCascade и Truck показаны отдельно.`;
+  }finally{stopSurvey.hidden=true;lock(false);}
+};
+
 run.onclick = async () => {
   if (isDemo) {
     if (!Number.isFinite(depth.valueAsNumber) || depth.valueAsNumber < 0.1 || depth.valueAsNumber > 10000) { status.textContent = 'Укажи глубину от 0,1 до 10 000 мм.'; return; }
     loadDemo();
   }
-  const studio = studios.find((s) => s.id === select.value);
+  const studio = currentTab();
   if (!studio) return;
+  if (studio.type === 'assembly' || mode.value === 'ref') return openReference(studio);
   clear();
   lock(true);
   status.textContent = 'Инициализация ядер…';
@@ -330,7 +497,8 @@ run.onclick = async () => {
     }
     const left = stats(a), right = stats(b);
     const frame = left.box.clone().union(right.box);
-    showOc(a, frame); showTruck(b, frame);
+    const ocFrame=showOc(a, frame, true);
+    const truckFrame=showTruck(b, frame, true);
     if (comparable && (a.length !== b.length || left.box.isEmpty() || right.box.isEmpty() ||
         left.box.min.distanceTo(right.box.min) > Math.max(0.02, left.box.getSize(new THREE.Vector3()).length() * 0.002) ||
         left.box.max.distanceTo(right.box.max) > Math.max(0.02, left.box.getSize(new THREE.Vector3()).length() * 0.002) ||
@@ -359,8 +527,8 @@ run.onclick = async () => {
       }
       if (comparable && passed.length) note(`Число контуров в пробных сечениях совпало: ${passed.join(', ')}. Это не заменяет проверку размеров.`);
     }
-    ocStats.textContent = summary(a, comparable ? at : undefined);
-    truckStats.textContent = both ? summary(b, comparable ? bt : undefined) : 'Нет сравнимых тел. См. ограничения выше.';
+    ocStats.textContent = summary(a, comparable ? at : undefined)+'\n'+frameText(ocFrame);
+    truckStats.textContent = both ? summary(b, comparable ? bt : undefined)+'\n'+frameText(truckFrame) : 'Нет сравнимых тел. См. ограничения выше.';
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
       supported < features.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
       comparable ? 'Построены обе модели. Можно вращать и приближать каждую.' : 'Модели построены, но численное сравнение не прошло проверку.';
