@@ -1,5 +1,5 @@
 import { expect,test } from 'vitest';
-import { coaxialThroughCut } from './axialCut';
+import { capPocket, coaxialThroughCut } from './axialCut';
 import type { Prism } from './model';
 import type { Vec3 } from '../../../src/core/types';
 
@@ -29,4 +29,13 @@ test('refuses blind, offset depth, intersecting, tangent and skew cuts',()=>{
   expect(coaxialThroughCut(base,[drill(2,2),drill(2.4,2)])).toBeUndefined();
   expect(coaxialThroughCut(base,[drill(0.5,2)])).toBeUndefined();
   expect(coaxialThroughCut(base,[{...drill(2,2),sweep:[0.02,0,3]}])).toBeUndefined();
+});
+
+test('converts an exact circle opening into a blind cap pocket without cutting through',()=>{
+  const top=capPocket(base,drill(2,2,.5,.75,2));
+  expect(top?.pocket?.onEnd).toBe(true);
+  expect(top?.pocket?.floor[0].from[2]).toBeCloseTo(.75);
+  expect(top?.pocket?.sweep[2]).toBeCloseTo(.25);
+  expect(capPocket(base,drill(2,2,.5,-1,3))).toBeUndefined();
+  expect(capPocket(base,drill(.1,2,.5,.75,2))).toBeUndefined();
 });

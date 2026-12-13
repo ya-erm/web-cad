@@ -7,16 +7,17 @@ import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketc
 import { solveSketch } from '../../../src/sketch/solver';
 import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
-import { coaxialThroughCut } from './axialCut';
+import { coaxialThroughCut, capPocket } from './axialCut';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type Command =
   | { kind: 'import'; index: number; name: string; data: string; id: string; composite: boolean }
   | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
   | { kind: 'boolean'; index: number; name: string; id: string; op: 'union' | 'subtract' | 'intersect'; tools: string[]; targets: string[]; keep: boolean }
+  | { kind: 'composite'; index: number; name: string; id: string; members: string[] }
   | { kind: 'transform'; index: number; name: string; id: string; parts: string[]; offset: Vec3; copy: boolean };
 export type Issue = { feature: string; reason: string };
 
@@ -111,11 +112,12 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     commands.push({ kind: 'geometry', index, name, id: features[index].id, op, tools });
     if (op === 'new') prisms.push(...tools.filter(t => !t.revolution).map(t => t.prism));
   }
-  function drill(target: Extract<Command,{kind:'geometry'}>, tools: Tool[], index: number, name: string) {
+  function drill(target: Extract<Command,{kind:'geometry'}>, tools: Tool[], index: number, name: string, allowBlind=false) {
     if(target.op!=='new' || target.tools.length!==1 || target.tools[0].revolution ||
        tools.some(t=>t.revolution)) return false;
     const base=target.tools[0].prism;
-    const cut=coaxialThroughCut(base,tools.map(t=>t.prism));
+    const cut=coaxialThroughCut(base,tools.map(t=>t.prism)) ??
+      (allowBlind && tools.length===1 ? capPocket(base,tools[0].prism) : undefined);
     if(!cut)return false;
     const at=commands.indexOf(target);
     const i=prisms.indexOf(base);
@@ -126,6 +128,14 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     prisms[i]=cut;
     stack=undefined;
     return true;
+  }
+  function nativePrisms() {
+    const bodies=new Map<string,{c:Extract<Command,{kind:'geometry'}>;tool:Tool}>();
+    for(const c of commands){
+      if(c.kind==='geometry'&&c.op==='new')c.tools.forEach((tool,j)=>bodies.set(`${c.id}.${j}`,{c,tool}));
+      if(c.kind==='composite')for(const member of c.members)bodies.delete(member);
+    }
+    return bodies;
   }
   for (let i = 0; i < features.length; i++) {
     const f = features[i];
@@ -212,8 +222,28 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             throw Error('недопустимая глубина или смещение');
           return { prism: prism(ref, start * sign, end * sign) };
         });
-        if (!meshOps && p.op==='remove' && p.mergeAll && commands.length===1 &&
-            commands[0].kind==='geometry' && drill(commands[0],tools,i,f.name)) continue;
+        if (!meshOps && p.op==='remove' && p.mergeAll) {
+          if(commands.length===1 && commands[0].kind==='geometry' && drill(commands[0],tools,i,f.name,true))continue;
+          if(tools.length===1 && commands.every(c=>c.kind==='geometry'&&c.op==='new')){
+            // For a default-scope pocket with multiple live bodies, every
+            // other body must be in a disjoint axial slab. Do not ignore a
+            // second potential target just because its XY bbox looks small.
+            const cutter=tools[0].prism, normal=v3.norm(cutter.sweep);
+            const c0=v3.dot(cutter.loops[0][0].from,normal),c1=c0+v3.len(cutter.sweep);
+            const candidates: Command[]=[];
+            let parallel=true;
+            for(const c of commands)if(c.kind==='geometry'){
+              for(const t of c.tools){
+                const p=t.prism;
+                if(t.revolution||p.revolve||v3.len(v3.cross(normal,p.sweep))>1e-7){parallel=false;break;}
+                const lo=v3.dot(p.loops[0][0].from,normal),hi=lo+v3.dot(p.sweep,normal);
+                if(c1>Math.min(lo,hi)+1e-7&&c0<Math.max(lo,hi)-1e-7)candidates.push(c);
+              }
+            }
+            if(parallel && candidates.length===1 && candidates[0].kind==='geometry' &&
+               drill(candidates[0],tools,i,f.name,true))continue;
+          }
+        }
         if (!meshOps && p.op === 'add' && p.mergeAll && commands.length === 1 && tools.length === 1) {
           const a = commands[0], b = diskOf(tools[0].prism);
           if (a.kind === 'geometry' && a.op === 'new' && a.tools.length === 1 && b) {
@@ -327,6 +357,16 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           throw Error('STEP доступен только в режиме Truck B-Rep');
         if (!f.params.data || f.params.data.length > 6_666_668) throw Error('STEP пуст или слишком велик для эксперимента');
         commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data, id: f.id, composite: !!f.params.composite });
+      } else if(f.type==='compositePart'){
+        if(meshOps || !f.params.closed)throw Error('поддерживается только замкнутая композитная деталь Truck B-Rep');
+        const live=new Set(nativePrisms().keys());
+        for(const c of commands)if(c.kind==='composite'){
+          for(const m of c.members)live.delete(m);
+          live.add(`${c.id}.0`);
+        }
+        const members=[...new Set(f.params.parts.map(p=>p.kind==='part'?p.partId:''))];
+        if(!members.length || members.some(id=>!live.has(id)))throw Error('композит требует однозначные построенные детали');
+        commands.push({kind:'composite',index:i,id:f.id,name:f.name,members});
       } else if (f.type === 'boolean' || f.type === 'transform') {
         const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {
           if (r.kind !== 'part') throw Error('выбор должен ссылаться на целое тело, не на его грань');
@@ -340,10 +380,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             // Preserve explicit target association and all source pads.
             // Never guess the mapping of imported multi-body STEP solids.
             if(p.op==='subtract' && p.keepTools && targets.length===1 && tools.length){
-              const bodies=new Map<string,{c:Extract<Command,{kind:'geometry'}>;tool:Tool}>();
-              for(const c of commands)if(c.kind==='geometry'&&c.op==='new'){
-                c.tools.forEach((tool,j)=>bodies.set(`${c.id}.${j}`,{c,tool}));
-              }
+              const bodies=nativePrisms();
               const target=bodies.get(targets[0]);
               const source=tools.map(id=>bodies.get(id)?.tool);
               if(target && source.every(t=>t!==undefined) && drill(target.c,source,i,f.name))continue;

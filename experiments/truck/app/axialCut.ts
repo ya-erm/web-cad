@@ -30,7 +30,7 @@ function circle(loop: Trim, axis: Vec3): Circle | undefined {
 }
 
 export function coaxialThroughCut(base: Prism, cutters: Prism[]): Prism | undefined {
-  if(base.revolve || !cutters.length || !base.loops.length || !finite(base.sweep)) return;
+  if(base.revolve || base.pocket || !cutters.length || !base.loops.length || !finite(base.sweep)) return;
   const depth=v3.len(base.sweep);
   if(depth<eps) return;
   const axis=v3.scale(base.sweep,1/depth);
@@ -87,4 +87,31 @@ export function coaxialThroughCut(base: Prism, cutters: Prism[]): Prism | undefi
     loops.push(Array.from({length:4},(_,i)=>({from:at(-sign*i*Math.PI/2),via:at(-sign*(i+0.5)*Math.PI/2)})));
   }
   return {...base,loops,tolerance:Math.min(base.tolerance,0.002)};
+}
+
+
+/** One round pocket open on a principal cap of a straight prism.
+ * The through-cut predicate supplies the strict lateral-containment check. */
+export function capPocket(base: Prism, tool: Prism): Prism | undefined {
+  if(base.revolve || base.pocket || tool.revolve || tool.pocket || tool.loops.length!==1)return;
+  const depth=v3.len(base.sweep);
+  if(!Number.isFinite(depth) || depth<eps)return;
+  const axis=v3.scale(base.sweep,1/depth);
+  const c=circle(tool.loops[0],axis);
+  if(!c||!finite(tool.sweep)||v3.len(v3.cross(tool.sweep,axis))>eps)return;
+  const offset=v3.dot(v3.sub(c.center,base.loops[0][0].from),axis);
+  const end=offset+v3.dot(tool.sweep,axis);
+  const lo=Math.min(offset,end),hi=Math.max(offset,end);
+  const onEnd=hi>=depth-eps && lo>eps && lo<depth-eps;
+  const onStart=lo<=eps && hi>eps && hi<depth-eps;
+  if(!onStart&&!onEnd)return;
+  const translate=(z:number)=>tool.loops[0].map(s=>({
+    from:v3.add(s.from,v3.scale(axis,z-offset)),
+    ...(s.via?{via:v3.add(s.via,v3.scale(axis,z-offset))}:{}),
+  }));
+  const proof=coaxialThroughCut(base,[{...tool,loops:[translate(0)],sweep:base.sweep}]);
+  if(!proof)return;
+  const floor=onEnd?lo:hi;
+  return {...base,tolerance:Math.min(base.tolerance,tool.tolerance,0.001),
+    pocket:{floor:translate(floor),sweep:v3.scale(axis,(onEnd?depth:0)-floor),onEnd}};
 }
