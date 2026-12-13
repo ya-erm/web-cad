@@ -234,7 +234,7 @@ impl BrepModel {
 
 #[cfg(feature = "step-import")]
 fn step_display(shell: &CompressedShell<Point3, Curve3D, Surface>, check_closed: bool) -> Result<Vec<f32>, String> {
-    let mesh = shell.robust_triangulation(0.025);
+    let mesh = shell.robust_triangulation(0.004);
     if mesh.faces.iter().any(|face| face.surface.is_none()) {
         return Err("A STEP face could not be tessellated completely".into());
     }
