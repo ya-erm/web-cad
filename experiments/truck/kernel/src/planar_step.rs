@@ -23,6 +23,13 @@ fn straight(c: &Curve3D) -> bool {
         Curve3D::PCurve(p) => match &**p.curve() {
             Curve2D::Line(l) => plane(p.surface()) ||
                 (cylinder(p.surface()) && (l.0.x-l.1.x).abs() <= 1e-10),
+            // CAD exporters also represent a degree-one segment with two
+            // poles as a B-spline. It is algebraically a line, not an
+            // approximation or a license to flatten general splines.
+            Curve2D::BSplineCurve(s) if s.degree()==1 && s.control_points().len()==2 => {
+                let a=s.control_points()[0];let b=s.control_points()[1];
+                plane(p.surface()) || (cylinder(p.surface()) && (a.x-b.x).abs()<=1e-10)
+            }
             _ => false,
         },
         _ => false,
