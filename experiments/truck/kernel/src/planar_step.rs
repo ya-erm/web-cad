@@ -3,11 +3,44 @@
 
 use std::collections::BTreeMap;
 use truck_modeling::{InnerSpace, Point3, Vector3};
-use truck_stepio::r#in::alias::{Curve3D, ElementarySurface, Surface};
+use truck_stepio::r#in::alias::{Conic2D, Conic3D, Curve2D, Curve3D, ElementarySurface, Surface};
 use truck_topology::compress::CompressedShell;
 
 type Edge = (usize, usize);
 type Triangle = [usize; 3];
+
+fn plane(s: &Surface) -> bool {
+    matches!(s,Surface::ElementarySurface(e) if matches!(&**e,ElementarySurface::Plane(_)))
+}
+fn cylinder(s: &Surface) -> bool {
+    matches!(s,Surface::ElementarySurface(e) if matches!(&**e,ElementarySurface::CylindricalSurface(_)))
+}
+fn straight(c: &Curve3D) -> bool {
+    match c {
+        Curve3D::Line(_) => true,
+        // STEP frequently declares an exact planar line in UV to be the
+        // master representation, so it is not a Curve3D::Line after import.
+        Curve3D::PCurve(p) => match &**p.curve() {
+            Curve2D::Line(l) => plane(p.surface()) ||
+                (cylinder(p.surface()) && (l.0.x-l.1.x).abs() <= 1e-10),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+fn arc(c: &Curve3D) -> bool {
+    match c {
+        Curve3D::Conic(Conic3D::Ellipse(_)) => true,
+        Curve3D::PCurve(p) => match &**p.curve() {
+            Curve2D::Conic(Conic2D::Ellipse(_)) => plane(p.surface()),
+            Curve2D::Line(l) => cylinder(p.surface()) &&
+                (l.0.y-l.1.y).abs() <= 1e-10 &&
+                (l.0.x-l.1.x).abs() <= std::f64::consts::TAU + 1e-7,
+            _ => false,
+        },
+        _ => false,
+    }
+}
 
 fn add_edge(net: &mut BTreeMap<Edge, i32>, a: usize, b: usize, amount: i32) {
     let (u, v, sign) = if a < b { (a, b, 1) } else { (b, a, -1) };
@@ -50,7 +83,7 @@ fn face_triangles(points: &[Point3], mut rings: Vec<Vec<usize>>, orientation: bo
     let areas: Vec<_> = rings.iter().map(|r| area(r)).collect();
     let sign = if areas[0] > 0. { 1. } else { -1. };
     if areas[0].abs() < 1e-12 || areas[1..].iter().any(|a| *a * sign >= -1e-12) { return None; }
-    let expected_area = areas.iter().sum::<f64>().abs();
+    let expected_area = areas.iter().sum::<f64>()*sign;
     if expected_area < 1e-12 { return None; }
     let mut vertices = Vec::new();
     let mut coords = Vec::new();
@@ -87,7 +120,7 @@ fn face_triangles(points: &[Point3], mut rings: Vec<Vec<usize>>, orientation: bo
 
 pub(super) fn display(shell: &CompressedShell<Point3, Curve3D, Surface>) -> Option<Vec<f32>> {
     if shell.faces.is_empty() || shell.edges.is_empty()
-        || !shell.edges.iter().all(|e| matches!(e.curve,Curve3D::Line(_)))
+        || !shell.edges.iter().all(|e| straight(&e.curve))
         || !shell.faces.iter().all(|f| matches!(&f.surface,Surface::ElementarySurface(s)
             if matches!(&**s,ElementarySurface::Plane(_)))) { return None; }
     let mut out = Vec::new();
@@ -147,7 +180,6 @@ mod tests {
 pub(super) fn display_z_prism(shell: &CompressedShell<Point3, Curve3D, Surface>) -> Option<Vec<f32>> {
     use std::collections::BTreeSet;
     use truck_modeling::{BoundedCurve, ParametricCurve};
-    use truck_stepio::r#in::alias::Conic3D;
 
     let close = |a: f64, b: f64| (a-b).abs() <= 1e-7;
     let same_xy = |a: Point3,b: Point3| close(a.x,b.x) && close(a.y,b.y);
@@ -166,16 +198,16 @@ pub(super) fn display_z_prism(shell: &CompressedShell<Point3, Curve3D, Surface>)
     let at = |i:usize,t:f64| -> Option<Point3> {
         let e=shell.edges.get(i)?;
         let (a,b)=ends(i)?;
-        match &e.curve {
-            Curve3D::Line(_) => Some(a+(b-a)*t),
-            Curve3D::Conic(Conic3D::Ellipse(_)) => {
-                let (p,q)=e.curve.range_tuple();
-                if !p.is_finite() || !q.is_finite() || q-p < 1e-9 || q-p > std::f64::consts::TAU+1e-6 { return None; }
-                if length2(e.curve.subs(p),a)>1e-12 || length2(e.curve.subs(q),b)>1e-12 { return None; }
-                Some(e.curve.subs(p+(q-p)*t))
-            }
-            _ => None,
-        }
+        if straight(&e.curve) { return Some(a+(b-a)*t); }
+        if !arc(&e.curve) { return None; }
+        let (p,q)=e.curve.range_tuple();
+        if !p.is_finite() || !q.is_finite() || q-p < 1e-9 || q-p > std::f64::consts::TAU+1e-6 { return None; }
+        let (start,end)=(e.curve.subs(p),e.curve.subs(q));
+        if length2(start,a)<=1e-12 && length2(end,b)<=1e-12 {
+            Some(e.curve.subs(p+(q-p)*t))
+        } else if length2(start,b)<=1e-12 && length2(end,a)<=1e-12 {
+            Some(e.curve.subs(q+(p-q)*t))
+        } else { None }
     };
     let mut bottom=None;
     let mut top=None;
@@ -199,13 +231,12 @@ pub(super) fn display_z_prism(shell: &CompressedShell<Point3, Curve3D, Surface>)
                     let(a,b)=ends(i)?;
                     if close(a.z,lo)&&close(b.z,lo){if lower.replace(i).is_some(){return None;}}
                     else if close(a.z,hi)&&close(b.z,hi){if upper.replace(i).is_some(){return None;}}
-                    else if same_xy(a,b)&&matches!(shell.edges[i].curve,Curve3D::Line(_)){vertical+=1;}
+                    else if same_xy(a,b)&&straight(&shell.edges[i].curve){vertical+=1;}
                     else{return None;}
                 }
                 let (a,b)=(lower?,upper?);
-                let linear=matches!(shell.edges[a].curve,Curve3D::Line(_))&&matches!(shell.edges[b].curve,Curve3D::Line(_));
-                let circular=matches!(shell.edges[a].curve,Curve3D::Conic(Conic3D::Ellipse(_)))
-                    &&matches!(shell.edges[b].curve,Curve3D::Conic(Conic3D::Ellipse(_)));
+                let linear=straight(&shell.edges[a].curve)&&straight(&shell.edges[b].curve);
+                let circular=arc(&shell.edges[a].curve)&&arc(&shell.edges[b].curve);
                 if vertical!=2 || (matches!(&**s,ElementarySurface::Plane(_)) && !linear)
                   || (matches!(&**s,ElementarySurface::CylindricalSurface(_)) && !circular) {return None;}
                 let matches=|flip:bool| (0..=8).all(|i|{
@@ -250,7 +281,7 @@ pub(super) fn display_z_prism(shell: &CompressedShell<Point3, Curve3D, Surface>)
             if last.is_some_and(|v| !same_xy(v,begin)){return None;}
             started.get_or_insert(begin);last=Some(end);
             let mut n=1;
-            if !matches!(shell.edges[i].curve,Curve3D::Line(_)){
+            if !straight(&shell.edges[i].curve){
                 for candidate in [4,8,16,32,64,128,256]{
                     n=candidate;
                     let resolved=(0..n).all(|j|{
