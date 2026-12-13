@@ -55,7 +55,7 @@ function notch(points: Vec2[], outer: number, inner: number) {
 /** Subtract disjoint straight pad tips fully spanning a coaxial annulus.
  * Keep the source pad body, the central hole, and every retained circle arc. */
 export function cutAnnulusAtPadTips(target: Prism, tool: Prism): Prism | undefined {
-  if (target.revolve || target.bevel || target.pocket || target.pads || target.loops.length!==2 ||
+  if (target.revolve || target.bevel || target.pocket || target.slots || target.pads || target.loops.length!==2 ||
       tool.revolve || tool.bevel || !tool.pads) return;
   const thickness = v3.len(target.sweep), depth = v3.len(tool.sweep);
   if (thickness <= eps || depth <= eps || !Number.isFinite(thickness) || !Number.isFinite(depth)) return;

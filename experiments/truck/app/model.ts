@@ -10,10 +10,13 @@ import { treatPrismEdges } from './prismEdges';
 import { coaxialThroughCut, capPocket, rectThroughCut } from './axialCut';
 import { addCapPads } from './capPads';
 import { cutAnnulusAtPadTips } from './annularNotches';
+import { isolated, joinStampedStem } from './stampedLead';
+import { leadSockets } from './leadSockets';
 import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: { floor: Prism['loops'][number]; sweep: Vec3; onEnd: boolean }; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
+type CapOpening = { floor: { from:Vec3; via?:Vec3 }[]; sweep:Vec3; onEnd:boolean };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type ImportedCut = { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
@@ -28,7 +31,7 @@ export type Issue = { feature: string; reason: string };
 /** Recognize exact axis-aligned cutter geometry, not feature names or IDs. */
 export function importedCut(tool:Tool,previous:readonly ImportedCut[]):ImportedCut|undefined {
   const p=tool.prism,eps=1e-7;
-  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.pads || p.loops.length!==1)return;
+  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.slots || p.pads || p.loops.length!==1)return;
   const loop=p.loops[0], [dx,dy,dz]=p.sweep;
   if(!previous.length && loop.length===4 && loop.every(e=>!e.via) && Math.abs(dx)<eps && Math.abs(dy)<eps && dz>eps){
     const points=loop.map(e=>e.from);
@@ -192,13 +195,34 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         planes.set(f.id, frame);
       } else if (f.type === 'mateConnector') {
         const p = f.params;
-        const loc = (ref?: SelRef): PlaneFrame => ref?.kind === 'origin' ? STD_PLANES.top : plane(ref);
+        const loc = (ref?: SelRef, inference?: string): PlaneFrame => {
+          if(ref?.kind === 'origin')return STD_PLANES.top;
+          if(ref?.kind !== 'face')return plane(ref);
+          const source=nativePrisms().get(ref.partId);
+          const prism=source?.tool.prism;
+          const r=prism?.revolve;
+          if(!prism || !r?.axisEdge || Math.abs(r.radians-2*Math.PI)>1e-7 || prism.loops.length!==1 ||
+             inference && inference!=='default' || ref.sig.type!=='PLANE' || !ref.sig.normal)
+            throw Error('поддерживается только опора по плоской круглой крышке тела вращения');
+          const ring=prism.loops[0], index=ring.length-2;
+          const start=ring[index].from, end=ring[index+1].from;
+          const delta=v3.sub(start,end), radius=v3.len(delta), normal=r.direction;
+          const max=Math.max(...ring.flatMap(({from,via})=>(via?[from,via]:[from]).map(q=>v3.dot(v3.sub(q,r.origin),normal))));
+          const height=v3.dot(v3.sub(end,r.origin),normal), center=v3.add(r.origin,v3.scale(normal,height));
+          const area=Math.PI*radius*radius;
+          if(radius<=1e-7 || ring[index].via || Math.abs(v3.dot(delta,normal))>1e-7 ||
+             Math.abs(height-max)>1e-7 || v3.dist(end,center)>1e-7 ||
+             v3.dist(center,ref.sig.center)>1e-5 || v3.dot(normal,ref.sig.normal)<1-1e-7 ||
+             Math.abs(area-ref.sig.size)>Math.max(1e-5,area*.003))
+            throw Error('закреплённая круглая плоская грань не найдена');
+          return frameFromNormal(center,normal);
+        };
         if (p.orientFace?.length || p.orientFace2?.length) throw Error('ориентация коннектора по грани пока не поддерживается');
         if (!p.location[0] || p.mode === 'between' && !p.location2?.[0]) throw Error('не задано положение коннектора');
-        const base = loc(p.location[0]);
-        const origin = p.mode === 'between' ? v3.lerp(base.origin, loc(p.location2?.[0]).origin, 0.5) : base.origin;
+        const base = loc(p.location[0],p.inference);
+        const origin = p.mode === 'between' ? v3.lerp(base.origin, loc(p.location2?.[0],p.inference2).origin, 0.5) : base.origin;
         let z = p.primaryAxis[0] ? axis(p.primaryAxis[0]).dir : base.normal;
-        const hint = p.secondaryAxis[0] ? axis(p.secondaryAxis[0]).dir : p.primaryAxis[0] ? undefined : base.xDir;
+        const hint = p.secondaryAxis[0] ? axis(p.secondaryAxis[0]).dir : p.primaryAxis[0] || p.location[0]?.kind==='face' ? undefined : base.xDir;
         if (p.flipPrimary) z = v3.neg(z);
         let x = frameFromNormal(origin, z, hint).xDir;
         if (p.reorient === 'x') [z, x] = [x, v3.neg(z)];
@@ -208,8 +232,8 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         const pos = v3.add(origin, v3.add(v3.scale(x, length(p.dx)), v3.add(v3.scale(y, length(p.dy)), v3.scale(z, length(p.dz)))));
         const frame = { origin: pos, normal: z, xDir: x, yDir: y };
         planes.set(f.id, frame);
-        const owner = p.ownerPart?.[0];
-        if (owner?.kind === 'part') mates.push({ featureId: f.id, name: f.name, frame, owner: owner.partId });
+        const owner = p.ownerPart?.[0] ?? (p.location[0]?.kind==='face' ? p.location[0] : undefined);
+        if (owner?.kind === 'part' || owner?.kind === 'face') mates.push({ featureId: f.id, name: f.name, frame, owner: owner.partId });
       } else if (f.type === 'sketch') {
         const p = f.params;
         const frame = p.plane.kind === 'std' ? planes.get(p.plane.name) : p.plane.kind === 'feature' ? planes.get(p.plane.featureId) : undefined;
@@ -278,6 +302,23 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             }
             if(parallel && candidates.length===1 && candidates[0].kind==='geometry' &&
                drill(candidates[0],tools,i,f.name,true))continue;
+          }
+        }
+        if (!meshOps && p.op === 'add' && p.mergeAll && tools.length === 1 && !tools[0].revolution &&
+            commands.every(c => c.kind === 'geometry' && c.op === 'new' && c.tools.every(t => !t.revolution))) {
+          const stamp=tools[0].prism;
+          const live=[...nativePrisms().values()];
+          const candidates=live.filter(({tool})=>!isolated(tool.prism,stamp));
+          if(candidates.length===1){
+            const {c,tool,i:slot}=candidates[0];
+            const joined=joinStampedStem(tool.prism,stamp);
+            if(joined){
+              const at=prisms.indexOf(tool.prism);
+              c.tools[slot]={prism:joined};c.index=i;c.name=f.name;
+              if(at>=0)prisms[at]=joined;
+              for(const {from} of joined.loops[0])priorExtent=Math.max(priorExtent,v3.len(from)+v3.len(joined.sweep));
+              stack=undefined;continue;
+            }
           }
         }
         if (!meshOps && p.op === 'add' && p.mergeAll && commands.length === 1 && !tools.some(t => t.revolution)) {
@@ -486,6 +527,16 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
                    target[0] && !target[0].tool.revolution){
                   const t=target[0];
                   const cut=cutAnnulusAtPadTips(t.tool.prism,source[0].prism);
+                  if(cut){
+                    const at=prisms.indexOf(t.tool.prism);
+                    t.c.tools[t.i]={prism:cut};t.c.index=i;t.c.name=f.name;
+                    if(at>=0)prisms[at]=cut;
+                    stack=undefined;continue;
+                  }
+                }
+                if(target.length===1 && target[0] && !target[0].tool.revolution && source.every(s=>!s.revolution)){
+                  const t=target[0];
+                  const cut=leadSockets(t.tool.prism,source.map(s=>s.prism));
                   if(cut){
                     const at=prisms.indexOf(t.tool.prism);
                     t.c.tools[t.i]={prism:cut};t.c.index=i;t.c.name=f.name;

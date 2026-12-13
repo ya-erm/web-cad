@@ -30,7 +30,7 @@ export function circle(loop: Trim, axis: Vec3): Circle | undefined {
 }
 
 export function coaxialThroughCut(base: Prism, cutters: Prism[]): Prism | undefined {
-  if(base.revolve || base.pocket || base.pads || base.bevel || !cutters.length || !base.loops.length || !finite(base.sweep)) return;
+  if(base.revolve || base.pocket || base.slots || base.pads || base.bevel || !cutters.length || !base.loops.length || !finite(base.sweep)) return;
   const depth=v3.len(base.sweep);
   if(depth<eps) return;
   const axis=v3.scale(base.sweep,1/depth);
@@ -62,7 +62,7 @@ export function coaxialThroughCut(base: Prism, cutters: Prism[]): Prism | undefi
   }
   const projects=(p:Vec3)=>v3.sub(p,v3.scale(axis,v3.dot(v3.sub(p,origin),axis)));
   for(const cut of cutters){
-    if(cut.revolve||cut.bevel||cut.pocket||cut.pads||!finite(cut.sweep)||cut.loops.length<1||cut.loops.length>2)return;
+    if(cut.revolve||cut.bevel||cut.pocket||cut.slots||cut.pads||!finite(cut.sweep)||cut.loops.length<1||cut.loops.length>2)return;
     const g=circle(cut.loops[0],axis);
     if(!g || v3.len(v3.cross(cut.sweep,axis))>eps)return;
     const z=v3.dot(v3.sub(g.center,origin),axis), end=z+v3.dot(cut.sweep,axis);
@@ -126,7 +126,7 @@ function pocketProofBase(base:Prism,axis:Vec3):Prism|undefined {
 }
 
 export function capPocket(base: Prism, tool: Prism): Prism | undefined {
-  if(base.revolve || base.pocket || base.pads || tool.revolve || tool.pocket || tool.pads || tool.loops.length!==1)return;
+  if(base.revolve || base.pocket || base.slots || base.pads || tool.revolve || tool.pocket || tool.slots || tool.pads || tool.loops.length!==1)return;
   const depth=v3.len(base.sweep);
   if(!Number.isFinite(depth) || depth<eps)return;
   const axis=v3.scale(base.sweep,1/depth);
@@ -151,7 +151,7 @@ export function capPocket(base: Prism, tool: Prism): Prism | undefined {
 }
 
 export function rectangle(p: Prism): Trim | undefined {
-  if(p.revolve || p.pocket || p.pads || p.loops.length!==1 || p.loops[0].length!==4 || !finite(p.sweep)) return;
+  if(p.revolve || p.pocket || p.slots || p.pads || p.loops.length!==1 || p.loops[0].length!==4 || !finite(p.sweep)) return;
   const r=p.loops[0], axis=v3.norm(p.sweep);
   if(!finite(axis) || v3.len(axis)<0.999 || r.some(s=>s.via||!finite(s.from)))return;
   const edges=r.map((s,i)=>v3.sub(r[(i+1)%4].from,s.from));
