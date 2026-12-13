@@ -31,6 +31,84 @@ fn heal_raw(mut native:RawPacked)->Result<Solid,ErrBox>{
 // Preserve explicit parameter-space trims during seam healing. Some STEP
 // cylinders carry a doubled seam wire which the untrimmed healer cannot
 // make simple; the trimmed healer has a certified periodic-seam pass.
+
+use monstertruck_io::step::load::{
+    convert::StepCompressedTrimmedShell, step_geometry::ElementarySurface,
+};
+
+// A cylinder with an inner loop has a full annular strip as its outer domain.
+// Some exporters encode its two full rims as a single contour joined by two
+// uses of a meridian. A generic split at the opposite meridian can cross the
+// inner loop. Instead, remove that *paired* seam before healing. Both actual
+// rims, all inner loops and their original face-local trims are retained.
+fn unbridge_cylinders_with_holes(shell:&mut StepCompressedTrimmedShell)->usize {
+    let mut uses=vec![0usize;shell.edges.len()];
+    for e in shell.faces.iter().flat_map(|f|f.boundaries.iter().flatten()) {
+        uses[e.index]+=1;
+    }
+    let mut removed=std::collections::HashSet::new();
+    for face in &mut shell.faces {
+        if !matches!(&face.surface,StepSurface::ElementarySurface(ElementarySurface::CylindricalSurface(_))) ||
+           face.boundaries.len()<2 {continue;}
+        let mut candidates=Vec::new();
+        for (wi,wire) in face.boundaries.iter().enumerate() {
+            if wire.len()!=4 {continue;}
+            for i in 0..2 {
+                let (a,s1,b,s2)=(&wire[i],&wire[(i+1)%4],&wire[(i+2)%4],&wire[(i+3)%4]);
+                if s1.index!=s2.index || s1.orientation==s2.orientation || uses[s1.index]!=2 ||
+                   a.index==b.index || uses[a.index]!=2 || uses[b.index]!=2 {continue;}
+                let (e1,e2,bridge)=(&shell.edges[a.index],&shell.edges[b.index],&shell.edges[s1.index]);
+                let (u,v)=(e1.vertices.0,e2.vertices.0);
+                if u==v || e1.vertices.1!=u || e2.vertices.1!=v ||
+                   !(bridge.vertices==(u,v) || bridge.vertices==(v,u)) {continue;}
+                let leader=|i:usize|match &shell.edges[i].curve {
+                    Curve3D::SurfaceCurve(c)=>c.leader(), c=>c,
+                };
+                let full_circle=|index:usize|match leader(index) {
+                    Curve3D::Conic(Conic3D::Ellipse(c))=>{
+                        let m=c.transform();
+                        let x=m.transform_vector(Vector3::unit_x());
+                        let y=m.transform_vector(Vector3::unit_y());
+                        let (t0,t1)=leader(index).range_tuple();
+                        (x.magnitude()-y.magnitude()).abs()<1e-8 &&
+                            x.dot(y).abs()<1e-8 && ((t1-t0).abs()-std::f64::consts::TAU).abs()<1e-8
+                    },
+                    _=>false,
+                };
+                if !full_circle(a.index)||!full_circle(b.index)||!matches!(leader(s1.index),Curve3D::Line(_)){
+                    continue;
+                }
+                // An inner loop must not share a seam/rim endpoint.
+                if face.boundaries.iter().enumerate().filter(|(k,_)|*k!=wi)
+                    .flat_map(|(_,ring)|ring.iter()).any(|e|{
+                        let (l,r)=shell.edges[e.index].vertices;
+                        l==u || l==v || r==u || r==v
+                    }) {continue;}
+                candidates.push((wi,i,s1.index));
+            }
+        }
+        if candidates.len()!=1 {continue;}
+        let (wi,i,seam)=candidates[0];
+        let wire=face.boundaries.remove(wi);
+        face.boundaries.insert(wi,vec![wire[(i+2)%4].clone()]);
+        face.boundaries.insert(wi,vec![wire[i].clone()]);
+        removed.insert(seam);
+    }
+    if !removed.is_empty() {
+        let mut new_indices=vec![usize::MAX;shell.edges.len()];
+        for (i,edge) in std::mem::take(&mut shell.edges).into_iter().enumerate() {
+            if !removed.contains(&i) {
+                new_indices[i]=shell.edges.len();
+                shell.edges.push(edge);
+            }
+        }
+        for edge in shell.faces.iter_mut().flat_map(|f|f.boundaries.iter_mut().flatten()) {
+            edge.index=new_indices[edge.index];
+        }
+    }
+    removed.len()
+}
+
 fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     let table=Table::from_step(source)?;
     if table.manifold_solid_brep.len()!=1{return Err("Expected one STEP seat solid".into());}
@@ -43,6 +121,7 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     }
     // Inspect remaining true topological repeats after the crate's supported
     // seam pass. Don't move or weld those vertices to get a mesh.
+    let seam_count=detail.boundaries.iter_mut().map(unbridge_cylinders_with_holes).sum::<usize>();
     detail.split_closed_edges_and_faces(0.0001);
     let mut residual=Vec::new();
     let mut remaining=0usize;
@@ -65,9 +144,9 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
             }
         }
     }
-    if remaining>0{return Err(format!("STEP trim-aware healing left {remaining} repeated vertices: {}",residual.join("; ")).into());}
+    if remaining>0{return Err(format!("STEP trim-aware healing left {remaining} repeated vertices after separating {seam_count} seams: {}",residual.join("; ")).into());}
     let mapped=monstertruck_healing::extract_healed_trimmed_solid(detail,0.0001)
-       .map_err(|e|format!("STEP trim-aware seat healing: {e}"))?.erase_trims();
+       .map_err(|e|format!("STEP trim-aware seat healing after separating {seam_count} seams: {e}"))?.erase_trims();
     let shells=mapped.boundaries().iter().map(|shell|shell.try_mapped(
         |p|Some(*p),
         |c|Curve::try_from(c).ok(),
