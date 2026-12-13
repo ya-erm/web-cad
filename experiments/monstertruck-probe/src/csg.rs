@@ -2,6 +2,7 @@ use monstertruck_healing::SplitClosedEdgesAndFaces;
 use monstertruck_io::step::load::Table;
 use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
 use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
+use monstertruck_modeling::{InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
 type ErrBox=Box<dyn std::error::Error>;
 
 fn load(path:&str)->Result<Solid,ErrBox> {
@@ -57,7 +58,9 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     // Explicitly opt in only for diagnosis. An uncertified infinite cut is not the requested finite cut.
     let force=std::env::var_os("WEBCAD_DIAG_INFINITE_CLIP").is_some();
     eprintln!("box route={}",if full || force {"half-space"}else{"difference"});
-    let model=if full || force {
+    let model=if std::env::var_os("WEBCAD_DIAG_PRISMATIC_CLIP").is_some() {
+        shorten_prismatic_tops(&model,a,b)?
+    } else if full || force {
         monstertruck_solid::clip_half_space_z(&model,Matrix4::from_translation(Vector3::new(0.,0.,-a.z)),false,0.001)?
     } else {
         monstertruck_solid::difference(&model,&tool,0.001)?
@@ -90,6 +93,9 @@ fn regression()->Result<(),ErrBox>{
     let face:monstertruck_modeling::Face=builder::try_attach_plane(vec![ring])?;
     let fork:Solid=builder::extrude(&face,Vector3::new(0.,8.,0.));
     near(volume(&fork)?.abs(),2976.,0.01)?;
+    let exact=shorten_prismatic_tops(&fork,Point3::new(-1.,1.,19.6),Point3::new(31.,11.,26.))?;
+    near(volume(&exact)?.abs(),2457.6,0.02)?;
+    assert!(shorten_prismatic_tops(&fork,Point3::new(-1.,1.,19.6),Point3::new(20.,11.,26.)).is_err());
     let section=monstertruck_solid::plane_cut(&fork,Matrix4::from_translation(Vector3::new(0.,0.,-19.6)),false,0.001)?;
     let mut caps=vec![];
     for face in &section.section {
@@ -119,4 +125,85 @@ fn regression()->Result<(),ErrBox>{
     near(volume(&finite)?.abs(),2760.,0.02)?;
     println!("synthetic two-cap trim, bore and finite-cutter control passed");
     Ok(())
+}
+
+// Exact narrow case: all material in the cutting slab has an invariant XY section.
+// Pull its existing cap faces down; their inner loops and edge incidence survive.
+fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,ErrBox>{
+    use monstertruck_modeling::bounding::push_curve_hull;
+    let eps=1e-7;
+    let mut shape=solid.compress();
+    let top=shape.boundaries.iter().flat_map(|s|s.vertices.iter())
+        .map(|p|p.z).fold(f64::NEG_INFINITY,f64::max);
+    if !top.is_finite() || low.z+eps>=top || high.z<=top+eps {
+        return Err("Tool does not pass through the top of the prismatic slab".into());
+    }
+    let mut caps=0;
+    let tr=Matrix4::from_translation(Vector3::new(0.,0.,low.z-top));
+    for shell in &mut shape.boundaries {
+        let mut hulls=Vec::with_capacity(shell.edges.len());
+        let on_top=|z:f64|(z-top).abs()<=eps;
+        for edge in &shell.edges {
+            let mut points=Vec::new();
+            push_curve_hull(&edge.curve,&mut points).ok_or("Cannot bound edge")?;
+            if points.is_empty() || points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()) {
+                return Err("Invalid edge bound".into());
+            }
+            let (start,end)=(shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]);
+            match (on_top(start.z),on_top(end.z)) {
+                (true,true) if points.iter().all(|p|on_top(p.z))=> (),
+                (false,false) if points.iter().all(|p|p.z<low.z-eps)=> (),
+                (true,false)|(false,true) if matches!(edge.curve,Curve::Line(_)) &&
+                      (start.x-end.x).abs()<eps && (start.y-end.y).abs()<eps &&
+                      start.z.min(end.z)<low.z-eps=> (),
+                _=> return Err("Uncertified edge crossing the cutoff slab".into()),
+            }
+            hulls.push(points);
+        }
+        for face in &mut shell.faces {
+            let ids=face.boundaries.iter().flatten().map(|e|e.index).collect::<Vec<_>>();
+            let points=ids.iter().flat_map(|&i|hulls[i].iter()).copied().collect::<Vec<_>>();
+            let is_top=points.iter().all(|p|on_top(p.z));
+            let has_top=points.iter().any(|p|on_top(p.z));
+            let planar=matches!(face.surface,Surface::Plane(_));
+            let vertical=if planar {
+                face.surface.normal(0.0,0.0).z.abs()<eps
+            } else if let Surface::RevolutionSurface(p)=&face.surface {
+                let axis=p.transform().transform_vector(p.entity().axis()).normalize();
+                let line=p.entity().entity_curve();
+                matches!(line,Curve::Line(Line(a,b)) if ((*b-*a).normalize().cross(p.entity().axis())).magnitude()<eps)
+                    && axis.cross(Vector3::unit_z()).magnitude()<eps
+            } else {false};
+            if is_top {
+                if !planar || face.surface.normal(0.0,0.0).z.abs()<1.-eps {return Err("Non-planar top".into());}
+                face.surface.transform_by(tr);
+                caps+=1;
+            } else if has_top {
+                if !vertical {return Err("Slab has non-prismatic walls".into());}
+            } else {
+                let upper=monstertruck_modeling::bounding::certified_surface_bounding_box(&face.surface,Some(&points))
+                    .ok_or("Cannot bound a face below the cut")?.max().z;
+                if upper>=low.z-eps {return Err(format!("A lower face may reach the cutoff slab: z={upper}").into());}
+            }
+            if has_top && points.iter().filter(|p|on_top(p.z)).any(|p| p.x<=low.x+eps || p.x>=high.x-eps || p.y<=low.y+eps || p.y>=high.y-eps) {
+                return Err("Finite tool does not contain the complete slab footprint".into());
+            }
+        }
+        for edge in &mut shell.edges {
+            let (mut a,mut b)=(shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]);
+            match (on_top(a.z),on_top(b.z)) {
+                (true,true)=>edge.curve.transform_by(tr),
+                (x,y) if x||y=>{
+                    if x {a.z=low.z;} if y {b.z=low.z;}
+                    edge.curve=Curve::Line(Line(a,b));
+                },
+                _=>(),
+            }
+        }
+        for p in &mut shell.vertices {if on_top(p.z) {p.z=low.z;}}
+    }
+    if caps==0 {return Err("No planar caps in the prismatic region".into());}
+    let result=Solid::extract(shape)?;
+    println!("shortened exact prismatic slab: caps={caps}; z={top} -> {}",low.z);
+    Ok(result)
 }
