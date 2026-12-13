@@ -3,6 +3,8 @@ use monstertruck_io::step::load::Table;
 use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
 use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
 use monstertruck_modeling::{InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
+use monstertruck_topology::compress::{CompressedSolid,CompressedShell,CompressedEdge,CompressedFace};
+type Packed=CompressedSolid<Point3,Curve,Surface>;
 type ErrBox=Box<dyn std::error::Error>;
 
 fn load(path:&str)->Result<Solid,ErrBox> {
@@ -60,7 +62,9 @@ pub fn cut(path:&str, args:&[String])->Result<(),ErrBox>{
     let prismatic=std::env::var_os("WEBCAD_DIAG_PRISMATIC_CLIP").is_some();
     eprintln!("box route={}",if prismatic {"prismatic"}else if full || force {"half-space"}else{"difference"});
     let model=if prismatic {
-        shorten_prismatic_tops(&model,a,b)?
+        let shape=if std::env::var_os("WEBCAD_DIAG_POST_HEAL").is_some() {model.compress()}
+            else {raw_model(path)?};
+        shorten_packed_tops(shape,a,b)?
     } else if full || force {
         monstertruck_solid::clip_half_space_z(&model,Matrix4::from_translation(Vector3::new(0.,0.,-a.z)),false,0.001)?
     } else {
@@ -142,9 +146,31 @@ fn regression()->Result<(),ErrBox>{
 // Exact narrow case: all material in the cutting slab has an invariant XY section.
 // Pull its existing cap faces down; their inner loops and edge incidence survive.
 fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,ErrBox>{
+    shorten_packed_tops(solid.compress(),low,high)
+}
+
+fn raw_model(path:&str)->Result<Packed,ErrBox>{
+    let source=std::fs::read_to_string(path)?;
+    let table=Table::from_step(&source)?;
+    if table.manifold_solid_brep.len()!=1 {return Err("Expected one STEP solid".into());}
+    let shape=table.to_compressed_solid(table.manifold_solid_brep.values().next().ok_or("No STEP body")?)?;
+    let boundaries=shape.boundaries.into_iter().map(|s|{
+        let edges=s.edges.into_iter().map(|e|Ok::<_,ErrBox>(CompressedEdge {
+            vertices:e.vertices,curve:Curve::try_from(&e.curve).map_err(|e|format!("STEP curve: {e}"))?,
+        })).collect::<Result<Vec<_>,_>>()?;
+        let faces=s.faces.into_iter().map(|f|Ok::<_,ErrBox>(CompressedFace {
+            boundaries:f.boundaries, orientation:f.orientation,
+            surface:Surface::try_from(&f.surface).map_err(|e|format!("STEP surface: {e}"))?,
+        })).collect::<Result<Vec<_>,_>>()?;
+        Ok::<_,ErrBox>(CompressedShell {vertices:s.vertices,edges,faces,
+            vertex_stable_ids:s.vertex_stable_ids,edge_stable_ids:s.edge_stable_ids,face_stable_ids:s.face_stable_ids})
+    }).collect::<Result<Vec<_>,_>>()?;
+    Ok(CompressedSolid{boundaries,id_allocator:shape.id_allocator,attributes:shape.attributes})
+}
+
+fn shorten_packed_tops(mut shape:Packed,low:Point3,high:Point3)->Result<Solid,ErrBox>{
     use monstertruck_modeling::bounding::push_curve_hull;
     let eps=1e-7;
-    let mut shape=solid.compress();
     let top=shape.boundaries.iter().flat_map(|s|s.vertices.iter())
         .map(|p|p.z).fold(f64::NEG_INFINITY,f64::max);
     if !top.is_finite() || low.z+eps>=top || high.z<=top+eps {
@@ -233,7 +259,13 @@ fn shorten_prismatic_tops(solid:&Solid,low:Point3,high:Point3)->Result<Solid,Err
         for p in &mut shell.vertices {if on_top(p.z) {p.z=low.z;}}
     }
     if caps==0 {return Err("No planar caps in the prismatic region".into());}
-    let result=Solid::extract(shape)?;
+    let result=match Solid::extract(shape.clone()) {
+        Ok(model)=>model,
+        Err(_)=>{
+            shape.split_closed_edges_and_faces(0.0001);
+            Solid::extract(shape)?
+        }
+    };
     println!("shortened exact prismatic slab: caps={caps}; z={top} -> {}",low.z);
     Ok(result)
 }
