@@ -6,7 +6,7 @@ Open a copy exported from WebCAD as `.webcad` or `.webcad.json`, choose a Part
 Studio, and compare. The lab does not upload, store or resave the file.
 
 ## Full reference viewer and render timing
-The tab picker includes every Part Studio and assembly in the archive. **Полная
+The tab picker includes every Part Studio and assembly in the archive. **Оба движка** opens independent results in the same scale; an executable Truck prefix is labeled and never used as a completed assembly source. **Полная
 модель · OpenCascade** uses the regular WebCAD feature builder and its assembly
 solver, including nested placement, configuration variants and visibility.
 Select **Truck B-Rep** to rebuild supported assembly sources in Truck and place their
@@ -44,7 +44,7 @@ editable feature history, preserved names, or an assembled document.
 | Solid extrude | Blind, symmetric, two blind depths, numeric/plane starting offset, ending at a reference plane, and through-all cuts with a conservative extent computed from native bodies; no face-to-face, thin walls, surfaces or draft. |
 | **Truck + Manifold (mesh)** | Explicitly opt-in. Truck builds extrusions, Manifold performs add/remove/intersect on closed triangle meshes and solid revolutions around an in-plane axis (touching is allowed, crossing is rejected); also supports standalone Boolean from explicit native body IDs and non-copy XYZ translations. Extrusion Boolean operations currently require one existing body with default scope. No B-Rep topology or exact CAD dimensions are promised by this mode. |
 | Hole | Custom simple / counterbore cylinders from sketch points, through-all or flat-bottom blind, default scope. No tip cone, standards, tapped hole or countersink. |
-| STEP (opt-in Rust build) | Read-only exact bodies in standalone millimetre STEP with one closed shell per solid, including explicit closed composite groups; rejects product placements, cavities and incomplete faces. A read-only periodic seam is accepted only if the exact shell incidence and closed display mesh both validate. Geometry only, no STEP colors or assembly tree. |
+| STEP (opt-in Rust build) | Read-only exact bodies in standalone millimetre STEP with one closed shell per solid, including explicit closed composite groups; rejects product placements, cavities and incomplete faces. A read-only periodic seam is accepted only if the exact shell incidence and closed display mesh both validate. Verified planar trims use their exact boundary coordinates. An independently validated vertical prism uses its two actual caps and its exact straight or circular boundary curves for display, not the untrimmed extent of a cylindrical support surface. Geometry only, no STEP colors or assembly tree. |
 | Solid revolve (Truck B-Rep) | Full and partial rotations of a profile about an in-plane axis without touching or crossing the axis. Exact surfaces are retained. |
 | Fillet and chamfer (Truck B-Rep) | Constant circular radius or equal-distance bevel along straight full-height edges immediately after one straight-sided solid extrusion, or along the full top rim of a coaxial circular solid. The latter uses an exact revolved outline for the union of connected coaxial disks. Edges must match uniquely. Other rims, multi-body parts, imported edges, compound blends and variable radii are not supported. |
 | Other features | General native add/remove/intersect and edits on imported bodies are not supported. Placed STEP and STL import, general fillet/chamfer, shell, sweep, loft, pattern, derived models, arbitrary transformations, geometric face/edge anchors and drawings are not supported. Ordinary WebCAD is unchanged. |
@@ -76,9 +76,11 @@ Do not open the HTML as a `file://` URL: WASM and workers are fetched as assets.
 `npx tsc --noEmit -p experiments/truck/tsconfig.json`, and
 `npx vitest run experiments/truck/app/model.test.ts`.
 
-**Timing:** median of three uncached feature builds after one warm-up, excluding
-initialization, transfers between workers and the page, and rendering. Truck
-includes its TS sketch/command preparation, geometry and display triangles;
-the existing OpenCascade worker also calculates edge/face metadata. These are
-pipeline timings, not matched pure kernel calls. Check extents, triangles and
-mesh volume and treat tiny models as a smoke test, not a performance verdict.
+**Studio rebuild timing** in **Truck B-Rep**: one untimed rebuild per engine,
+then the median of five uncached rebuilds in alternating order. Both clocks
+cover preparation through receipt of the display mesh on the page; initialization
+and WebGL rendering are outside this measurement. OpenCascade still builds
+additional editing metadata, so this measures each application's pipeline,
+not identical kernel calls. No speed comparison is shown for unequal geometry
+or a supported prefix. Assembly series timings include cache labels and are
+not interchangeable with these uncached studio timings.

@@ -7,6 +7,7 @@ import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketc
 import { solveSketch } from '../../../src/sketch/solver';
 import type { MateResult } from '../../../src/kernel/protocol';
 import { treatPrismEdges } from './prismEdges';
+import { coaxialThroughCut } from './axialCut';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
 export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
@@ -110,6 +111,22 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     commands.push({ kind: 'geometry', index, name, id: features[index].id, op, tools });
     if (op === 'new') prisms.push(...tools.filter(t => !t.revolution).map(t => t.prism));
   }
+  function drill(target: Extract<Command,{kind:'geometry'}>, tools: Tool[], index: number, name: string) {
+    if(target.op!=='new' || target.tools.length!==1 || target.tools[0].revolution ||
+       tools.some(t=>t.revolution)) return false;
+    const base=target.tools[0].prism;
+    const cut=coaxialThroughCut(base,tools.map(t=>t.prism));
+    if(!cut)return false;
+    const at=commands.indexOf(target);
+    const i=prisms.indexOf(base);
+    if(at<0 || i<0)return false;
+    // Keep the original feature/part id. The cut is represented by exact
+    // analytic circles in the original extrusion, not a second mesh.
+    commands[at]={...target,index,name,tools:[{prism:cut}]};
+    prisms[i]=cut;
+    stack=undefined;
+    return true;
+  }
   for (let i = 0; i < features.length; i++) {
     const f = features[i];
     if (f.suppressed) continue;
@@ -195,6 +212,8 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             throw Error('недопустимая глубина или смещение');
           return { prism: prism(ref, start * sign, end * sign) };
         });
+        if (!meshOps && p.op==='remove' && p.mergeAll && commands.length===1 &&
+            commands[0].kind==='geometry' && drill(commands[0],tools,i,f.name)) continue;
         if (!meshOps && p.op === 'add' && p.mergeAll && commands.length === 1 && tools.length === 1) {
           const a = commands[0], b = diskOf(tools[0].prism);
           if (a.kind === 'geometry' && a.op === 'new' && a.tools.length === 1 && b) {
@@ -309,7 +328,6 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         if (!f.params.data || f.params.data.length > 6_666_668) throw Error('STEP пуст или слишком велик для эксперимента');
         commands.push({ kind: 'import', index: i, name: f.name, data: f.params.data, id: f.id, composite: !!f.params.composite });
       } else if (f.type === 'boolean' || f.type === 'transform') {
-        if (!meshOps) throw Error('эта операция пока поддерживается только в сеточном режиме');
         const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {
           if (r.kind !== 'part') throw Error('выбор должен ссылаться на целое тело, не на его грань');
           return r.partId;
@@ -318,11 +336,26 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           const p = f.params;
           const tools = ids(p.tools);
           const targets = ids(p.targets).filter(t => !tools.includes(t));
+          if(!meshOps){
+            // Preserve explicit target association and all source pads.
+            // Never guess the mapping of imported multi-body STEP solids.
+            if(p.op==='subtract' && p.keepTools && targets.length===1 && tools.length){
+              const bodies=new Map<string,{c:Extract<Command,{kind:'geometry'}>;tool:Tool}>();
+              for(const c of commands)if(c.kind==='geometry'&&c.op==='new'){
+                c.tools.forEach((tool,j)=>bodies.set(`${c.id}.${j}`,{c,tool}));
+              }
+              const target=bodies.get(targets[0]);
+              const source=tools.map(id=>bodies.get(id)?.tool);
+              if(target && source.every(t=>t!==undefined) && drill(target.c,source,i,f.name))continue;
+            }
+            throw Error('точный вырез Truck пока поддерживает раздельные соосные отверстия на выпуклой призме');
+          }
           if (p.op === 'union' || p.op === 'intersect' && !p.keepTools) {
             if (tools.length < 2) throw Error('нужно минимум два тела');
           } else if (!tools.length || !targets.length) throw Error('укажи исходные и целевые тела');
           commands.push({ kind: 'boolean', index: i, name: f.name, id: f.id, op: p.op, tools, targets, keep: p.keepTools });
         } else {
+          if(!meshOps) throw Error('эта операция пока поддерживается только в сеточном режиме');
           const p = f.params;
           const parts = ids(p.parts);
           if (!parts.length || p.mode !== 'translateXYZ') throw Error('пока поддержано только смещение XYZ выбранных тел');
