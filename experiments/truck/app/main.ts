@@ -404,6 +404,23 @@ function firstDifference(tab: ModelTab, reference: ReferenceResult, result: Refe
       }
     }
 }
+/** Display only an authored, executable prefix, never as a completed model.
+ * It is neither cached nor used as a source for assembly instances. */
+async function authoredPrefix(tab: PartStudioTab): Promise<ReferenceResult | undefined> {
+  const start=performance.now();
+  const features=timeline(tab), plan=prepare(features,doc.units,false);
+  if(!plan.issues.length || !plan.commands.length || plan.prefix >= features.length) return;
+  const client=truckClient(false);
+  try{
+    await client.ready;
+    const pack=await client.build(plan.commands);
+    const parts=groupBodies(tab,pack.parts??[],pack.groups??[]).filter(p=>!p.hidden);
+    return { parts, prepMs:performance.now()-start, cached:false, failures:[
+      `Показано только начало истории: ${plan.prefix} из ${features.length} шагов.`,
+      ...plan.issues.map(i=>i.feature+': '+i.reason),
+    ],missing:[],failedMates:[] };
+  } finally { client.terminate(); }
+}
 async function openPair(tab: ModelTab) {
   clear();
   lock(true);
@@ -419,7 +436,13 @@ async function openPair(tab: ModelTab) {
     }
     status.textContent=tab.name+': построение в Truck B-Rep…';
     try { truck=await buildNativeTab(tab); }
-    catch(e) { truckStats.textContent='Truck: '+String(e); }
+    catch(e) {
+      truckStats.textContent='Truck: '+String(e);
+      if(tab.type==='partStudio'){
+        try { truck=await authoredPrefix(tab); }
+        catch(prefixError){ note('Truck: начало модели тоже не построилось: '+String(prefixError)); }
+      }
+    }
     const box=modelBounds(...[oc,truck].filter((r):r is ReferenceResult=>r!==undefined));
     if (oc) {
       ocStats.textContent=describe(oc,drawReference(oc,box));
@@ -473,7 +496,7 @@ survey.onclick=async()=>{
   clear();lock(true);
   nativeCache.clear();
   resetReference();
-  mode.value='ref';labelRun();
+  mode.value='pair';labelRun();
   truckStats.textContent='Серия замеров OpenCascade. Truck сравнивается отдельно, без подмены исходных тел.';
   stopping=false;stopSurvey.hidden=false;stopSurvey.disabled=false;stopSurvey.textContent='Остановить';
   surveyResults.hidden=false;surveyResults.open=true;surveyRows.replaceChildren();
