@@ -29,7 +29,7 @@ In **Truck B-Rep**, the worker retains the Rust solid with its boundary faces,
 edges, and curve/surface definitions. The canvas receives only a derived mesh.
 The STEP download comes directly from the same retained solid, not from its
 triangles. At this stage it is enabled only for solids built from extrusions.
-Revolved and imported bodies remain exact in Truck, but their STEP re-export is
+Revolved and imported bodies, cap pockets, and beveled pins retain exact boundaries in Truck, but their STEP re-export is
 disabled instead of offering a file with unverified round-trip geometry. STEP
 is also disabled for the Manifold mode and when the comparison fails.
 If Truck built only a prefix, the download label and filename state exactly
@@ -45,8 +45,10 @@ editable feature history, preserved names, or an assembled document.
 | **Truck + Manifold (mesh)** | Explicitly opt-in. Truck builds extrusions, Manifold performs add/remove/intersect on closed triangle meshes and solid revolutions around an in-plane axis (touching is allowed, crossing is rejected); also supports standalone Boolean from explicit native body IDs and non-copy XYZ translations. Extrusion Boolean operations currently require one existing body with default scope. No B-Rep topology or exact CAD dimensions are promised by this mode. |
 | Hole | Custom simple / counterbore cylinders from sketch points, through-all or flat-bottom blind, default scope. No tip cone, standards, tapped hole or countersink. |
 | STEP (opt-in Rust build) | Read-only exact bodies in standalone millimetre STEP with one closed shell per solid, including explicit closed composite groups; rejects product placements, cavities and incomplete faces. A read-only periodic seam is accepted only if the exact shell incidence and closed display mesh both validate. Verified planar trims use their exact boundary coordinates. An independently validated vertical prism uses its two actual caps and its exact straight or circular boundary curves for display, not the untrimmed extent of a cylindrical support surface. Geometry only, no STEP colors or assembly tree. |
+| Exact prismatic cuts (Truck B-Rep) | Separate through-bores in a convex straight prism, concentric annular enlarge of an existing bore, one round blind opening from a cap, and separated straight rectangular shafts through a rectangular body. Touching, partially intersecting and ambiguous shapes still fail closed. |
+| Closed composite parts (Truck B-Rep) | Already-built, unambiguous native bodies can be grouped under their composite ID without remeshing or fusing them. |
 | Solid revolve (Truck B-Rep) | Full and partial rotations of a profile about an in-plane axis without touching or crossing the axis. Exact surfaces are retained. |
-| Fillet and chamfer (Truck B-Rep) | Constant circular radius or equal-distance bevel along straight full-height edges immediately after one straight-sided solid extrusion, or along the full top rim of a coaxial circular solid. The latter uses an exact revolved outline for the union of connected coaxial disks. Edges must match uniquely. Other rims, multi-body parts, imported edges, compound blends and variable radii are not supported. |
+| Fillet and chamfer (Truck B-Rep) | Constant circular radius or equal-distance bevel along straight full-height edges immediately after one straight-sided solid extrusion, or along the full top rim of a coaxial circular solid. The latter uses an exact revolved outline for the union of connected coaxial disks. Also complete equal-distance bevels around either or both caps of straight rectangular pins, including an independently verified group of pins. Edges must match uniquely. Other rims, imported edges, compound blends and variable radii are not supported. |
 | Other features | General native add/remove/intersect and edits on imported bodies are not supported. Placed STEP and STL import, general fillet/chamfer, shell, sweep, loft, pattern, derived models, arbitrary transformations, geometric face/edge anchors and drawings are not supported. Ordinary WebCAD is unchanged. |
 
 Both modes stop on the first unavailable step. The stand compares the prefix

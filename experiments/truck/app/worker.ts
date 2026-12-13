@@ -13,7 +13,7 @@ function freeBrep() { const old=brep; brep=undefined; old?.free(); }
 function build(commands: Command[]) {
   const groups: { id: string; count: number }[] = [];
   const prisms = commands.flatMap(c => {
-    if (c.kind === 'import') return [];
+    if (c.kind === 'import' || c.kind === 'composite') return [];
     if (c.kind !== 'geometry' || c.op !== 'new' || c.tools.some(t => t.revolution))
       throw Error('Нативная булева операция для этой геометрии не поддерживается');
     return c.tools.map((t, i) => {
@@ -48,7 +48,21 @@ function build(commands: Command[]) {
     cursor += size;
   }
   if (cursor !== flat.length) throw Error('Некорректный ответ Truck');
-  return { parts, groups };
+  if(!commands.some(c=>c.kind==='composite'))return {parts,groups};
+  const logical:{id:string; meshes:Float32Array[]}[]=[];
+  let at=0;
+  for(const g of groups){logical.push({id:g.id,meshes:parts.slice(at,at+g.count)});at+=g.count;}
+  if(at!==parts.length)throw Error('Неполное соответствие тел композиту');
+  for(const c of commands)if(c.kind==='composite'){
+    const members=c.members.map(id=>{
+      const matches=logical.filter(g=>g.id===id);
+      if(matches.length!==1)throw Error(c.name+': не найдена деталь '+id);
+      return matches[0];
+    });
+    for(const m of members)logical.splice(logical.indexOf(m),1);
+    logical.push({id:c.id+'.0',meshes:members.flatMap(m=>m.meshes)});
+  }
+  return {parts:logical.flatMap(g=>g.meshes),groups:logical.map(g=>({id:g.id,count:g.meshes.length}))};
 }
 
 let manifoldPromise: ReturnType<typeof createManifold> | undefined;
@@ -74,6 +88,7 @@ async function meshBuild(commands: Command[]) {
   try {
     for (const cmd of commands) {
       try {
+        if (cmd.kind === 'composite') throw Error('Композиты недоступны в сеточном режиме');
         if (cmd.kind === 'import') throw Error('Точный импорт STEP доступен только в режиме Truck B-Rep');
         if (cmd.kind === 'boolean') {
           if (cmd.op === 'union' || cmd.op === 'intersect' && !cmd.keep) {

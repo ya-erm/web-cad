@@ -615,7 +615,8 @@ run.onclick = async () => {
       const planned=prepare(timeline(studio).slice(0,supported),doc.units,meshOps);
       const r=await truck.build(planned.commands);
       const elapsed=performance.now()-start;
-      b=(r.parts??[]).map(positions=>({positions}));
+      b=meshOps ? (r.parts??[]).map(positions=>({positions}))
+        : groupBodies(studio,r.parts??[],r.groups??[]);
       if(i>0) bt.push(elapsed);
     };
     // A worker may have been used above to find the successfully supported
@@ -679,9 +680,9 @@ run.onclick = async () => {
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
       supported < features.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
       comparable ? 'Построены обе модели. Можно вращать и приближать каждую.' : 'Модели построены, но численное сравнение не прошло проверку.';
-    const exportVerified = commands.every(c => c.kind === 'geometry' && c.tools.every(t => !t.prism.revolve));
+    const exportVerified = commands.every(c => c.kind === 'geometry' && c.tools.every(t => !t.prism.revolve && !t.prism.pocket && !t.prism.bevel));
     if (!meshOps && comparable && truck && !exportVerified) {
-      note('Truck хранит тело с поверхностями. Экспорт STEP отключён для вращений и импортированных тел: обратный импорт пока не гарантирует ту же геометрию.');
+      note('Truck хранит тело с поверхностями. Экспорт STEP отключён для вращений, импортированных тел и глухих карманов: обратный импорт пока не гарантирует ту же геометрию.');
     }
     if (!meshOps && comparable && truck && exportVerified) {
       try {

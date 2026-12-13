@@ -18,7 +18,7 @@ use truck_shapeops::RobustSplitClosedEdgesAndFaces;
 mod planar_step;
 
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Segment {
     from: [f64; 3],
     via: Option<[f64; 3]>,
@@ -30,7 +30,24 @@ struct Prism {
     tolerance: f64,
     #[serde(default)]
     revolve: Option<Revolution>,
+    #[serde(default)]
+    pocket: Option<Pocket>,
+    #[serde(default)]
+    bevel: Option<CapBevel>,
 }
+
+/// A round blind opening in one cap, with exact floor and cutter depth.
+#[derive(Clone, Copy, Deserialize)]
+struct CapBevel { distance:f64, start:bool, end:bool }
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pocket {
+    floor: Vec<Segment>,
+    sweep: [f64;3],
+    on_end: bool,
+}
+
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,7 +138,106 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
         return Ok(builder::rsweep(&face, center, axis, Rad(r.radians.min(std::f64::consts::TAU))));
     }
     if normal.dot(sweep) < 0. { face.invert(); }
-    Ok(builder::tsweep(&face, sweep))
+    if let Some(bevel)=input.bevel {
+        if input.pocket.is_some(){return Err("Pin cap bevel and pocket cannot be combined".into());}
+        return bevel_rectangle(input,sweep,bevel);
+    }
+    let body = builder::tsweep(&face, sweep);
+    match &input.pocket {
+        None => Ok(body),
+        Some(pocket) => make_cap_pocket(body, input, pocket, origin, sweep),
+    }
+}
+
+fn bevel_rectangle(input:&Prism, sweep:Vector3, bevel:CapBevel) -> Result<Solid,String> {
+    use truck_modeling::{Face,Shell};
+    if input.loops.len()!=1||input.loops[0].len()!=4||input.loops[0].iter().any(|e|e.via.is_some()){
+        return Err("Pin cap bevel requires a straight rectangle".into());
+    }
+    let depth=sweep.magnitude();
+    let axis=sweep/depth;
+    let d=bevel.distance;
+    if !d.is_finite()||d<=1e-7||(!bevel.start&&!bevel.end)||
+       d*((bevel.start as u8+bevel.end as u8) as f64)>=depth-1e-7{
+        return Err("Invalid pin bevel depth".into());
+    }
+    let mut outline:Vec<_>=input.loops[0].iter().map(|s|Point3::from(s.from)).collect();
+    if (outline[1]-outline[0]).cross(outline[2]-outline[1]).dot(axis)<0.{outline.reverse();}
+    let mut small=Vec::new();
+    for i in 0..4 {
+        let p=outline[i];
+        let a=outline[(i+3)%4]-p;
+        let b=outline[(i+1)%4]-p;
+        if a.magnitude()<=2.*d||b.magnitude()<=2.*d||
+           a.dot(axis).abs()>1e-7||b.dot(axis).abs()>1e-7||a.normalize().dot(b.normalize()).abs()>1e-7{
+            return Err("Bevel needs four orthogonal edges and a positive end cap".into());
+        }
+        small.push(p+d*(a.normalize()+b.normalize()));
+    }
+    let mut sections=vec![(0.,if bevel.start{&small}else{&outline})];
+    if bevel.start {sections.push((d,&outline));}
+    if bevel.end {sections.push((depth-d,&outline));}
+    sections.push((depth,if bevel.end{&small}else{&outline}));
+    let vertices:Vec<_>=sections.iter().map(|(z,r)|r.iter().map(|p|builder::vertex(*p+axis**z)).collect::<Vec<_>>()).collect();
+    let rings:Vec<_>=vertices.iter().map(|r|(0..4).map(|i|builder::line(&r[i],&r[(i+1)%4])).collect::<Vec<_>>()).collect();
+    let face=|w:Wire|builder::try_attach_plane(&[w]).map_err(|e|e.to_string());
+    let mut faces:Vec<Face>=vec![face(Wire::from(rings[0].clone()).inverse())?];
+    for j in 0..vertices.len()-1 {
+        let uprights:Vec<_>=(0..4).map(|i|builder::line(&vertices[j][i],&vertices[j+1][i])).collect();
+        for i in 0..4{
+            faces.push(face(Wire::from(vec![rings[j][i].clone(),uprights[(i+1)%4].clone(),
+                rings[j+1][i].inverse(),uprights[i].inverse()]))?);
+        }
+    }
+    faces.push(face(Wire::from(rings.last().unwrap().clone()))?);
+    let solid=Solid::try_new(vec![faces.into_iter().collect::<Shell>()]).map_err(|e|format!("Invalid pin bevel: {e}"))?;
+    if !solid.is_geometric_consistent(){return Err("Pin bevel is not geometrically consistent".into());}
+    Ok(solid)
+}
+
+fn make_cap_pocket(body: Solid, input: &Prism, pocket: &Pocket, origin: Point3, sweep: Vector3) -> Result<Solid,String> {
+    use truck_modeling::{Face,Shell};
+    if pocket.floor.len()!=4 || pocket.floor.iter().any(|e|e.via.is_none()) {
+        return Err("A blind pocket needs four authored circle arcs".into());
+    }
+    let depth=sweep.magnitude();
+    let axis=sweep/depth;
+    let floor=(Point3::from(pocket.floor[0].from)-origin).dot(axis);
+    let cutter=Vector3::from(pocket.sweep);
+    let cap=if pocket.on_end{depth}else{0.};
+    if !floor.is_finite() || floor<=1e-7 || floor>=depth-1e-7 ||
+        !(cutter.dot(axis)+floor-cap).abs().is_finite() ||
+        (cutter.dot(axis)+floor-cap).abs()>1e-7 ||
+        cutter.cross(axis).magnitude()>1e-7 {
+        return Err("Pocket must end at one cap and have a strictly internal floor".into());
+    }
+    let tool=prism_solid(&Prism{loops:vec![pocket.floor.clone()],sweep:pocket.sweep,
+        tolerance:input.tolerance,revolve:None,pocket:None,bevel:None})?;
+    let cap_index=|shell:&Shell|->Option<usize>{
+        let mut ids=shell.iter().enumerate().filter(|(_,face)| {
+            let mut verts=face.vertex_iter().peekable();
+            verts.peek().is_some() && verts.all(|v| ((v.point()-origin).dot(axis)-cap).abs()<1e-7)
+        }).map(|(i,_)|i);
+        let id=ids.next()?;
+        if ids.next().is_some(){None}else{Some(id)}
+    };
+    let mut outer=body.into_boundaries();
+    let mut inner=tool.into_boundaries();
+    if outer.len()!=1||inner.len()!=1{return Err("Pocket needs one base shell and one tool shell".into());}
+    let mut outer=outer.pop().unwrap();
+    let mut inner=inner.pop().unwrap();
+    let outer_i=cap_index(&outer).ok_or("Could not resolve base cap")?;
+    let inner_i=cap_index(&inner).ok_or("Could not resolve pocket mouth")?;
+    let mut cap_wires=outer.remove(outer_i).boundaries();
+    let inner_wires=inner.remove(inner_i).boundaries();
+    if inner_wires.len()!=1{return Err("Pocket mouth must be one closed wire".into());}
+    cap_wires.extend(inner_wires.into_iter().map(|w|w.inverse()));
+    let cap_face=builder::try_attach_plane(&cap_wires).map_err(|e|e.to_string())?;
+    let shell:Shell=outer.into_iter().chain(inner.into_iter().map(|f:Face|f.inverse()))
+        .chain(std::iter::once(cap_face)).collect();
+    let solid=Solid::try_new(vec![shell]).map_err(|e|format!("Invalid pocket topology: {e}"))?;
+    if !solid.is_geometric_consistent(){return Err("Pocket faces are not geometrically consistent".into());}
+    Ok(solid)
 }
 
 fn solid_mesh(solid: &Solid, tolerance: f64) -> Result<Vec<f32>, String> {
@@ -164,7 +280,7 @@ impl BrepModel {
         }
         let parts = input.iter().map(|p| Ok((prism_solid(p)?, p.tolerance)))
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none()), #[cfg(feature = "step-import")] imports: Vec::new() })
+        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none() && p.pocket.is_none() && p.bevel.is_none()), #[cfg(feature = "step-import")] imports: Vec::new() })
     }
 }
 
@@ -399,10 +515,34 @@ pub fn build_prism(json: &str) -> Result<Box<[f32]>, JsValue> {
 mod tests {
     use super::*;
     #[test]
+    fn exact_pin_caps_and_pocket_create_closed_solids() {
+        let rect=||[[0.,0.,0.],[8.,0.,0.],[8.,6.,0.],[0.,6.,0.]].into_iter()
+            .map(|from|Segment{from,via:None}).collect::<Vec<_>>();
+        let volume=|s:Solid|{
+            let p=solid_mesh(&s,0.001).unwrap();
+            p.chunks_exact(9).map(|t|{
+                let a=Vector3::new(t[0] as f64,t[1] as f64,t[2] as f64);
+                let b=Vector3::new(t[3] as f64,t[4] as f64,t[5] as f64);
+                let c=Vector3::new(t[6] as f64,t[7] as f64,t[8] as f64);
+                a.dot(b.cross(c))/6.
+            }).sum::<f64>().abs()
+        };
+        let bevel=Prism {loops:vec![rect()],sweep:[0.,0.,4.],tolerance:0.001,revolve:None,pocket:None,
+            bevel:Some(CapBevel {distance:0.2,start:true,end:true})};
+        let expected=48.*3.6+0.4*(48.-14.*0.2+4.*0.2*0.2/3.);
+        assert!((volume(prism_solid(&bevel).unwrap())-expected).abs()<1e-4);
+        let at=|i:f64|[3.+(i*std::f64::consts::FRAC_PI_2).cos(),3.+(i*std::f64::consts::FRAC_PI_2).sin(),3.5];
+        let loops=(0..4).map(|i|Segment{from:at(i as f64),via:Some(at(i as f64+0.5))}).collect();
+        let pocket=Prism {loops:vec![rect()],sweep:[0.,0.,4.],tolerance:0.001,revolve:None,bevel:None,
+            pocket:Some(Pocket{floor:loops,sweep:[0.,0.,0.5],on_end:true})};
+        assert!((volume(prism_solid(&pocket).unwrap())-(192.-0.5*std::f64::consts::PI)).abs()<0.01);
+    }
+
+    #[test]
     fn rectangle_volume_and_bounds() {
         let input = Prism { loops: vec![
             [[0.,0.,0.],[40.,0.,0.],[40.,30.,0.],[0.,30.,0.]].into_iter().map(|from| Segment {from, via: None}).collect(),
-        ], sweep: [0.,0.,12.], tolerance: 0.02, revolve: None };
+        ], sweep: [0.,0.,12.], tolerance: 0.02, revolve: None, pocket: None, bevel: None };
         let mesh = prism_mesh(&input).unwrap();
         assert_eq!(mesh.len(), 12 * 9);
         assert!(mesh.chunks_exact(3).all(|p| p[0] >= 0. && p[0] <= 40. && p[1] >= 0. && p[1] <= 30. && p[2] >= 0. && p[2] <= 12.));
@@ -419,7 +559,7 @@ mod tests {
             };
             Segment { from: at(i as f64), via: Some(at(i as f64 + 0.5)) }
         }).collect::<Vec<_>>();
-        Prism { loops: vec![circle(10., 1.), circle(2., -1.)], sweep: [0.,0.,5.], tolerance, revolve: None }
+        Prism { loops: vec![circle(10., 1.), circle(2., -1.)], sweep: [0.,0.,5.], tolerance, revolve: None, pocket: None, bevel: None }
     }
 
     #[test]
@@ -448,7 +588,7 @@ mod tests {
             ([r-round,0.,top], None), ([0.,0.,top], None),
         ];
         let p = Prism { loops: vec![outline.into_iter().map(|(from,via)| Segment {from,via}).collect()],
-            sweep: [0.,0.,1.], tolerance: 0.01, revolve: Some(Revolution {
+            sweep: [0.,0.,1.], tolerance: 0.01, pocket: None, bevel: None, revolve: Some(Revolution {
                 origin: [0.,0.,0.], direction: [0.,0.,1.], radians: std::f64::consts::TAU, axis_edge: true,
             }) };
         let model = BrepModel::from_prisms(vec![p]).unwrap();
