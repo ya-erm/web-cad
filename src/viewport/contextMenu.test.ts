@@ -5,6 +5,7 @@ import { vertexSig } from '../kernel/sigs';
 import { activeAssembly, activeStudio, newAssemblyTab, newDocument, newPartStudio, useDoc } from '../store/docStore';
 import { useEditor } from '../store/editorStore';
 import { useAssembly } from '../assembly/sources';
+import { findInstance } from '../assembly/expand';
 import { t } from '../i18n';
 
 function viewportMenu(partId: string | null) {
@@ -32,6 +33,21 @@ afterEach(() => {
 });
 
 describe('viewport context menu export', () => {
+  it('resolves a flattened instance selected for export', () => {
+    const doc = newDocument('Model');
+    const asm = newAssemblyTab();
+    const instance: AssemblyInstance = { id: 'former-sub/leaf', name: 'Leaf', studioId: activeStudio(doc)!.id, partId: 'body', position: [0, 0, 0], rotation: [0, 0, 0] };
+    asm.instances = [instance];
+    doc.tabs.push(asm);
+    doc.activeTab = asm.id;
+    useDoc.setState({ doc, readOnly: true });
+
+    viewportMenu(instance.id).find((item) => item.label === t('Export part model'))?.action?.();
+
+    expect(useEditor.getState().exportOpen).toEqual({ instanceId: instance.id });
+    expect(findInstance(asm, useAssembly.getState().sources, instance.id)).toBe(instance);
+  });
+
   it('passes the picked leaf path to the part model export dialog', () => {
     const doc = newDocument('Model');
     const sub = newAssemblyTab('Sub-assembly');
@@ -110,13 +126,13 @@ describe('viewport context menu visibility', () => {
     const doc = newDocument('Model');
     const studio = activeStudio(doc)!;
     const asm = newAssemblyTab();
-    const instance: AssemblyInstance = { id: 'a', name: 'A', studioId: studio.id, partId: 'body', position: [0, 0, 0], rotation: [0, 0, 0] };
+    const instance: AssemblyInstance = { id: 'former-sub/leaf', name: 'A', studioId: studio.id, partId: 'body', position: [0, 0, 0], rotation: [0, 0, 0] };
     asm.instances = [instance, { ...instance, id: 'b' }];
     doc.tabs.push(asm);
     doc.activeTab = asm.id;
     useDoc.setState({ doc, readOnly: true });
 
-    hideFromViewport('a');
+    hideFromViewport(instance.id);
 
     const updated = useDoc.getState().doc;
     expect(activeAssembly(updated)?.instances.map((part) => !!part.hidden)).toEqual([true, false]);
@@ -127,13 +143,13 @@ describe('viewport context menu visibility', () => {
     const doc = newDocument('Model');
     const asm = newAssemblyTab();
     const sub = newAssemblyTab();
-    const instance: AssemblyInstance = { id: 'outer', name: 'Sub', studioId: sub.id, assemblyId: sub.id, partId: '', position: [0, 0, 0], rotation: [0, 0, 0] };
+    const instance: AssemblyInstance = { id: 'group/outer', name: 'Sub', studioId: sub.id, assemblyId: sub.id, partId: '', position: [0, 0, 0], rotation: [0, 0, 0] };
     asm.instances = [instance, { ...instance, id: 'other' }];
     doc.tabs.push(sub, asm);
     doc.activeTab = asm.id;
     useDoc.setState({ doc, readOnly: true });
 
-    hideFromViewport('outer/inner/body');
+    hideFromViewport('group/outer/inner/body');
 
     const updated = useDoc.getState().doc;
     expect(activeAssembly(updated)?.instances.map((part) => !!part.hidden)).toEqual([true, false]);

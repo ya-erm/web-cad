@@ -11,6 +11,16 @@ export const topInstance = (id: string) => {
   return i < 0 ? id : id.slice(0, i);
 };
 
+/** An instance stored in this tab, or the sub-assembly occurrence that owns a picked leaf. */
+export function owningInstance(tab: AssemblyTab, id: string): AssemblyInstance | undefined {
+  // Flattened assemblies can retain paths as IDs. Prefer an exact ID, then the longest sub-assembly prefix.
+  for (let end = id.length; end > 0; end = id.lastIndexOf('/', end - 1)) {
+    const candidateId = id.slice(0, end);
+    const instance = tab.instances.find((i) => i.id === candidateId);
+    if (instance && (end === id.length || instance.assemblyId)) return instance;
+  }
+}
+
 export const hasSubassemblies = (tab: AssemblyTab) => tab.instances.some((i) => i.assemblyId);
 
 /**
@@ -129,7 +139,7 @@ export function expandAssembly(tab: AssemblyTab, sources: AssemblySources): Asse
 
 /** An instance by id, a leaf of a sub-assembly (`X/inner`) included, placed in the assembly. */
 export function findInstance(tab: AssemblyTab, sources: AssemblySources, id: string): AssemblyInstance | undefined {
-  const top = tab.instances.find((i) => i.id === topInstance(id));
+  const top = owningInstance(tab, id);
   if (!top || top.id === id) return top;
   return leavesOf(top, sources).find((l) => l.id === id);
 }

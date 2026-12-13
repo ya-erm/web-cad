@@ -21,7 +21,7 @@ import { angleAbout, closestOnAxis, placedTriad, rayPlane, TRIAD, TRIAD_AXES, tr
 import { useDragPreview } from '../assembly/drag';
 import { animationOpen } from '../assembly/AnimateUI';
 import { explodeActive } from '../assembly/explode';
-import { findInstance, topInstance } from '../assembly/expand';
+import { findInstance, owningInstance, topInstance } from '../assembly/expand';
 import { explodeCommit, explodePreview } from '../assembly/BomExplodeUI';
 import { embedMode } from '../embed/mode';
 
@@ -2485,8 +2485,10 @@ export class Engine {
           label: t('Hide'), icon: 'eyeOff',
           action: () => {
             const doc = useDoc.getState();
-            if (activeAssembly(doc.doc)) {
-              setInstanceHidden(topInstance(pid), true);
+            const assembly = activeAssembly(doc.doc);
+            if (assembly) {
+              const instance = owningInstance(assembly, pid);
+              if (instance) setInstanceHidden(instance.id, true);
               return;
             }
             doc.update((d) => {
