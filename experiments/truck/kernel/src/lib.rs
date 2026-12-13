@@ -2,26 +2,16 @@
 use serde::Deserialize;
 use truck_meshalgo::tessellation::{MeshableShape, MeshedShape};
 use truck_modeling::{builder, InnerSpace, Point3, Rad, Solid, Vector3, Wire};
-use truck_stepio::out::{StepDesign, StepDisplay, StepHeaderDescriptor, StepModel};
-use truck_assembly::assy::{Assembly, NodeEntity};
-use truck_modeling::Matrix4;
+use truck_stepio::out::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "step-import")]
 use truck_meshalgo::{tessellation::RobustMeshableShape, filters::OptimizingFilter, analyzers::{ShellCondition, Topology}};
 #[cfg(feature = "step-import")]
-use truck_stepio::r#in::{step_geometry::{Curve3D, Surface}, convert::{ProductShape, StepAssembly}, Table};
-#[cfg(feature = "step-import")]
-use truck_modeling::{SquareMatrix, Transform};
+use truck_stepio::r#in::{alias::{Curve3D, Surface}, Table};
 #[cfg(feature = "step-import")]
 use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid as TopologicalSolid};
 #[cfg(feature = "step-import")]
-type StepSolid = CompressedSolid<Point3, Curve3D, Surface>;
-#[cfg(feature = "step-import")]
-struct ImportedSolid {
-    solid: StepSolid,
-    periodic: Vec<bool>,
-    placement: Matrix4,
-}
+type ImportedSolid = (CompressedSolid<Point3, Curve3D, Surface>, bool);
 #[cfg(feature = "step-import")]
 use truck_shapeops::RobustSplitClosedEdgesAndFaces;
 
@@ -88,7 +78,7 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
         }
         wires.push(Wire::from(edges));
     }
-    let mut face: truck_modeling::Face = builder::try_attach_plane(wires.clone()).map_err(|e| format!("Truck planar face: {e}"))?;
+    let mut face = builder::try_attach_plane(&wires).map_err(|e| format!("Truck planar face: {e}"))?;
     let sweep = Vector3::from(input.sweep);
     // The wire orientation is initially relative to the sketch, not the
     // direction of the sweep. Make the resulting solid outward for either direction.
@@ -120,13 +110,13 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
             let motion = samples.iter().map(|q| axis.cross(*q + (origin - center)))
                 .find(|d| d.magnitude() > 1e-7).ok_or("Degenerate axis profile")?;
             if normal.dot(motion) < 0. { wire = wire.inverse(); }
-            let shell = builder::cone(&wire, axis, Rad(std::f64::consts::TAU), 4);
+            let shell = builder::cone(&wire, axis, Rad(std::f64::consts::TAU));
             return Solid::try_new(vec![shell]).map_err(|e| format!("Invalid revolved solid: {e}"));
         }
         let motion = axis.cross(origin - center);
         if motion.magnitude() < 1e-7 { return Err("A profile touches the axis".into()); }
         if normal.dot(motion) < 0. { face.invert(); }
-        return Ok(builder::rsweep(&face, center, axis, Rad(r.radians.min(std::f64::consts::TAU)), 4));
+        return Ok(builder::rsweep(&face, center, axis, Rad(r.radians.min(std::f64::consts::TAU))));
     }
     if normal.dot(sweep) < 0. { face.invert(); }
     Ok(builder::tsweep(&face, sweep))
@@ -218,20 +208,8 @@ impl BrepModel {
             add(solid_mesh(solid, *tolerance).map_err(|e| JsValue::from_str(&e))?)?;
         }
         #[cfg(feature = "step-import")]
-        for body in &self.imports {
-            let mut display = Vec::new();
-            for (shell, periodic) in body.solid.boundaries.iter().zip(&body.periodic) {
-                let mut triangles = step_display(shell, *periodic).map_err(|e| JsValue::from_str(&e))?;
-                for p in triangles.chunks_exact_mut(3) {
-                    let q = body.placement.transform_point(Point3::new(p[0] as f64, p[1] as f64, p[2] as f64));
-                    if !(q.x.is_finite() && q.y.is_finite() && q.z.is_finite()) {
-                        return Err(JsValue::from_str("Invalid placed STEP vertices"));
-                    }
-                    p.copy_from_slice(&[q.x as f32, q.y as f32, q.z as f32]);
-                }
-                display.extend(triangles);
-            }
-            add(display)?;
+        for (solid, periodic) in &self.imports {
+            add(step_display(&solid.boundaries[0], *periodic).map_err(|e| JsValue::from_str(&e))?)?;
         }
         Ok(packed.into_boxed_slice())
     }
@@ -249,12 +227,8 @@ impl BrepModel {
         };
         if self.parts.is_empty() { return Err(JsValue::from_str("No exact solid body to export")); }
         let solids: Vec<_> = self.parts.iter().map(|(solid, _)| solid.compress()).collect();
-        let mut assembly = Assembly::<_, _, Matrix4, _>::new();
-        assembly.create_node(NodeEntity {
-            shape: solids.iter().map(StepModel::from).collect::<Vec<_>>(),
-            attrs: Default::default(),
-        });
-        Ok(StepDisplay::new(header, StepDesign::new(assembly)).to_string())
+        let models: StepModels<'_, _, _, _> = solids.iter().collect();
+        Ok(CompleteStepDisplay::new(models, header).to_string())
     }
 }
 
@@ -334,119 +308,47 @@ fn closed_periodic_shell(shell: &CompressedShell<Point3, Curve3D, Surface>) -> b
 }
 
 #[cfg(feature = "step-import")]
-fn validated_body(solid: StepSolid, placement: Matrix4) -> Result<ImportedSolid, String> {
-    if solid.boundaries.is_empty() || solid.boundaries.len() > 64 {
-        return Err("Unsupported STEP boundary count".into());
+fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
+    if step.len() > 5_000_000 { return Err("STEP resource exceeds the experimental limit".into()); }
+    let normalized = step.chars().filter(|c| !c.is_ascii_whitespace()).collect::<String>().to_ascii_uppercase();
+    // This release handles standalone, unplaced millimetre solids. Never
+    // quietly drop product transforms, void shells, or switch measurement units.
+    if !normalized.starts_with("ISO-10303-21;") || !normalized.contains("DATA;#")
+        || !normalized.contains("SI_UNIT(.MILLI.,.METRE.)")
+        || normalized.matches(",.METRE.)").count() != normalized.matches("SI_UNIT(.MILLI.,.METRE.)").count()
+        || ["MAPPED_ITEM(", "ITEM_DEFINED_TRANSFORMATION(", "BREP_WITH_VOIDS(", "OPEN_SHELL(",
+            "ORIENTED_CLOSED_SHELL(", "FACETED_BREP(", "SHELL_BASED_SURFACE_MODEL(",
+            "CONVERSION_BASED_UNIT('INCH'", "CONVERSION_BASED_UNIT('FOOT'"].iter().any(|x| normalized.contains(x))
+    {
+        return Err("Supported: standalone millimetre STEP solids with no placements or void shells".into());
     }
-    let mut boundaries = Vec::new();
-    let mut periodic = Vec::new();
-    for mut shell in solid.boundaries {
-        if shell.faces.is_empty() || shell.edges.is_empty() ||
-            shell.edges.iter().any(|e| e.vertices.0 >= shell.vertices.len() || e.vertices.1 >= shell.vertices.len()) ||
-            shell.faces.iter().any(|f| f.boundaries.is_empty() || f.boundaries.iter().any(|w| w.is_empty() || w.iter().any(|i| i.index >= shell.edges.len()))) {
-            return Err("Incomplete STEP face boundaries".into());
-        }
+    let table = Table::from_step(step).ok_or("Could not parse STEP")?;
+    let solid_count = normalized.matches("MANIFOLD_SOLID_BREP(").count();
+    if table.shell.is_empty() || table.shell.len() > 128 || table.shell.len() != solid_count {
+        return Err("STEP must have one closed shell per solid".into());
+    }
+    let mut shells: Vec<_> = table.shell.iter().collect();
+    shells.sort_by_key(|(id, _)| **id);
+    shells.into_iter().map(|(_, raw)| {
+        let mut shell: CompressedShell<Point3, Curve3D, Surface> = table.to_compressed_shell(raw)
+            .map_err(|e| format!("Unsupported STEP geometry: {e}"))?;
+        if shell.faces.len() != raw.cfs_faces.len() { return Err("Some STEP faces were not imported".into()); }
         let topology = match Shell::extract(shell.clone()) {
             Ok(t) => t,
             Err(_) => {
-                if closed_periodic_shell(&shell) && step_display(&shell, true).is_ok() {
-                    boundaries.push(shell);
-                    periodic.push(true);
-                    continue;
+                // Prefer preserving a closed STEP periodic shell before
+                // running the editable topology splitter. Upstream split
+                // can assert on some valid toroidal seam arrangements.
+                let valid_periodic = closed_periodic_shell(&shell);
+                if valid_periodic && step_display(&shell, true).is_ok() {
+                    return Ok((CompressedSolid { boundaries: vec![shell] }, true));
                 }
                 shell.robust_split_closed_edges_and_faces(0.0001);
                 Shell::extract(shell).map_err(|e| format!("Invalid STEP topology after splitting periodic edges: {e}"))?
             }
         };
-        let compressed = TopologicalSolid::try_new(vec![topology])
-            .map_err(|e| format!("STEP shell is not closed: {e}"))?.compress();
-        boundaries.extend(compressed.boundaries);
-        periodic.push(false);
-    }
-    Ok(ImportedSolid { solid: CompressedSolid { boundaries }, periodic, placement })
-}
-
-#[cfg(feature = "step-import")]
-fn rigid_matrix(m: Matrix4) -> bool {
-    let axes = [m.x.truncate(), m.y.truncate(), m.z.truncate()];
-    let tol = 1e-6;
-    let [a,b,c] = axes;
-    let scalars: &[f64; 16] = m.as_ref();
-    scalars.iter().all(|x| x.is_finite()) &&
-        axes.iter().all(|v| (v.magnitude2() - 1.0).abs() < tol) &&
-        a.dot(b).abs() < tol && a.dot(c).abs() < tol && b.dot(c).abs() < tol &&
-        (a.cross(b).dot(c) - 1.0).abs() < tol &&
-        m.x.w.abs() < tol && m.y.w.abs() < tol && m.z.w.abs() < tol && (m.w.w - 1.0).abs() < tol
-}
-
-#[cfg(feature = "step-import")]
-fn placed_bodies(assy: &StepAssembly) -> Result<Vec<ImportedSolid>, String> {
-    let roots: Vec<_> = assy.top_nodes().collect();
-    if roots.len() != 1 { return Err("Ambiguous STEP product roots".into()); }
-    let mut stack = vec![(roots[0].index(), Matrix4::identity(), 0)];
-    let mut bodies = Vec::new();
-    let mut visited = 0;
-    while let Some((id, placement, depth)) = stack.pop() {
-        visited += 1;
-        if depth > 32 || visited > 1500 || !rigid_matrix(placement) {
-            return Err("Unsupported STEP occurrence depth, count, or non-rigid placement".into());
-        }
-        let node = assy.node(id);
-        let before = bodies.len();
-        for shape in node.shape() {
-            match shape {
-                ProductShape::Solid(solid) => {
-                    if bodies.len() >= 500 { return Err("Too many STEP solid occurrences".into()); }
-                    bodies.push(validated_body(solid.clone(), placement)?);
-                }
-                ProductShape::Matrix(_) => {} // coordinate frames are not bodies
-                ProductShape::Shells(_) => return Err("Surface models in STEP products are unsupported".into()),
-            }
-        }
-        if before == bodies.len() && node.is_terminal() {
-            return Err("A STEP leaf product has no solid representation".into());
-        }
-        for edge in node.edges() {
-            let transform = Matrix4::try_from(edge.matrix()).map_err(|e| e.to_string())?;
-            stack.push((edge.nodes().1, placement * transform, depth + 1));
-        }
-    }
-    if bodies.is_empty() { return Err("Empty STEP product".into()); }
-    Ok(bodies)
-}
-
-#[cfg(feature = "step-import")]
-fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
-    if step.len() > 5_000_000 { return Err("STEP resource exceeds the experimental limit".into()); }
-    let normalized = step.chars().filter(|c| !c.is_ascii_whitespace()).collect::<String>().to_ascii_uppercase();
-    if !normalized.starts_with("ISO-10303-21;") || !normalized.contains("DATA;#")
-        || !normalized.contains("SI_UNIT(.MILLI.,.METRE.)")
-        || normalized.matches(",.METRE.)").count() != normalized.matches("SI_UNIT(.MILLI.,.METRE.)").count()
-        || ["MAPPED_ITEM(", "OPEN_SHELL(", "FACETED_BREP(", "SHELL_BASED_SURFACE_MODEL(",
-            "CONVERSION_BASED_UNIT('INCH'", "CONVERSION_BASED_UNIT('FOOT'"].iter().any(|x| normalized.contains(x))
-    {
-        return Err("Supported: millimetre STEP B-Reps without mapped items or open surfaces".into());
-    }
-    let table = Table::from_step(step).ok_or("Could not parse STEP")?;
-    if normalized.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE(") || normalized.contains("ITEM_DEFINED_TRANSFORMATION(") {
-        let occurrences = normalized.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE(").count();
-        if occurrences == 0 || occurrences > 500 || occurrences != table.next_assembly_usage_occurrence.len()
-            || normalized.matches("ITEM_DEFINED_TRANSFORMATION(").count() != table.item_defined_transformation.len() {
-            return Err("STEP placement graph is incomplete or too large".into());
-        }
-        let assy = table.step_assy().map_err(|e| e.to_string())?;
-        if assy.all_edges().count() != occurrences { return Err("Some STEP occurrences are unrepresented".into()); }
-        return placed_bodies(&assy);
-    }
-    let count = normalized.matches("MANIFOLD_SOLID_BREP(").count() + normalized.matches("BREP_WITH_VOIDS(").count();
-    if table.manifold_solid_brep.len() != count || count == 0 || count > 128 {
-        return Err("Missing or ambiguous STEP solid records".into());
-    }
-    let mut solids: Vec<_> = table.manifold_solid_brep.iter().collect();
-    solids.sort_by_key(|(id, _)| **id);
-    solids.into_iter().map(|(_, record)| {
-        let solid = table.to_compressed_solid(record).map_err(|e| format!("Unsupported STEP geometry: {e}"))?;
-        validated_body(solid, Matrix4::identity())
+        let solid = TopologicalSolid::try_new(vec![topology]).map_err(|e| format!("STEP shell is not a closed solid: {e}"))?;
+        Ok((solid.compress(), false))
     }).collect()
 }
 
@@ -518,31 +420,4 @@ mod tests {
         assert!(model.parts[0].0.face_iter().any(|f| matches!(f.surface(), truck_modeling::Surface::RevolutedCurve(_))));
     }
 
-}
-
-// A/B diagnostic only: a 40 × 30 × 12 block with a transversal 2 × 2 mm cut.
-#[cfg(feature = "step-import")]
-#[wasm_bindgen]
-pub fn probe_boolean() -> Result<Box<[f32]>, JsValue> {
-    let prism = |(x,y,z,w,h,d): (f64,f64,f64,f64,f64,f64)| Prism {
-        loops: vec![[[x,y,z],[x+w,y,z],[x+w,y+h,z],[x,y+h,z]].into_iter()
-            .map(|from| Segment { from, via: None }).collect()],
-        sweep: [0.0,0.0,d], tolerance: 0.004, revolve: None,
-    };
-    let base = prism_solid(&prism((0.,0.,0.,40.,30.,12.))).map_err(|e| JsValue::from_str(&e))?;
-    let mut tool = prism_solid(&prism((4.,4.,-2.,2.,2.,16.))).map_err(|e| JsValue::from_str(&e))?;
-    tool.not();
-    let result = truck_shapeops::and(&base, &tool, 0.0005)
-        .ok_or_else(|| JsValue::from_str("No exact result for transversal slot"))?;
-    if result.boundaries().len() != 1 || !result.is_geometric_consistent() {
-        return Err(JsValue::from_str("The exact candidate did not close one geometrically consistent solid"));
-    }
-    let mut mesh = result.triangulation(0.004).to_polygon();
-    mesh.put_together_same_attrs(0.00001).remove_degenerate_faces().remove_unused_attrs();
-    if mesh.shell_condition() != ShellCondition::Closed {
-        return Err(JsValue::from_str("The diagnostic cut mesh did not close"));
-    }
-    let p = polygon_positions(mesh).map_err(|e| JsValue::from_str(&e))?;
-    let mut out=vec![1.,p.len() as f32]; out.extend(p);
-    Ok(out.into_boxed_slice())
 }
