@@ -38,7 +38,7 @@ test('assembly solves connectors supplied by the native source rather than the s
   const asm: AssemblyTab = {id:'fastened',name:'Fastened',type:'assembly',instances:[
     {id:'a',name:'A',studioId:studio.id,partId:'one.0',position:[0,0,0],rotation:[0,0,0],fixed:true},
     {id:'b',name:'B',studioId:studio.id,partId:'two.0',position:[50,0,0],rotation:[0,0,0]},
-  ],mates:[{id:'mate',name:'Mate',type:'fastened',
+  ],mates:[{id:'mate',name:'Mate',type:'fastened',flip:false,
     a:{instance:'a',connector:{kind:'connector',featureId:'ca'}},
     b:{instance:'b',connector:{kind:'connector',featureId:'cb'}}}]};
   doc.tabs.push(asm);
