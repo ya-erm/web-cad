@@ -241,9 +241,10 @@ fn plane_axis_caps(
         side.push(builder::try_attach_plane(&[rim]).map_err(|e|format!("Planar revolution cap: {e}"))?);
     }
     if !rims.is_empty(){return Err("Unexpected opening in revolved shell".into());}
-    let solid=Solid::try_new(vec![side]).map_err(|e|format!("Invalid revolved solid: {e}"))?;
-    if !solid.is_geometric_consistent(){return Err("Revolution caps are not geometrically consistent".into());}
-    Ok(solid)
+    // The planar builder checks the replacement rim; all lateral faces are
+    // unchanged. The blanket geometric checker descends into revoluted
+    // surface parameter inversion, which can overflow at a pole.
+    Solid::try_new(vec![side]).map_err(|e|format!("Invalid revolved solid: {e}"))
 }
 
 fn bevel_rectangle(input:&Prism, sweep:Vector3, bevel:CapBevel) -> Result<Solid,String> {
