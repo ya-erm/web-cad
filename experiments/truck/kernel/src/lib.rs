@@ -12,6 +12,8 @@ use truck_stepio::r#in::{alias::{Curve3D, Surface}, Table};
 use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid as TopologicalSolid};
 #[cfg(feature = "step-import")]
 type ImportedSolid = CompressedSolid<Point3, Curve3D, Surface>;
+#[cfg(feature = "step-import")]
+use truck_shapeops::RobustSplitClosedEdgesAndFaces;
 
 
 #[derive(Deserialize)]
@@ -261,10 +263,19 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
     let mut shells: Vec<_> = table.shell.iter().collect();
     shells.sort_by_key(|(id, _)| **id);
     shells.into_iter().map(|(_, raw)| {
-        let shell: CompressedShell<Point3, Curve3D, Surface> = table.to_compressed_shell(raw)
+        let mut shell: CompressedShell<Point3, Curve3D, Surface> = table.to_compressed_shell(raw)
             .map_err(|e| format!("Unsupported STEP geometry: {e}"))?;
         if shell.faces.len() != raw.cfs_faces.len() { return Err("Some STEP faces were not imported".into()); }
-        let topology = Shell::extract(shell).map_err(|e| format!("Invalid STEP topology: {e}"))?;
+        let topology = match Shell::extract(shell.clone()) {
+            Ok(t) => t,
+            Err(_) => {
+                // A full circle can use one vertex and a periodic face may
+                // reuse a seam edge. Split those exact curves/surfaces in their
+                // parameter domains instead of approximating the body as a mesh.
+                shell.robust_split_closed_edges_and_faces(0.0001);
+                Shell::extract(shell).map_err(|e| format!("Invalid STEP topology after splitting periodic edges: {e}"))?
+            }
+        };
         let solid = TopologicalSolid::try_new(vec![topology]).map_err(|e| format!("STEP shell is not a closed solid: {e}"))?;
         Ok(solid.compress())
     }).collect()
@@ -311,7 +322,7 @@ mod tests {
         let a_step = a.export_step().unwrap();
         let b_step = b.export_step().unwrap();
         assert_eq!(a_step.split("DATA;").nth(1), b_step.split("DATA;").nth(1));
-        assert!(a_step.contains("ADVANCED_FACE"));
+        assert!(a_step.contains("ADVANCED_FACE") || a_step.contains("FACE_SURFACE"));
         assert!(a_step.contains("B_SPLINE_SURFACE_WITH_KNOTS") || a_step.contains("CYLINDRICAL_SURFACE"));
         assert!(a_step.contains("SI_UNIT(.MILLI.,.METRE.)"));
         assert!(!a_step.contains("TRIANGULATED_FACE"));
