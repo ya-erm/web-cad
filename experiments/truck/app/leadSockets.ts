@@ -10,7 +10,7 @@ const eps=1e-7;
  * at right angles. A stamp or taper outside the body is not used as the
  * cutting footprint. Keep existing cap recesses and all source tools. */
 export function leadSockets(base:Prism, tools:Prism[]):Prism|undefined {
-  if (base.revolve || base.bevel || base.slots || base.slab || base.loops.length!==1 ||
+  if (base.revolve || base.bevel || base.slots || base.slab || base.csg || base.loops.length!==1 ||
       base.pads && !base.pads.onEnd || !tools.length || tools.length>16) return;
   const d=v3.len(base.sweep);
   if (!Number.isFinite(d) || d<=eps) return;
@@ -24,7 +24,7 @@ export function leadSockets(base:Prism, tools:Prism[]):Prism|undefined {
   const footprints:Vec3[][]=[];
   const slots:NonNullable<Prism['slots']>=[];
   for (const tool of tools) {
-    if(tool.revolve || tool.bevel || tool.pocket || tool.pads || tool.slots || tool.slab || tool.loops.length!==1) return;
+    if(tool.revolve || tool.bevel || tool.pocket || tool.pads || tool.slots || tool.slab || tool.csg || tool.loops.length!==1) return;
     const loop=tool.loops[0], s=tool.sweep;
     if(loop.length<4 || loop.some(e=>e.via || !e.from.every(Number.isFinite)) ||
        !s.every(Number.isFinite) || v3.len(s)<=eps || Math.abs(v3.dot(s,n))>eps)return;

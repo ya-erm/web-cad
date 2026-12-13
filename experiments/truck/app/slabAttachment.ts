@@ -22,7 +22,7 @@ export function attachOnSlab(base:Prism, tools:Prism[]):Prism|undefined {
   const plane=v3.dot(origin,n);
   const next=[...(plan.attachments??[])];
   for(const tool of tools){
-    if(tool.slab||tool.pocket||tool.slots||tool.pads||tool.bevel||tool.revolve||tool.loops.length!==1)return;
+    if(tool.slab||tool.csg||tool.pocket||tool.slots||tool.pads||tool.bevel||tool.revolve||tool.loops.length!==1)return;
     if(next.some(a=>!isolated(a.tool,tool)))return;
     const [lo,hi]=projection(tool,n);
     if(!Number.isFinite(lo)||!Number.isFinite(hi)||hi-lo<e)return;

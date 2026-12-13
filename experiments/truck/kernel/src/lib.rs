@@ -69,6 +69,8 @@ struct Prism {
     slots: Vec<Pocket>,
     #[serde(default)]
     slab: Option<slab::SlabSpec>,
+    #[serde(default)]
+    csg: Option<Csg>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -99,6 +101,11 @@ struct Pad {
 }
 
 #[derive(Deserialize)]
+struct Csg { start:Box<Prism>, steps:Vec<CsgStep> }
+#[derive(Deserialize)]
+struct CsgStep { tool:Box<Prism>, add:bool }
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Revolution {
     origin: [f64; 3],
@@ -115,6 +122,32 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
         || input.loops.is_empty() || input.loops.len() > 100
     {
         return Err("Bad prism parameters".into());
+    }
+    if let Some(ops)=&input.csg{
+        #[cfg(not(feature = "step-import"))]
+        {let _=ops;return Err("Transversal Boolean module is not compiled".into());}
+        #[cfg(feature = "step-import")]
+        {
+            if ops.steps.is_empty() || ops.steps.len()>16 || ops.start.csg.is_some() ||
+               ops.steps.iter().any(|s|s.tool.csg.is_some()){
+                return Err("Unsupported nested transversal Boolean".into());
+            }
+            let mut body=prism_solid(&ops.start)?;
+            for (i,s) in ops.steps.iter().enumerate(){
+                let mut tool=prism_solid(&s.tool)?;
+                let tolerance=1e-5;
+                let result=if s.add {
+                    truck_shapeops::or(&body,&tool,tolerance)
+                }else{
+                    tool.not();
+                    truck_shapeops::and(&body,&tool,tolerance)
+                }.ok_or_else(||format!("Transversal Boolean {} has no exact result",i+1))?;
+                let shells=result.into_boundaries();
+                if shells.len()!=1{return Err(format!("Transversal Boolean {} did not keep one shell",i+1));}
+                body=Solid::try_new(shells).map_err(|e|format!("Transversal Boolean {}: {e}",i+1))?;
+            }
+            return Ok(body);
+        }
     }
     if let Some(spec)=&input.slab {
         if input.revolve.is_some() || input.bevel.is_some() || input.pocket.is_some() ||
@@ -331,7 +364,7 @@ fn make_cap_pocket(body: Solid, input: &Prism, pocket: &Pocket, origin: Point3, 
         return Err("Pocket must end at one cap and have a strictly internal floor".into());
     }
     let tool=prism_solid(&Prism{loops:vec![pocket.floor.clone()],sweep:pocket.sweep,
-        tolerance:input.tolerance,revolve:None,pocket:None,pads:None,slab:None,slots:vec![],bevel:None})?;
+        tolerance:input.tolerance,revolve:None,pocket:None,pads:None,slab:None,csg:None,slots:vec![],bevel:None})?;
     let mut outer=body.into_boundaries();
     let mut inner=tool.into_boundaries();
     if outer.len()!=1||inner.len()!=1{return Err("Pocket needs one base shell and one tool shell".into());}
@@ -378,7 +411,7 @@ fn make_cap_pads(body: Solid, input: &Prism, pads: &CapPads, origin: Point3, swe
             return Err("A straight pad must start on its cap and sweep outward".into());
         }
         let mut pad_shells=prism_solid(&Prism {loops:vec![patch.outline.clone()],sweep:patch.sweep,
-            tolerance:input.tolerance,revolve:None,pocket:None,pads:None,slab:None,slots:vec![],bevel:None})?.into_boundaries();
+            tolerance:input.tolerance,revolve:None,pocket:None,pads:None,slab:None,csg:None,slots:vec![],bevel:None})?.into_boundaries();
         if pad_shells.len()!=1 {return Err("Cap pad must have one shell".into());}
         let mut pad=pad_shells.pop().unwrap();
         let index=cap_index(&pad,origin,axis,cap).ok_or("Could not resolve pad base")?;
@@ -438,7 +471,7 @@ impl BrepModel {
         }
         let parts = input.iter().map(|p| Ok((prism_solid(p)?, p.tolerance)))
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none() && p.pocket.is_none() && p.pads.is_none() && p.slab.is_none() && p.slots.is_empty() && p.bevel.is_none()), #[cfg(feature = "step-import")] imports: Vec::new(), #[cfg(feature = "step-import")] trimmed_imports: Vec::new() })
+        Ok(Self { parts, can_export: input.iter().all(|p| p.revolve.is_none() && p.pocket.is_none() && p.pads.is_none() && p.slab.is_none() && p.csg.is_none() && p.slots.is_empty() && p.bevel.is_none()), #[cfg(feature = "step-import")] imports: Vec::new(), #[cfg(feature = "step-import")] trimmed_imports: Vec::new() })
     }
 }
 
@@ -747,13 +780,13 @@ mod tests {
                 a.dot(b.cross(c))/6.
             }).sum::<f64>().abs()
         };
-        let bevel=Prism {loops:vec![rect()],sweep:[0.,0.,4.],tolerance:0.001,revolve:None,pocket:None,pads:None,slab:None,slots:vec![],
+        let bevel=Prism {loops:vec![rect()],sweep:[0.,0.,4.],tolerance:0.001,revolve:None,pocket:None,pads:None,slab:None,csg:None,slots:vec![],
             bevel:Some(CapBevel {distance:0.2,start:true,end:true})};
         let expected=48.*3.6+0.4*(48.-14.*0.2+4.*0.2*0.2/3.);
         assert!((volume(prism_solid(&bevel).unwrap())-expected).abs()<1e-4);
         let at=|i:f64|[3.+(i*std::f64::consts::FRAC_PI_2).cos(),3.+(i*std::f64::consts::FRAC_PI_2).sin(),3.5];
         let loops=(0..4).map(|i|Segment{from:at(i as f64),via:Some(at(i as f64+0.5))}).collect();
-        let pocket=Prism {loops:vec![rect()],sweep:[0.,0.,4.],tolerance:0.001,revolve:None,pads:None,slab:None,slots:vec![],bevel:None,
+        let pocket=Prism {loops:vec![rect()],sweep:[0.,0.,4.],tolerance:0.001,revolve:None,pads:None,slab:None,csg:None,slots:vec![],bevel:None,
             pocket:Some(Pocket{floor:loops,sweep:[0.,0.,0.5],on_end:true})};
         assert!((volume(prism_solid(&pocket).unwrap())-(192.-0.5*std::f64::consts::PI)).abs()<0.01);
     }
@@ -762,7 +795,7 @@ mod tests {
     fn rectangle_volume_and_bounds() {
         let input = Prism { loops: vec![
             [[0.,0.,0.],[40.,0.,0.],[40.,30.,0.],[0.,30.,0.]].into_iter().map(|from| Segment {from, via: None}).collect(),
-        ], sweep: [0.,0.,12.], tolerance: 0.02, revolve: None, pocket: None, pads:None,slab:None,slots:vec![],bevel:None };
+        ], sweep: [0.,0.,12.], tolerance: 0.02, revolve: None, pocket: None, pads:None,slab:None,csg:None,slots:vec![],bevel:None };
         let mesh = prism_mesh(&input).unwrap();
         assert_eq!(mesh.len(), 12 * 9);
         assert!(mesh.chunks_exact(3).all(|p| p[0] >= 0. && p[0] <= 40. && p[1] >= 0. && p[1] <= 30. && p[2] >= 0. && p[2] <= 12.));
@@ -779,7 +812,7 @@ mod tests {
             };
             Segment { from: at(i as f64), via: Some(at(i as f64 + 0.5)) }
         }).collect::<Vec<_>>();
-        Prism { loops: vec![circle(10., 1.), circle(2., -1.)], sweep: [0.,0.,5.], tolerance, revolve: None, pocket: None, pads:None,slab:None,slots:vec![],bevel:None }
+        Prism { loops: vec![circle(10., 1.), circle(2., -1.)], sweep: [0.,0.,5.], tolerance, revolve: None, pocket: None, pads:None,slab:None,csg:None,slots:vec![],bevel:None }
     }
 
     #[test]
@@ -797,7 +830,7 @@ mod tests {
             let input=Prism {
                 loops:vec![rect(-4.,-4.,8.,0.)], sweep:[0.,0.,3.], tolerance:0.001, revolve:None, bevel:None,
                 pocket:Some(Pocket{floor:circle,sweep:[0.,0.,-0.5*dir],on_end:!on_end}),
-                slab:None,slots:vec![],
+                slab:None,csg:None,slots:vec![],
                 pads:Some(CapPads{on_end,patches:vec![
                     Pad{outline:rect(-3.,-3.,1.,cap),sweep:[0.,0.,0.4*dir]},
                     Pad{outline:rect(2.,2.,1.,cap),sweep:[0.,0.,0.6*dir]},
@@ -821,7 +854,7 @@ mod tests {
         let rect=|x:f64,y:f64,w:f64,z:f64| [[x,y,z],[x+w,y,z],[x+w,y+w,z],[x,y+w,z]].into_iter()
             .map(|from| Segment{from,via:None}).collect::<Vec<_>>();
         let input=Prism{loops:vec![rect(0.,0.,6.,0.)],sweep:[0.,0.,2.],tolerance:0.001,
-            revolve:None,pocket:None,pads:None,bevel:None,slab:None,slots:vec![
+            revolve:None,pocket:None,pads:None,bevel:None,slab:None,csg:None,slots:vec![
                 Pocket{floor:rect(1.,1.,1.,0.5),sweep:[0.,0.,-0.5],on_end:false},
                 Pocket{floor:rect(4.,4.,1.,0.25),sweep:[0.,0.,-0.25],on_end:false},
             ]};
@@ -874,6 +907,25 @@ mod tests {
         assert!((volume-(48.65+5.8*pi)).abs()<0.06,"volume {volume}");
     }
 
+    #[cfg(feature = "step-import")]
+    #[test]
+    fn exact_transverse_cut_keeps_one_closed_body() {
+        let p=|points:Vec<[f64;3]>,z:f64|Prism{
+            loops:vec![points.into_iter().map(|from|Segment{from,via:None}).collect()],
+            sweep:[0.,0.,z],tolerance:0.001,revolve:None,pocket:None,pads:None,slab:None,csg:None,bevel:None,slots:vec![],
+        };
+        let mut stock=p(vec![[0.,0.,0.],[4.,0.,0.],[4.,4.,0.],[0.,4.,0.]],2.);
+        let blank=p(vec![[0.,0.,0.],[4.,0.,0.],[4.,4.,0.],[0.,4.,0.]],2.);
+        let cutter=p(vec![[-1.,-1.,-0.5],[2.,-1.,-0.5],[-1.,2.,-0.5]],3.);
+        stock.csg=Some(Csg{start:Box::new(blank),steps:vec![CsgStep{tool:Box::new(cutter),add:false}]});
+        let out=prism_solid(&stock).unwrap();
+        let volume=solid_mesh(&out,0.001).unwrap().chunks_exact(9).map(|q|{
+            let p=|i|Vector3::new(q[i] as f64,q[i+1] as f64,q[i+2] as f64);
+            p(0).dot(p(3).cross(p(6)))/6.
+        }).sum::<f64>();
+        assert!((volume-31.).abs()<0.01,"volume {volume}");
+    }
+
     #[test]
     fn step_keeps_curved_faces_and_is_independent_of_display_resolution() {
         let a = BrepModel::from_prisms(vec![disk(0.02)]).unwrap();
@@ -900,7 +952,7 @@ mod tests {
             ([r-round,0.,top], None), ([0.,0.,top], None),
         ];
         let p = Prism { loops: vec![outline.into_iter().map(|(from,via)| Segment {from,via}).collect()],
-            sweep: [0.,0.,1.], tolerance: 0.01, pocket: None, pads:None,slab:None,slots:vec![],bevel:None, revolve: Some(Revolution {
+            sweep: [0.,0.,1.], tolerance: 0.01, pocket: None, pads:None,slab:None,csg:None,slots:vec![],bevel:None, revolve: Some(Revolution {
                 origin: [0.,0.,0.], direction: [0.,0.,1.], radians: std::f64::consts::TAU, axis_edge: true,
             }) };
         let model = BrepModel::from_prisms(vec![p]).unwrap();
@@ -918,7 +970,7 @@ mod tests {
             ([r-f,0.,high],None),([0.,0.,high],None),
         ];
         let input=Prism{loops:vec![outline.into_iter().map(|(from,via)|Segment{from,via}).collect()],
-            sweep:[0.,0.,1.],tolerance:0.001,pocket:None,pads:None,slab:None,slots:vec![],bevel:None,
+            sweep:[0.,0.,1.],tolerance:0.001,pocket:None,pads:None,slab:None,csg:None,slots:vec![],bevel:None,
             revolve:Some(Revolution{origin:[0.,0.,low],direction:[0.,0.,1.],radians:std::f64::consts::TAU,axis_edge:true})};
         let solid=prism_solid(&input).unwrap();
         assert_eq!(solid.face_iter().filter(|face| matches!(face.surface(),truck_modeling::Surface::Plane(_))).count(),2);
@@ -945,7 +997,7 @@ mod tests {
         let cube = |a:f64,b:f64| Prism {
             loops:vec![[[a,a,a],[b,a,a],[b,b,a],[a,b,a]].into_iter()
                 .map(|from| Segment {from,via:None}).collect()],
-            sweep:[0.,0.,b-a],tolerance:0.01,revolve:None,pocket:None,pads:None,slab:None,slots:vec![],bevel:None,
+            sweep:[0.,0.,b-a],tolerance:0.01,revolve:None,pocket:None,pads:None,slab:None,csg:None,slots:vec![],bevel:None,
         };
         let outer=prism_solid(&cube(0.,10.)).unwrap().into_boundaries().remove(0);
         let inner=prism_solid(&cube(2.,4.)).unwrap().into_boundaries().remove(0);

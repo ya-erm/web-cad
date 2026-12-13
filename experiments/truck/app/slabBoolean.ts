@@ -38,7 +38,7 @@ export function reframeBox(box:Prism,direction:Vec3):Prism|undefined {
 }
 
 export function editParallelPrism(base:Prism, tools:Prism[], add:boolean) {
-  const simple=(p:Prism)=>!p.revolve&&!p.bevel&&!p.pocket&&!p.pads&&!p.slots&&!p.slab;
+  const simple=(p:Prism)=>!p.revolve&&!p.bevel&&!p.pocket&&!p.pads&&!p.slots&&!p.slab&&!p.csg;
   if(base.slab?.plan.attachments?.length || !tools.length || (!base.slab&&!simple(base)) || tools.some(p=>!simple(p)))return;
   if(!base.slab && v3.len(v3.cross(v3.norm(base.sweep),v3.norm(tools[0].sweep)))>e){
     const reoriented=reframeBox(base,tools[0].sweep);

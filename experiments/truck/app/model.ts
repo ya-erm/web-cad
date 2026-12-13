@@ -18,7 +18,7 @@ import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
 
 type CapOpening = { floor: { from:Vec3; via?:Vec3 }[]; sweep:Vec3; onEnd:boolean };
-export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; slab?: {edits:SlabEdit[];plan:SlabPlan}; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
+export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; csg?: {start:Prism;steps:{tool:Prism;add:boolean}[]}; slab?: {edits:SlabEdit[];plan:SlabPlan}; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
 export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
 export type Tool = { prism: Prism; revolution?: RevolvedMesh };
 export type ImportedCut = {kind:'seat'; min:Vec3;max:Vec3} | {kind:'seat_window'; loop:Prism['loops'][number];sweep:Vec3} | { kind:'trim'; min:Vec3; max:Vec3 } | { kind:'bore'; origin:Vec3; radius:number; depth:number };
@@ -33,7 +33,7 @@ export type Issue = { feature: string; reason: string };
 /** Recognize exact axis-aligned cutter geometry, not feature names or IDs. */
 export function importedCut(tool:Tool,previous:readonly ImportedCut[]):ImportedCut|undefined {
   const p=tool.prism,eps=1e-7;
-  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.slots || p.slab || p.pads || p.loops.length!==1)return;
+  if(tool.revolution || p.revolve || p.bevel || p.pocket || p.slots || p.csg || p.slab || p.pads || p.loops.length!==1)return;
   const loop=p.loops[0], [dx,dy,dz]=p.sweep;
   if(Math.abs(dx)<eps&&dy<-eps&&Math.abs(dz)<eps){
     if(previous.length===0&&rectangle(p)){
@@ -153,6 +153,24 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     return { loops, sweep: v3.scale(frame.normal, depth), tolerance: Math.max(Math.min(profileSize * 6e-4, 0.025), 1e-4) };
   }
   function addGeometry(index: number, name: string, op: BoolOp, mergeAll: boolean, tools: Tool[]) {
+    if(!meshOps && mergeAll && (op==='add'||op==='remove') && tools.length<=6 && tools.length &&
+       tools.every(t=>!t.revolution&&!t.prism.csg) && commands.length===1 &&
+       commands[0].kind==='geometry' && commands[0].op==='new' && commands[0].tools.length===1 &&
+       !commands[0].tools[0].revolution){
+      const c=commands[0],base=c.tools[0].prism;
+      if((base.slab||base.csg) && (base.csg?.steps.length??0)+tools.length<=16){
+        const root=base.csg?.start??base;
+        const next={loops:root.loops,sweep:root.sweep,
+          tolerance:Math.min(base.tolerance,...tools.map(t=>t.prism.tolerance)),
+          csg:{start:root,steps:[...base.csg?.steps??[],...tools.map(({prism})=>({tool:prism,add:op==='add'}))]}};
+        commands[0]={...c,index,name,tools:[{prism:next}]};
+        const at=prisms.indexOf(base);
+        if(at>=0)prisms[at]=next;
+        for(const t of tools)for(const l of t.prism.loops)for(const {from,via} of l)
+          priorExtent=Math.max(priorExtent,v3.len(from)+v3.len(t.prism.sweep),via?v3.len(via)+v3.len(t.prism.sweep):0);
+        stack=undefined;return;
+      }
+    }
     if (op !== 'new' && !meshOps) throw Error('в Truck B-Rep эта булева операция пока не поддерживается');
     if (op !== 'new' && !mergeAll) throw Error('явная область слияния для выдавливания пока не поддерживается');
     if (!tools.length) throw Error('не выбран профиль');
@@ -383,7 +401,10 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             edited=p.op==='add'?attachOnSlab(base,t):undefined;
             edited??=editParallelPrism(base,t,p.op==='add');
           }
-          catch(err){throw Error('точная послойная операция Truck: '+(err instanceof Error?err.message:String(err)));}
+          catch(err){
+            if(!(err instanceof Error)||err.message!=='Incompatible slab profile')
+              throw Error('точная послойная операция Truck: '+(err instanceof Error?err.message:String(err)));
+          }
           if(edited){
             commands[0]={...c,index:i,name:f.name,tools:[{prism:edited}]};
             const at=prisms.indexOf(base);
@@ -416,11 +437,19 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           if (distances.some(d => d < -1e-7) && distances.some(d => d > 1e-7)) throw Error('профиль пересекает ось вращения');
           if (distances.some(d => d < -1e-7)) radial = v3.neg(radial);
           if (!meshOps) {
-            if (distances.some(d => Math.abs(d) < 1e-5)) throw Error('Truck B-Rep пока не вращает профиль, касающийся оси');
+            const onAxis=distances.some(d=>Math.abs(d)<1e-5);
             const turn = (p: Vec3) => v3.add(ax.origin, rotateVec(v3.sub(p, ax.origin), dir, start));
             const pr = prism(ref, 0, 1);
             pr.loops = pr.loops.map(loop => loop.map(s => ({ from: turn(s.from), ...(s.via ? { via: turn(s.via) } : {}) })));
-            pr.revolve = { origin: ax.origin, direction: dir, radians: sweep };
+            if(onAxis){
+              if(pr.loops.length!==1 || Math.abs(sweep-2*Math.PI)>1e-7)throw Error('поворот по осевой кромке требует полный оборот');
+              const ring=pr.loops[0], on=(p:Vec3)=>v3.len(v3.cross(v3.sub(p,ax.origin),dir))<1e-7;
+              const axial=ring.map((s,i)=>!s.via&&on(s.from)&&on(ring[(i+1)%ring.length].from)?i:-1).filter(i=>i>=0);
+              if(axial.length!==1)throw Error('профиль должен иметь ровно одну замыкающую осевую кромку');
+              const n=(axial[0]+1)%ring.length;
+              pr.loops=[[...ring.slice(n),...ring.slice(0,n)]];
+            }
+            pr.revolve = { origin: ax.origin, direction: dir, radians: sweep, ...(onAxis?{axisEdge:true}:{}) };
             return { prism: pr };
           }
           const contours = input.map(loop => loop.map((q): Vec2 => {

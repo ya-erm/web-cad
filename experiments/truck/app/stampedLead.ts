@@ -16,7 +16,7 @@ function span(a:number[]):Range {
 export function joinStampedStem(stem: Prism, stamp: Prism): Prism | undefined {
   const a=rectangle(stem), t=v3.len(stamp.sweep);
   if(!a || stem.bevel || !Number.isFinite(t) || t<=eps || stamp.revolve ||
-     stamp.bevel || stamp.pocket || stamp.slots || stamp.slab || stamp.pads || stamp.loops.length!==1) return;
+     stamp.bevel || stamp.pocket || stamp.slots || stamp.slab || stamp.csg || stamp.pads || stamp.loops.length!==1) return;
   const loop=stamp.loops[0], n=v3.scale(stamp.sweep,1/t);
   if(loop.length<4 || loop.some(e=>e.via || !e.from.every(Number.isFinite))) return;
   const begin=loop[0].from, u=v3.norm(stem.sweep);
@@ -49,7 +49,7 @@ export function joinStampedStem(stem: Prism, stamp: Prism): Prism | undefined {
  * supporting circles are safe for isolation; the revolve axis is handled
  * separately since arbitrary transverse faces cannot be bounded this way. */
 export function projection(p:Prism, axis:Vec3):Range {
-  if(p.slab)return [-Infinity,Infinity];
+  if(p.slab||p.csg)return [-Infinity,Infinity];
   if(p.revolve && v3.len(v3.cross(p.revolve.direction,axis))>1e-12) return [-Infinity,Infinity];
   const rings=(loop:Prism['loops'][number],sweep:Vec3):Range=>{
     const vals=loop.flatMap(({from,via},i)=>{
