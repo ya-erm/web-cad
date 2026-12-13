@@ -23,13 +23,16 @@ function build(commands: Command[], trimmed = false) {
     });
   });
   brep = new BrepModel(JSON.stringify(prisms));
-  for (const c of commands) if (c.kind === 'import') {
+  const stepCommands = commands.filter(c => c.kind === 'import').map(c => {
     const decoded = atob(c.data);
     const bytes = new Uint8Array(decoded.length);
     for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+    return { c, step: new TextDecoder().decode(bytes) };
+  });
+  const exactTrims = trimmed || stepCommands.some(({step})=>/\bITEM_DEFINED_TRANSFORMATION\s*\(/i.test(step));
+  for (const {c,step} of stepCommands) {
     try {
-      const step = new TextDecoder().decode(bytes);
-      const count = trimmed ? brep.import_trimmed_step(step) : brep.import_step(step);
+      const count = exactTrims ? brep.import_trimmed_step(step) : brep.import_step(step);
       if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
       else {
         if (!directStepBodyOrder(step,count)) throw Error('Порядок тел STEP нельзя однозначно сопоставить с исходником');
