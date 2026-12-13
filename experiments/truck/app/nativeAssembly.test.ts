@@ -16,14 +16,18 @@ test('Truck-only placement uses stable body IDs, multiplies nested transforms, a
   const doc = demo(), studio = doc.tabs[0] as PartStudioTab;
   const item = (id:string, partId='step.0'):AssemblyInstance =>
     ({ id, name:id, studioId:studio.id, partId, position:[2,0,0], rotation:[0,0,0] });
-  const sub:AssemblyTab = {id:'sub',name:'Nested',type:'assembly', instances:[item('real'),{...item('hidden'),hidden:true},item('missing','absent')]};
+  const sub:AssemblyTab = {id:'sub',name:'Nested',type:'assembly', instances:[item('real'),{...item('hidden','hidden.0'),hidden:true},item('missing','absent')]};
   const asm:AssemblyTab = {id:'root',name:'Root',type:'assembly',instances:[{
     ...item('parent'), studioId:'sub', assemblyId:'sub',position:[10,0,0],rotation:[0,0,90]
   }]};
   doc.tabs.push(sub,asm);
   const parts = groupBodies(studio,[triangle()],[{id:'step.0',count:1}]);
   const loaded:string[] = [];
-  const result = await truckAssembly(doc,asm,async s => { loaded.push(s.id); return {parts,cached:false}; });
+  const result = await truckAssembly(doc,asm,async (s, ids) => {
+    loaded.push(s.id);
+    expect([...ids].sort()).toEqual(['absent','hidden.0','step.0']);
+    return {parts,cached:false};
+  });
   expect(loaded).toEqual([studio.id]);
   expect(result.wanted).toBe(2);
   expect(result.shown).toBe(1);

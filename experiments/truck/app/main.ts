@@ -333,8 +333,9 @@ async function openReference(tab:ModelTab){
     resetReference();
   }finally{lock(false);}
 }
-async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
-  const previous = cache ? nativeCache.get(tab.id) : undefined;
+async function buildTruckStudio(tab: PartStudioTab, cache: boolean, wanted?: ReadonlySet<string>) {
+  const key = JSON.stringify([tab.id, wanted && [...wanted].sort()]);
+  const previous = cache ? nativeCache.get(key) : undefined;
   if (previous) return { ...await previous, cached: true };
   const task = (async () => {
     const features = timeline(tab);
@@ -359,6 +360,7 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
       // Each independent model owns a worker: a Rust trap cannot invalidate
       // completed siblings or leak half-built parts from the failed one.
       for (const group of independent) {
+        if (wanted && !group.some(c => [...wanted].some(id => id.startsWith(c.id + '.')))) continue;
         try { parts.push(...await build(group)); }
         catch(e) { failures.push(group.map(c=>c.name).join(", ") + ': ' + (e instanceof Error ? e.message : String(e))); }
       }
@@ -366,7 +368,7 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean) {
     const ids=new Set(parts.map(p=>p.id));
     return { parts, failures, mates:check.mates.filter(m=>m.owner && ids.has(m.owner)) };
   })();
-  if (cache) nativeCache.set(tab.id, task);
+  if (cache) nativeCache.set(key, task);
   return { ...await task, cached: false };
 }
 function drawNative(result: ReferenceResult, box?: THREE.Box3) {
@@ -377,7 +379,7 @@ async function openTruckAssembly(tab: Extract<ModelTab,{type:'assembly'}>) {
   clear(); lock(true);
   status.textContent = tab.name + ': построение источников в Truck B-Rep…';
   try {
-    const r = await truckAssembly(doc, tab, studio => buildTruckStudio(studio, true));
+    const r = await truckAssembly(doc, tab, (studio, ids) => buildTruckStudio(studio, true, ids));
     const frame = drawNative(r);
     truckStats.textContent = describe(r, frame);
     warn(r);
@@ -388,7 +390,7 @@ async function openTruckAssembly(tab: Extract<ModelTab,{type:'assembly'}>) {
   } finally { lock(false); }
 }
 async function buildNativeTab(tab: ModelTab): Promise<ReferenceResult> {
-  if (tab.type==='assembly') return truckAssembly(doc, tab, studio => buildTruckStudio(studio, true));
+  if (tab.type==='assembly') return truckAssembly(doc, tab, (studio, ids) => buildTruckStudio(studio, true, ids));
   const start=performance.now();
   const r=await buildTruckStudio(tab, true);
   return {...r, parts:r.parts.filter(p=>!p.hidden), prepMs:performance.now()-start,
