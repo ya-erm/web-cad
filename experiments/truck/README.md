@@ -7,7 +7,7 @@ Studio, and compare. The lab does not upload, store or resave the file.
 
 **Implemented in Truck:** fresh solid extrusions from sketch regions on Top,
 Front and Right, with exact lines and circular arcs (including circular holes),
-blind or symmetric depth and reverse direction. Sketch regions, constraints and
+blind or symmetric depth, numeric starting offsets and reverse direction. Sketch regions, constraints and
 expressions reuse the existing TypeScript implementation; body creation and
 meshing run in Truck 0.6.0 in its own WASM worker. Layout and topology references
 are not migrated. Boolean operations, rounds, imported/derived solids, custom

@@ -35,10 +35,22 @@ let studios: PartStudioTab[] = [];
 function populate() {
   studios = doc.tabs.filter((tab): tab is PartStudioTab => tab.type === 'partStudio');
   select.replaceChildren(...studios.map((s) => new Option(s.name, s.id)));
-  if (studios.some((s) => s.id === doc.activeTab)) select.value = doc.activeTab;
+  const active = doc.tabs.find((tab) => tab.id === doc.activeTab);
+  if (active?.type === 'partStudio') select.value = active.id;
+  else {
+    // An assembly often lists imported catalog parts first. Prefer a studio
+    // with editable geometry so the initial selection can be compared.
+    const firstSketch = studios.find((studio) =>
+      timeline(studio).find((f) => !f.suppressed && f.type !== 'variable')?.type === 'sketch');
+    if (firstSketch) select.value = firstSketch.id;
+  }
   byId('demo-mode').hidden = byId('demo-depth').hidden = !isDemo;
   run.disabled = !studios.length;
-  status.textContent = studios.length ? `${doc.name}: ${studios.length} Part Studio. Сборки, чертежи и другие вкладки не сравниваются.` : 'В файле нет Part Studio.';
+  status.textContent = studios.length
+    ? active?.type === 'assembly'
+      ? `${doc.name}: файл открыт. Активная вкладка — сборка «${active.name}». Для сравнения движков выбери отдельную вкладку Part Studio; сборка здесь не перестраивается.`
+      : `${doc.name}: ${studios.length} Part Studio. Сборки и чертежи не сравниваются.`
+    : 'В файле нет Part Studio.';
 }
 function loadDemo() {
   file.value = '';
@@ -259,7 +271,7 @@ run.onclick = async () => {
     ocStats.textContent = summary(a, comparable ? at : undefined);
     truckStats.textContent = both ? summary(b, comparable ? bt : undefined) : 'Нет сравнимых тел. См. ограничения выше.';
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
-      check.issues.length ? `Сравнен только общий префикс: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
+      check.issues.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
       comparable ? 'Построены обе модели. Можно вращать и приближать каждую.' : 'Модели построены, но численное сравнение не прошло проверку.';
   } catch (error) { status.textContent = 'Эксперимент остановился: ' + String(error); }
   finally { oc?.dispose(); truck?.terminate(); lock(false); }

@@ -26,3 +26,48 @@ test('comparison stops at the first unsupported operation, and does not append l
   studio.rollback = 2;
   expect(prepare(timeline(studio), doc.units).issues).toEqual([]);
 });
+
+test.each([
+  ['0 mm', false, false, 'blind', 0, 12],
+  ['0.7 cm', false, false, 'blind', 7, 12],
+  ['0.7 cm', true, false, 'blind', -7, 12],
+  ['0.7 cm', false, true, 'blind', -7, -12],
+  ['0.7 cm', true, true, 'symmetric', 13, -12],
+] as const)('matches start distance and direction: %s %s %s %s', (startDistance, startFlip, flip, endType, z, sweepZ) => {
+  const doc = demo();
+  const studio = doc.tabs[0] as PartStudioTab;
+  const extrusion = studio.features[1];
+  if (extrusion.type !== 'extrude') throw Error('Expected an extrusion');
+  Object.assign(extrusion.params, { startOffset: true, startType: 'blind', startDistance, startFlip, flip, endType });
+  const result = prepare(timeline(studio), doc.units);
+  expect(result.issues).toEqual([]);
+  expect(result.prisms[0].sweep[2]).toBe(sweepZ);
+  expect(result.prisms[0].loops[0].every((segment) => segment.from[2] === z)).toBe(true);
+});
+
+test('refuses entity-based start instead of silently placing the prism on the sketch plane', () => {
+  const doc = demo();
+  const studio = doc.tabs[0] as PartStudioTab;
+  const extrusion = studio.features[1];
+  if (extrusion.type !== 'extrude') throw Error('Expected an extrusion');
+  Object.assign(extrusion.params, { startOffset: true, startType: 'entity' });
+  const result = prepare(timeline(studio), doc.units);
+  expect(result.prisms).toEqual([]);
+  expect(result.prefix).toBe(1);
+  expect(result.issues[0].reason).toContain('грани');
+});
+
+test('evaluates a variable in the starting offset', () => {
+  const doc = demo();
+  const studio = doc.tabs[0] as PartStudioTab;
+  const extrusion = studio.features[1];
+  if (extrusion.type !== 'extrude') throw Error('Expected an extrusion');
+  studio.features.unshift({
+    id: 'var-start', type: 'variable', name: 'Offset',
+    params: { name: 'lift', value: '2 mm', varType: 'length', description: '' },
+  });
+  Object.assign(extrusion.params, { startOffset: true, startType: 'blind', startDistance: '#lift + 1 mm' });
+  const result = prepare(timeline(studio), doc.units);
+  expect(result.issues).toEqual([]);
+  expect(result.prisms[0].loops[0][0].from[2]).toBe(3);
+});

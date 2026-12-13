@@ -56,19 +56,23 @@ export function prepare(features: Feature[], units: CadDocument['units']) {
         sketches.set(f.id, { frame: STD_PLANES[p.plane.name], regions: computeRegions(solved.entities) });
       } else if (f.type === 'extrude') {
         const p = f.params;
-        if (p.op !== 'new' || p.bodyType === 'surface' || p.thin || p.draft || p.secondEnd || p.startOffset ||
+        if (p.op !== 'new' || p.bodyType === 'surface' || p.thin || p.draft || p.secondEnd ||
             (p.endType !== 'blind' && p.endType !== 'symmetric'))
           throw Error('поддерживается только новое сплошное тело с заданной глубиной, без булевых операций и дополнительных параметров');
         if (!p.profiles.length) throw Error('не выбран профиль');
         const depth = evaluate(p.depth, 'length', ec);
         if (!Number.isFinite(depth) || depth <= 1e-7 || depth > 1e6) throw Error('недопустимая глубина');
+        if (p.startOffset && p.startType === 'entity') throw Error('начало выдавливания от выбранной грани или точки не поддерживается');
+        const start = p.startOffset ? evaluate(p.startDistance || '0 mm', 'length', ec) * (p.startFlip ? -1 : 1) : 0;
+        if (!Number.isFinite(start) || Math.abs(start) > 1e6) throw Error('недопустимое начальное смещение');
         const step = p.profiles.map((r): Prism => {
           if (r.kind !== 'region') throw Error('выдавливание из грани тела не поддерживается');
           const sk = sketches.get(r.sketchId);
           const reg = sk && findRegion(sk.regions, r.key);
           if (!sk || !reg) throw Error('не удалось найти профиль эскиза');
           const signed = p.flip ? -depth : depth;
-          const loops = [reg.outer, ...reg.holes].map((l) => wire(l, sk.frame, p.endType === 'symmetric' ? -signed / 2 : 0));
+          const shift = start * (p.flip ? -1 : 1) - (p.endType === 'symmetric' ? signed / 2 : 0);
+          const loops = [reg.outer, ...reg.holes].map((l) => wire(l, sk.frame, shift));
           const xs = reg.polygon.map((q) => q[0]), ys = reg.polygon.map((q) => q[1]);
           const diagonal = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), depth);
           if (!Number.isFinite(diagonal) || diagonal > 1e6) throw Error('размер профиля вне диапазона эксперимента');
