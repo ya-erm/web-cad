@@ -8,12 +8,13 @@ use std::{collections::BTreeMap, rc::Rc};
 pub(super) struct TrimmedImport {
     boundaries: Rc<Vec<StepCompressedTrimmedShell>>,
     placement: Option<Pose>,
+    millimetres_per_unit: f64,
 }
 impl TrimmedImport {
     pub fn display(&self) -> Result<Vec<f32>,String> {
         let mut mesh=Vec::new();
         for shell in self.boundaries.iter() {
-            let m=shell.robust_triangulation(0.004);
+            let m=shell.robust_triangulation(0.004 / self.millimetres_per_unit);
             if m.faces.iter().any(|f|f.surface.is_none()) {
                 return Err("A STEP face with an explicit trim could not be tessellated".into());
             }
@@ -28,7 +29,11 @@ impl TrimmedImport {
                     if [q.x,q.y,q.z].iter().any(|x|!x.is_finite()||x.abs()>1e9) {
                         return Err("Non-finite or unbounded STEP vertex".into());
                     }
-                    mesh.extend([q.x as f32,q.y as f32,q.z as f32]);
+                    let mm=self.millimetres_per_unit;
+                    if [q.x,q.y,q.z].iter().any(|x| (x*mm).abs()>1e9) {
+                        return Err("STEP vertex exceeds millimetre bounds".into());
+                    }
+                    mesh.extend([(q.x*mm) as f32,(q.y*mm) as f32,(q.z*mm) as f32]);
                 }
             }
         }
@@ -41,16 +46,27 @@ impl TrimmedImport {
 pub(super) fn read(step:&str) -> Result<Vec<TrimmedImport>,String> {
     if step.len()>5_000_000 {return Err("STEP resource exceeds the experimental limit".into());}
     let upper:String=step.chars().filter(|c| !c.is_ascii_whitespace()).collect::<String>().to_ascii_uppercase();
-    if !upper.starts_with("ISO-10303-21;") || !upper.contains("SI_UNIT(.MILLI.,.METRE.)")
-        || upper.matches(",.METRE.)").count()!=upper.matches("SI_UNIT(.MILLI.,.METRE.)").count()
-        || ["MAPPED_ITEM(", "OPEN_SHELL(", "FACETED_BREP(", "SHELL_BASED_SURFACE_MODEL(",
-            "CONVERSION_BASED_UNIT('INCH'", "CONVERSION_BASED_UNIT('FOOT'"].iter().any(|s|upper.contains(s)) {
+    let legacy_mm=upper.contains("SI_UNIT(.MILLI.,.METRE.)")
+        && upper.matches(",.METRE.)").count()==upper.matches("SI_UNIT(.MILLI.,.METRE.)").count();
+    if !upper.starts_with("ISO-10303-21;") ||
+        ["OPEN_SHELL(", "FACETED_BREP(", "SHELL_BASED_SURFACE_MODEL(",
+         "CONVERSION_BASED_UNIT("].iter().any(|s|upper.contains(s)) {
         return Err("Unsupported STEP units, placements or non-solid models".into());
     }
     use truck_stepio::r#in::ruststep::parser;
     let parsed=parser::parse(step).map_err(|_|"Could not parse STEP occurrence metadata")?;
     if parsed.data.len()!=1 {return Err("Expected one STEP data section".into());}
     let rows=&parsed.data[0].entities;
+    if upper.contains("MAPPED_ITEM(") && !step_occurrences::drafting_maps_only(rows) {
+        return Err("Unsupported mapped solid placement".into());
+    }
+    let millimetres_per_unit=if legacy_mm {1.0} else {
+        if upper.contains("ITEM_DEFINED_TRANSFORMATION(") || upper.contains("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(") {
+            return Err("STEP metre placements need context conversion".into());
+        }
+        step_occurrences::metres_from_brep_contexts(rows).map_err(|_|"Unsupported STEP solid length contexts")?;
+        1000.0
+    };
     let definitions=step_occurrences::solid_definitions(rows)?;
     let placement=step_occurrences::occurrences(rows)?;
     if placement.is_some() && upper.contains("BREP_WITH_VOIDS(") {
@@ -79,9 +95,9 @@ pub(super) fn read(step:&str) -> Result<Vec<TrimmedImport>,String> {
     if let Some(positions)=placement {
         positions.into_iter().map(|(shell,pose)|{
             let boundaries=solids.get(&shell).ok_or("Unknown placed STEP solid")?.clone();
-            Ok(TrimmedImport{boundaries,placement:Some(pose)})
+            Ok(TrimmedImport{boundaries,placement:Some(pose),millimetres_per_unit})
         }).collect()
     } else {
-        Ok(solids.into_values().map(|boundaries|TrimmedImport{boundaries,placement:None}).collect())
+        Ok(solids.into_values().map(|boundaries|TrimmedImport{boundaries,placement:None,millimetres_per_unit}).collect())
     }
 }

@@ -146,6 +146,96 @@ pub(super) fn occurrences(entities: &[EntityInstance]) -> Result<Option<Vec<(u64
     Ok(Some(result))
 }
 
+
+fn referenced(p:&Parameter, id:u64)->bool {
+    match p {
+        Parameter::Ref(Name::Entity(n)) => *n==id,
+        Parameter::List(ps) => ps.iter().any(|p|referenced(p,id)),
+        Parameter::Typed {parameter,..} => referenced(parameter,id),
+        _ => false,
+    }
+}
+
+// Permit mapped items only if their full reference scan ends in drafting
+// models (optionally through a style). Never discard a mapped solid occurrence.
+pub(super) fn drafting_maps_only(entities:&[EntityInstance])->bool {
+    let mut simple=BTreeMap::new();
+    let mut groups=Vec::new();
+    for e in entities {
+        match e {
+            EntityInstance::Simple{id,record}=>{simple.insert(*id,record);}
+            EntityInstance::Complex{id,subsuper}=>groups.push((*id,&subsuper.0)),
+        }
+    }
+    let users=|id| {
+        simple.iter().filter_map(|(&k,r)|
+            referenced(&r.parameter,id).then_some((k,r.name.as_str())))
+            .chain(groups.iter().filter_map(|(k,recs)|
+                recs.iter().any(|r|referenced(&r.parameter,id)).then_some((*k,"complex"))))
+            .collect::<Vec<_>>()
+    };
+    let maps=simple.iter().filter(|(_,r)|r.name=="MAPPED_ITEM").collect::<Vec<_>>();
+    if maps.len()>64{return false;}
+    maps.into_iter().all(|(&id,_)|{
+        let uses=users(id);
+        !uses.is_empty() && uses.into_iter().all(|(k,name)|{
+            name=="DRAUGHTING_MODEL" ||
+              (name=="STYLED_ITEM" && {
+                let parents=users(k);
+                !parents.is_empty() && parents.iter().all(|(_,n)|*n=="DRAUGHTING_MODEL")
+              })
+        })
+    })
+}
+
+// STEP length units belong to a geometric representation context, not to
+// every entity in the file. Restrict scaling to uniform metre geometry;
+// other units or mixed solid contexts must not be approximated.
+pub(super) fn metres_from_brep_contexts(entities:&[EntityInstance])->Result<(),&'static str>{
+    let mut simple=BTreeMap::new();
+    let mut complex=BTreeMap::new();
+    for e in entities {
+        match e {
+            EntityInstance::Simple{id,record}=>{simple.insert(*id,record);}
+            EntityInstance::Complex{id,subsuper}=>{complex.insert(*id,&subsuper.0);}
+        }
+    }
+    let mut accounted=BTreeSet::new();
+    let mut ctxs=BTreeSet::new();
+    for r in simple.values().filter(|r|r.name=="ADVANCED_BREP_SHAPE_REPRESENTATION") {
+        let contents=list_refs(r,1)?;
+        for id in contents {
+            let item=simple.get(&id).ok_or(INVALID)?;
+            match item.name.as_str(){
+                "MANIFOLD_SOLID_BREP"=>{if !accounted.insert(id){return Err(INVALID);}},
+                "AXIS2_PLACEMENT_3D"=>{},
+                _=>return Err(INVALID),
+            }
+        }
+        ctxs.insert(reference(r,2)?);
+    }
+    if accounted.is_empty() || simple.iter().any(|(i,r)|
+        r.name=="BREP_WITH_VOIDS" || (r.name=="MANIFOLD_SOLID_BREP" && !accounted.contains(i))) {
+        return Err(INVALID);
+    }
+    for ctx in ctxs {
+        let context=complex.get(&ctx).ok_or(INVALID)?;
+        let units=context.iter().find(|r|r.name=="GLOBAL_UNIT_ASSIGNED_CONTEXT").ok_or(INVALID)?;
+        let mut length_units=0;
+        for id in list_refs(units,0)? {
+            let unit=complex.get(&id).ok_or(INVALID)?;
+            if !unit.iter().any(|r|r.name=="LENGTH_UNIT"){continue;}
+            let si=unit.iter().find(|r|r.name=="SI_UNIT").ok_or(INVALID)?;
+            if !matches!(args(si)?,[Parameter::NotProvided,Parameter::Enumeration(s)] if s=="METRE"){
+                return Err(INVALID);
+            }
+            length_units+=1;
+        }
+        if length_units!=1{return Err(INVALID);}
+    }
+    Ok(())
+}
+
 /// Solid entity IDs paired with their outer boundary IDs, in boundary order.
 pub(super) fn solid_definitions(entities:&[EntityInstance]) -> Result<Vec<(u64,u64)>, &'static str> {
     let mut rows=Vec::new();
@@ -218,6 +308,25 @@ mod tests {
         #9=ITEM_DEFINED_TRANSFORMATION('','',#4,#5);
         #10=(REPRESENTATION_RELATIONSHIP('','',#7,#8) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#9) SHAPE_REPRESENTATION_RELATIONSHIP());
         #11=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#10,#98);";
+    #[test]
+    fn metres_are_checked_on_solid_contexts_not_drawing_contexts() {
+        let rows="
+            #1=MANIFOLD_SOLID_BREP('',#20);
+            #2=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#1),#4);
+            #3=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.));
+            #4=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#3)) REPRESENTATION_CONTEXT('',''));
+            #5=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+            #6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#5)) REPRESENTATION_CONTEXT('',''));
+            #7=MAPPED_ITEM('',#11,#12);
+            #8=STYLED_ITEM('',(#13),#7);
+            #9=DRAUGHTING_MODEL('',(#7,#8),#6);";
+        assert!(metres_from_brep_contexts(&parse(rows)).is_ok());
+        assert!(drafting_maps_only(&parse(rows)));
+        assert!(metres_from_brep_contexts(&parse(&rows.replace("(#1),#4", "(#1),#6"))).is_err());
+        assert!(!drafting_maps_only(&parse(&rows.replace("DRAUGHTING_MODEL", "SHAPE_REPRESENTATION"))));
+        let bad=format!("{rows} #10=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#7),#6);");
+        assert!(!drafting_maps_only(&parse(&bad)));
+    }
     #[test]
     fn placement_respects_two_nonidentical_coordinate_frames() {
         let o=occurrences(&parse(PLACED)).unwrap().unwrap();
