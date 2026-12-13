@@ -141,7 +141,9 @@ pub(crate) fn replace(solid:&Solid,low:Point3,high:Point3,window:Option<&[Window
     for(i,f) in t.faces.iter().enumerate(){
         if i==front||i==back||removed.contains(&i){continue;}
         if matches!(f.surface,Surface::Plane(_)){
-            let n=f.surface.normal(0.,0.);let p=f.surface.subs(0.,0.);
+            let n=f.surface.normal(0.,0.);
+            let first=f.boundaries.first().and_then(|w|w.first()).ok_or("Empty imported face")?;
+            let p=t.vertices[t.edges[first.index].vertices.0];
             let center=low+(high-low)*0.5;
             let span=high-low;
             let extent=0.5*(n.x.abs()*span.x+n.y.abs()*span.y+n.z.abs()*span.z);
