@@ -2,14 +2,16 @@
 use serde::Deserialize;
 use truck_meshalgo::tessellation::{MeshableShape, MeshedShape};
 use truck_modeling::{builder, InnerSpace, Point3, Rad, Solid, Vector3, Wire};
-use truck_stepio::out::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
+use truck_stepio::out::{StepDesign, StepDisplay, StepHeaderDescriptor, StepModel};
+use truck_assembly::assy::{Assembly, NodeEntity};
+use truck_modeling::Matrix4;
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "step-import")]
 use truck_meshalgo::{tessellation::RobustMeshableShape, filters::OptimizingFilter, analyzers::{ShellCondition, Topology}};
 #[cfg(feature = "step-import")]
-use truck_stepio::r#in::{alias::{Curve3D, Surface}, convert::{ProductShape, StepAssembly}, Table};
+use truck_stepio::r#in::{step_geometry::{Curve3D, Surface}, convert::{ProductShape, StepAssembly}, Table};
 #[cfg(feature = "step-import")]
-use truck_modeling::{Matrix4, SquareMatrix, Transform};
+use truck_modeling::{SquareMatrix, Transform};
 #[cfg(feature = "step-import")]
 use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid as TopologicalSolid};
 #[cfg(feature = "step-import")]
@@ -86,7 +88,7 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
         }
         wires.push(Wire::from(edges));
     }
-    let mut face = builder::try_attach_plane(&wires).map_err(|e| format!("Truck planar face: {e}"))?;
+    let mut face: truck_modeling::Face = builder::try_attach_plane(wires.clone()).map_err(|e| format!("Truck planar face: {e}"))?;
     let sweep = Vector3::from(input.sweep);
     // The wire orientation is initially relative to the sketch, not the
     // direction of the sweep. Make the resulting solid outward for either direction.
@@ -118,13 +120,13 @@ fn prism_solid(input: &Prism) -> Result<Solid, String> {
             let motion = samples.iter().map(|q| axis.cross(*q + (origin - center)))
                 .find(|d| d.magnitude() > 1e-7).ok_or("Degenerate axis profile")?;
             if normal.dot(motion) < 0. { wire = wire.inverse(); }
-            let shell = builder::cone(&wire, axis, Rad(std::f64::consts::TAU));
+            let shell = builder::cone(&wire, axis, Rad(std::f64::consts::TAU), 4);
             return Solid::try_new(vec![shell]).map_err(|e| format!("Invalid revolved solid: {e}"));
         }
         let motion = axis.cross(origin - center);
         if motion.magnitude() < 1e-7 { return Err("A profile touches the axis".into()); }
         if normal.dot(motion) < 0. { face.invert(); }
-        return Ok(builder::rsweep(&face, center, axis, Rad(r.radians.min(std::f64::consts::TAU))));
+        return Ok(builder::rsweep(&face, center, axis, Rad(r.radians.min(std::f64::consts::TAU)), 4));
     }
     if normal.dot(sweep) < 0. { face.invert(); }
     Ok(builder::tsweep(&face, sweep))
@@ -247,8 +249,12 @@ impl BrepModel {
         };
         if self.parts.is_empty() { return Err(JsValue::from_str("No exact solid body to export")); }
         let solids: Vec<_> = self.parts.iter().map(|(solid, _)| solid.compress()).collect();
-        let models: StepModels<'_, _, _, _> = solids.iter().collect();
-        Ok(CompleteStepDisplay::new(models, header).to_string())
+        let mut assembly = Assembly::<_, _, Matrix4, _>::new();
+        assembly.create_node(NodeEntity {
+            shape: solids.iter().map(StepModel::from).collect::<Vec<_>>(),
+            attrs: Default::default(),
+        });
+        Ok(StepDisplay::new(header, StepDesign::new(assembly)).to_string())
     }
 }
 

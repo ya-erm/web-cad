@@ -21,12 +21,12 @@ lab.innerHTML = `
 <label>Деталь или сборка<select id="studio"></select></label>
 <label id="demo-mode">Пример<select id="sample"><option value="box">Блок</option><option value="hole">Пластина с круглым отверстием</option></select></label>
 <label id="demo-depth">Глубина, мм<input id="depth" type="number" min="0.1" max="10000" step="1" value="12"></label>
-<label>Режим<select id="mode"><option value="ref">Полная модель · OpenCascade</option><option value="brep" selected>Truck B-Rep</option><option value="mesh">Truck + Manifold (по сетке)</option></select></label>
+<label>Режим<select id="mode"><option value="pair">Оба движка</option><option value="ref">Полная модель · OpenCascade</option><option value="brep" selected>Truck B-Rep</option><option value="mesh">Truck + Manifold (по сетке)</option></select></label>
 <button id="run">Сравнить</button><button id="survey" class="secondary" hidden>Замерить все вкладки</button><button id="stop-survey" class="secondary" hidden>Остановить</button><button id="reset" class="secondary">Вернуть пример</button></section>
 <p id="status" role="status" aria-live="polite"></p><p><a id="save-step" hidden download>Скачать STEP из Truck</a></p><ul id="issues"></ul>
 <details id="survey-results" hidden><summary>Замеры вкладок</summary><div class="bench-scroll"><table><thead><tr>
 <th scope="col">Вкладка</th><th scope="col">Геометрия</th><th scope="col">Первый кадр</th><th scope="col">Тёплый кадр</th><th scope="col">Результат</th><th scope="col">Truck B-Rep</th>
-</tr></thead><tbody id="survey-rows"></tbody></table></div><p>Первые три колонки времени относятся к OpenCascade. Замер на текущем устройстве. Сборки OpenCascade используют уже подготовленные детали из этой серии. В колонке Truck время есть только там, где он сам построил всю вкладку.</p></details>
+</tr></thead><tbody id="survey-rows"></tbody></table></div><p>Первые три колонки времени относятся к OpenCascade. Замер на текущем устройстве. Сборки OpenCascade используют уже подготовленные детали из этой серии. Строка открывает обе модели в одном масштабе. Замеры неполной или отличающейся модели не используются для сравнения скорости.</p></details>
 <div class="grid">
  <section><h2>OpenCascade <small>C++ / WASM</small></h2><div id="oc-canvas" class="canvas"></div><pre id="oc-stats"></pre></section>
  <section><h2>Truck <small>Rust / WASM</small></h2><div id="truck-canvas" class="canvas"></div><pre id="truck-stats"></pre></section>
@@ -51,7 +51,7 @@ let reference: Reference | undefined;
 function resetReference() { reference?.dispose(); reference=undefined; }
 const nativeCache = new Map<string, Promise<{ parts:PartMesh[]; mates:MateResult[] }>>();
 function currentTab() { return tabs.find(t=>t.id===select.value); }
-function labelRun() { run.textContent = currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
+function labelRun() { run.textContent = mode.value === 'pair' ? 'Показать оба' : currentTab()?.type==='assembly' || mode.value==='ref' ? 'Открыть и замерить' : 'Сравнить'; }
 function populate() {
   tabs = modelTabs(doc);
   const selectables = (type:ModelTab['type'],name:string) => {
@@ -102,7 +102,7 @@ async function openFile(selected: File) {
   doc = parsed.doc;
   versions = parsed.versions;
   isDemo = false;
-  mode.value = 'ref';
+  mode.value = 'pair';
   replaceProject();
 }
 file.onchange = async () => {
@@ -307,9 +307,13 @@ function warn(r:ReferenceResult) {
   for (const f of r.failures) note(f);
 }
 const ref=()=>reference??=new Reference(doc,versions);
-function drawReference(r:ReferenceResult) {
+function modelBounds(...results: ReferenceResult[]) {
   const box=new THREE.Box3();
-  for(const p of r.parts)for(const v of p.bbox)box.expandByPoint(new THREE.Vector3(...v));
+  for (const r of results) for (const p of r.parts) for (const v of p.bbox)
+    box.expandByPoint(new THREE.Vector3(...v));
+  return box;
+}
+function drawReference(r:ReferenceResult, box=modelBounds(r)) {
   return showOc(r.parts, box, true, true);
 }
 async function openReference(tab:ModelTab){
@@ -368,16 +372,14 @@ async function openTruckAssembly(tab: Extract<ModelTab,{type:'assembly'}>) {
     note(String(e));
   } finally { lock(false); }
 }
-async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
-  try {
-    const start=performance.now();
-    const result: ReferenceResult = tab.type === 'assembly'
-      ? await truckAssembly(doc, tab, studio => buildTruckStudio(studio, true))
-      : await buildTruckStudio(tab, true).then(r => ({ ...r, parts:r.parts.filter(p=>!p.hidden), prepMs:performance.now()-start, failures:[], missing:[], failedMates:[] }));
-    if(warningCount(result)) {
-      const reason = [...result.failures, ...result.missing, ...result.failedMates];
-      return (tab.type === 'assembly' ? brief(result)+' · ' : '')+'Нет полной модели · '+reason.join('; ');
-    }
+async function buildNativeTab(tab: ModelTab): Promise<ReferenceResult> {
+  if (tab.type==='assembly') return truckAssembly(doc, tab, studio => buildTruckStudio(studio, true));
+  const start=performance.now();
+  const r=await buildTruckStudio(tab, true);
+  return {...r, parts:r.parts.filter(p=>!p.hidden), prepMs:performance.now()-start,
+    failures:[], missing:[], failedMates:[]};
+}
+function firstDifference(tab: ModelTab, reference: ReferenceResult, result: ReferenceResult): string | undefined {
     const a=stats(reference.parts), b=stats(result.parts);
     const byId = new Map(result.parts.map(p=>[p.id,p]));
     if(!result.parts.length || reference.parts.length!==result.parts.length || a.box.isEmpty() || b.box.isEmpty())
@@ -401,7 +403,47 @@ async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<strin
         }
       }
     }
-    const draw=drawNative(result,a.box.clone().union(b.box));
+}
+async function openPair(tab: ModelTab) {
+  clear();
+  lock(true);
+  let oc: ReferenceResult | undefined, truck: ReferenceResult | undefined;
+  status.textContent=tab.name+': построение в OpenCascade…';
+  try {
+    try {
+      oc=await deadline(ref().build(tab),165_000);
+      ocStats.textContent='Геометрия OpenCascade построена. Ожидается Truck.';
+    } catch(e) {
+      ocStats.textContent='OpenCascade: '+String(e);
+      resetReference();
+    }
+    status.textContent=tab.name+': построение в Truck B-Rep…';
+    try { truck=await buildNativeTab(tab); }
+    catch(e) { truckStats.textContent='Truck: '+String(e); }
+    const box=modelBounds(...[oc,truck].filter((r):r is ReferenceResult=>r!==undefined));
+    if (oc) {
+      ocStats.textContent=describe(oc,drawReference(oc,box));
+      for(const msg of [...oc.failures,...oc.missing,...oc.failedMates]) note('OpenCascade: '+msg);
+    }
+    if (truck) {
+      truckStats.textContent=describe(truck,drawNative(truck,box));
+      for(const msg of [...truck.failures,...truck.missing,...truck.failedMates]) note('Truck: '+msg);
+    }
+    const problem=!oc || !truck || warningCount(oc) || warningCount(truck)
+      ? 'Не обе модели построены полностью' : firstDifference(tab,oc,truck);
+    status.textContent=tab.name+': '+(problem ? problem+'. Не сравнивай скорость.' : 'обе модели построены и прошли предварительную сверку.');
+  } finally { lock(false); }
+}
+async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
+  try {
+    const result=await buildNativeTab(tab);
+    if(warningCount(result)) {
+      const reason = [...result.failures, ...result.missing, ...result.failedMates];
+      return (tab.type === 'assembly' ? brief(result)+' · ' : '')+'Нет полной модели · '+reason.join('; ');
+    }
+    const problem=firstDifference(tab,reference,result);
+    if(problem) return problem;
+    const draw=drawNative(result,modelBounds(reference,result));
     return draw ? `Геометрия ${ms(result.prepMs)}${result.cached?' (кэш)':''} · первый ${ms(draw.first)} · тёплый ${ms(draw.warm)}` : 'Построено, кадр не замерен';
   }catch(e){return `Нет полной модели · ${String(e)}`;}
 }
@@ -413,7 +455,7 @@ function showRow(tab:ModelTab,r?:ReferenceResult,t?:FrameTimes,error?:unknown,tr
   first.scope='row';
   const open=document.createElement('button');
   open.type='button';open.className='secondary bench-link';open.textContent=tab.name;
-  open.onclick=()=>{if(run.disabled)return;select.value=tab.id;mode.value='ref';labelRun();void openReference(tab);};
+  open.onclick=()=>{if(run.disabled)return;select.value=tab.id;mode.value='pair';labelRun();void openPair(tab);};
   first.append(open);row.append(first);
   const cells=r?[
     ms(r.prepMs)+(r.cached?' · кэш':''),
@@ -473,6 +515,7 @@ run.onclick = async () => {
   }
   const studio = currentTab();
   if (!studio) return;
+  if (mode.value === 'pair') return openPair(studio);
   if (mode.value === 'ref') return openReference(studio);
   if (studio.type === 'assembly') {
     if (mode.value === 'brep') return openTruckAssembly(studio);

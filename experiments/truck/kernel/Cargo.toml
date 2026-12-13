@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 step-import = ["truck-stepio/in", "truck-stepio/derive", "dep:truck-topology", "dep:truck-shapeops"]
 
 [dependencies]
+truck-assembly = { git = "https://github.com/ricosjp/truck.git", rev = "88ed005249e5e3a6b07f62425399435905cd3ab6" }
 truck-modeling = { git = "https://github.com/ricosjp/truck.git", rev = "88ed005249e5e3a6b07f62425399435905cd3ab6" }
 truck-meshalgo = { git = "https://github.com/ricosjp/truck.git", rev = "88ed005249e5e3a6b07f62425399435905cd3ab6", default-features = false, features = ["tessellation"] }
 wasm-bindgen = "=0.2.100"
