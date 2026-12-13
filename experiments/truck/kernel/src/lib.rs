@@ -234,7 +234,21 @@ impl BrepModel {
 
 #[cfg(feature = "step-import")]
 fn step_display(shell: &CompressedShell<Point3, Curve3D, Surface>, check_closed: bool) -> Result<Vec<f32>, String> {
-    let mesh = shell.robust_triangulation(0.004);
+    // Some swept STEP seams triangulate successfully only at a particular
+    // chord tolerance. Always require the same topology checks; the compare
+    // gate is unchanged and independently checks the resulting dimensions.
+    let mut error = String::new();
+    for tolerance in [0.004, 0.008, 0.012, 0.025] {
+        match step_display_at(shell, check_closed, tolerance) {
+            Ok(display) => return Ok(display),
+            Err(e) => error = e,
+        }
+    }
+    Err(error)
+}
+#[cfg(feature = "step-import")]
+fn step_display_at(shell: &CompressedShell<Point3, Curve3D, Surface>, check_closed: bool, tolerance: f64) -> Result<Vec<f32>, String> {
+    let mesh = shell.robust_triangulation(tolerance);
     if mesh.faces.iter().any(|face| face.surface.is_none()) {
         return Err("A STEP face could not be tessellated completely".into());
     }
