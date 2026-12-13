@@ -11,7 +11,7 @@ use truck_stepio::r#in::{alias::{Curve3D, Surface}, Table};
 #[cfg(feature = "step-import")]
 use truck_topology::{compress::{CompressedShell, CompressedSolid}, Shell, Solid as TopologicalSolid};
 #[cfg(feature = "step-import")]
-type ImportedSolid = (CompressedSolid<Point3, Curve3D, Surface>, bool);
+type ImportedSolid = (CompressedSolid<Point3, Curve3D, Surface>, bool, Option<Vec<f32>>);
 #[cfg(feature = "step-import")]
 use truck_shapeops::RobustSplitClosedEdgesAndFaces;
 #[cfg(feature = "step-import")]
@@ -210,8 +210,12 @@ impl BrepModel {
             add(solid_mesh(solid, *tolerance).map_err(|e| JsValue::from_str(&e))?)?;
         }
         #[cfg(feature = "step-import")]
-        for (solid, periodic) in &self.imports {
-            add(step_display(&solid.boundaries[0], *periodic).map_err(|e| JsValue::from_str(&e))?)?;
+        for (solid, periodic, exact_spatial_preview) in &self.imports {
+            let mesh=match exact_spatial_preview {
+                Some(mesh)=>mesh.clone(),
+                None=>step_display(&solid.boundaries[0], *periodic).map_err(|e| JsValue::from_str(&e))?,
+            };
+            add(mesh)?;
         }
         Ok(packed.into_boxed_slice())
     }
@@ -325,17 +329,47 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
     {
         return Err("Supported: standalone millimetre STEP solids with no placements or void shells".into());
     }
-    let table = Table::from_step(step).ok_or("Could not parse STEP")?;
+    use truck_stepio::r#in::ruststep::{ast::{EntityInstance, Parameter}, parser};
+    let mut parsed=parser::parse(step).map_err(|_| "Could not parse STEP")?;
+    if parsed.data.len()!=1 { return Err("Expected exactly one STEP data section".into()); }
+    let table=Table::from_data_section(&parsed.data[0]);
+    // STEP stores both the 3-D curve and a curve on each adjacent surface.
+    // An over-long curve on the untrimmed cylinder must not dictate a
+    // planar plate's height. The alternate table uses the explicitly
+    // authored 3-D curves, only for the restrictive prism certification.
+    // Keep the original Truck B-Rep and its orientation as authoritative.
+    let alternate = if normalized.contains("CYLINDRICAL_SURFACE(")
+        && !["TOROIDAL_SURFACE(", "CONICAL_SURFACE(", "SPHERICAL_SURFACE(", "B_SPLINE_SURFACE_", "SURFACE_OF_REVOLUTION("]
+            .iter().any(|p|normalized.contains(p))
+    {
+        for instance in &mut parsed.data[0].entities {
+            if let EntityInstance::Simple {record,..}=instance {
+                if matches!(record.name.as_str(),"SURFACE_CURVE" | "SEAM_CURVE") {
+                    if let Parameter::List(params)=&mut record.parameter {
+                        if let Some(Parameter::Enumeration(representation))=params.last_mut() {
+                            *representation="CURVE_3D".to_string();
+                        }
+                    }
+                }
+            }
+        }
+        Some(Table::from_data_section(&parsed.data[0]))
+    } else { None };
     let solid_count = normalized.matches("MANIFOLD_SOLID_BREP(").count();
     if table.shell.is_empty() || table.shell.len() > 128 || table.shell.len() != solid_count {
         return Err("STEP must have one closed shell per solid".into());
     }
     let mut shells: Vec<_> = table.shell.iter().collect();
     shells.sort_by_key(|(id, _)| **id);
-    shells.into_iter().map(|(_, raw)| {
+    shells.into_iter().map(|(id, raw)| {
         let mut shell: CompressedShell<Point3, Curve3D, Surface> = table.to_compressed_shell(raw)
             .map_err(|e| format!("Unsupported STEP geometry: {e}"))?;
         if shell.faces.len() != raw.cfs_faces.len() { return Err("Some STEP faces were not imported".into()); }
+        let spatial_preview=alternate.as_ref().and_then(|alt| {
+            let s=alt.to_compressed_shell(alt.shell.get(id)?).ok()?;
+            if s.faces.len()!=raw.cfs_faces.len() { return None; }
+            planar_step::display_z_prism(&s)
+        });
         let topology = match Shell::extract(shell.clone()) {
             Ok(t) => t,
             Err(_) => {
@@ -343,15 +377,15 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
                 // running the editable topology splitter. Upstream split
                 // can assert on some valid toroidal seam arrangements.
                 let valid_periodic = closed_periodic_shell(&shell);
-                if valid_periodic && step_display(&shell, true).is_ok() {
-                    return Ok((CompressedSolid { boundaries: vec![shell] }, true));
+                if valid_periodic && (spatial_preview.is_some() || step_display(&shell, true).is_ok()) {
+                    return Ok((CompressedSolid { boundaries: vec![shell] }, true, spatial_preview));
                 }
                 shell.robust_split_closed_edges_and_faces(0.0001);
                 Shell::extract(shell).map_err(|e| format!("Invalid STEP topology after splitting periodic edges: {e}"))?
             }
         };
         let solid = TopologicalSolid::try_new(vec![topology]).map_err(|e| format!("STEP shell is not a closed solid: {e}"))?;
-        Ok((solid.compress(), false))
+        Ok((solid.compress(), false, spatial_preview))
     }).collect()
 }
 
