@@ -1,12 +1,18 @@
 import { configuredFeatures } from '../../../src/core/config';
 import { evaluate, evaluateTypedVariable } from '../../../src/core/expr';
 import { defaultParams, makeEvalContext, sketchDims } from '../../../src/core/features';
-import { STD_PLANES, toWorld, v3 } from '../../../src/core/math';
-import type { CadDocument, Feature, FeatureOf, PartStudioTab, PlaneFrame, SkEntity, Vec2, Vec3 } from '../../../src/core/types';
+import { frameFromNormal, offsetFrame, rotateVec, STD_PLANES, toWorld, v3 } from '../../../src/core/math';
+import type { BoolOp, CadDocument, Feature, FeatureOf, PartStudioTab, PlaneFrame, SelRef, SkEntity, Vec2, Vec3 } from '../../../src/core/types';
 import { computeRegions, findRegion, type ProfileLoop } from '../../../src/sketch/regions';
 import { solveSketch } from '../../../src/sketch/solver';
 
 export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number };
+export type RevolvedMesh = { contours: Vec2[][]; radial: Vec3; tangent: Vec3; axis: Vec3; origin: Vec3; degrees: number };
+export type Tool = { prism: Prism; revolution?: RevolvedMesh };
+export type Command =
+  | { kind: 'geometry'; index: number; name: string; id: string; op: BoolOp; tools: Tool[] }
+  | { kind: 'boolean'; index: number; name: string; id: string; op: 'union' | 'subtract' | 'intersect'; tools: string[]; targets: string[]; keep: boolean }
+  | { kind: 'transform'; index: number; name: string; id: string; parts: string[]; offset: Vec3; copy: boolean };
 export type Issue = { feature: string; reason: string };
 
 function wire(loop: ProfileLoop, frame: PlaneFrame, offset: number) {
@@ -32,63 +38,250 @@ export function timeline(studio: PartStudioTab) {
   return configuredFeatures(studio).slice(0, studio.rollback ?? studio.features.length);
 }
 
-export function prepare(features: Feature[], units: CadDocument['units']) {
+export function prepare(features: Feature[], units: CadDocument['units'], meshOps = false) {
   const ec = makeEvalContext({ units }, {});
-  const sketches = new Map<string, { frame: PlaneFrame; regions: ReturnType<typeof computeRegions> }>();
+  const sketches = new Map<string, { frame: PlaneFrame; regions: ReturnType<typeof computeRegions>; entities: SkEntity[] }>();
+  const planes = new Map<string, PlaneFrame>(Object.entries(STD_PLANES));
   const prisms: Prism[] = [];
+  const commands: Command[] = [];
   const issues: Issue[] = [];
   let prefix = features.length;
+  let priorExtent = 100;
+  const length = (s: string) => evaluate(s, 'length', ec);
+  const angle = (s: string) => evaluate(s, 'angle', ec);
+  const plane = (ref?: SelRef): PlaneFrame => {
+    const frame = ref?.kind === 'plane' ? planes.get(ref.planeId) : undefined;
+    if (!frame) throw Error('поддерживаются ссылки на базовые или уже построенные вспомогательные плоскости, не на грани тела');
+    return frame;
+  };
+  function axis(ref?: SelRef): { origin: Vec3; dir: Vec3 } {
+    if (ref?.kind === 'plane') { const f = plane(ref); return { origin: f.origin, dir: f.normal }; }
+    if (ref?.kind !== 'sketchEntity') throw Error('поддерживаются оси по линии эскиза или нормали плоскости');
+    const sk = sketches.get(ref.sketchId);
+    const ent = sk?.entities.find((e) => e.id === ref.entityId);
+    if (!sk || !ent) throw Error('не найдена ось эскиза');
+    const point = (id: string) => {
+      const p = sk.entities.find((e) => e.id === id);
+      if (p?.type !== 'point') throw Error('не найдена точка оси');
+      return toWorld(sk.frame, [p.x, p.y]);
+    };
+    if (ent.type === 'circle' || ent.type === 'arc') return { origin: point(ent.c), dir: sk.frame.normal };
+    if (ent.type !== 'line') throw Error('неподдерживаемая ось эскиза');
+    const origin = point(ent.p1);
+    const dir = v3.sub(point(ent.p2), origin);
+    if (v3.len(dir) < 1e-8) throw Error('нулевая ось');
+    return { origin, dir: v3.norm(dir) };
+  }
+  function profile(ref: SelRef) {
+    if (ref.kind !== 'region') throw Error('профиль из грани тела пока не поддерживается');
+    const sk = sketches.get(ref.sketchId);
+    const region = sk && findRegion(sk.regions, ref.key);
+    if (!sk || !region) throw Error('не удалось найти профиль эскиза');
+    return { frame: sk.frame, region };
+  }
+  function prism(ref: SelRef, start: number, end: number): Prism {
+    const { frame, region } = profile(ref);
+    const depth = end - start;
+    const loops = [region.outer, ...region.holes].map((l) => wire(l, frame, start));
+    const xs = region.polygon.map((p) => p[0]), ys = region.polygon.map((p) => p[1]);
+    const profileSize = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const diag = Math.hypot(profileSize, depth);
+    if (!Number.isFinite(diag) || Math.abs(depth) < 1e-7 || diag > 1e6 || Math.abs(start) > 1e6)
+      throw Error('размер профиля или глубина вне диапазона эксперимента');
+    return { loops, sweep: v3.scale(frame.normal, depth), tolerance: Math.max(Math.min(profileSize * 6e-4, 0.025), 1e-4) };
+  }
+  function addGeometry(index: number, name: string, op: BoolOp, mergeAll: boolean, tools: Tool[]) {
+    if (op !== 'new' && !meshOps) throw Error('операции над телами доступны в режиме Truck + Manifold');
+    if (op !== 'new' && !mergeAll) throw Error('явная область слияния для выдавливания пока не поддерживается');
+    if (!tools.length) throw Error('не выбран профиль');
+    for (const t of tools) {
+      for (const l of t.prism.loops) for (const { from, via } of l) for (const p of via ? [from, via] : [from]) {
+        const bound = t.revolution ? v3.len(t.revolution.origin) + v3.dist(p, t.revolution.origin) : v3.len(p) + v3.len(t.prism.sweep);
+        priorExtent = Math.max(priorExtent, bound);
+      }
+    }
+    commands.push({ kind: 'geometry', index, name, id: features[index].id, op, tools });
+    if (op === 'new') prisms.push(...tools.filter(t => !t.revolution).map(t => t.prism));
+  }
   for (let i = 0; i < features.length; i++) {
     const f = features[i];
     if (f.suppressed) continue;
     try {
       if (f.type === 'variable') {
         ec.vars[f.params.name] = evaluateTypedVariable(f.params.value, f.params.varType, ec);
+      } else if (f.type === 'plane') {
+        const p = f.params;
+        let frame: PlaneFrame;
+        if (p.planeType === 'offset') frame = offsetFrame(plane(p.refs[0]), length(p.offset) * (p.flip ? -1 : 1));
+        else if (p.planeType === 'midplane') {
+          const a = plane(p.refs[0]), b = plane(p.refs[1]);
+          if (Math.abs(v3.dot(a.normal, b.normal)) < 0.999999) throw Error('средняя плоскость требует параллельные опоры');
+          frame = offsetFrame(a, v3.dot(v3.sub(b.origin, a.origin), a.normal) / 2);
+        } else if (p.planeType === 'lineAngle') {
+          const { origin, dir } = axis(p.refs[0]);
+          const ref: Vec3 = p.refs[1] ? plane(p.refs[1]).normal : Math.abs(dir[2]) < 0.99 ? [0, 0, 1] : [1, 0, 0];
+          let n = v3.sub(ref, v3.scale(dir, v3.dot(ref, dir)));
+          if (v3.len(n) < 1e-9) n = frameFromNormal(origin, dir).xDir;
+          frame = frameFromNormal(origin, rotateVec(v3.norm(n), dir, angle(p.angle) * (p.flip ? -1 : 1)), dir);
+        } else throw Error('поддерживается смещённая, средняя или наклонная плоскость по линии');
+        planes.set(f.id, frame);
+      } else if (f.type === 'mateConnector') {
+        const p = f.params;
+        const loc = (ref?: SelRef): PlaneFrame => ref?.kind === 'origin' ? STD_PLANES.top : plane(ref);
+        if (p.orientFace?.length || p.orientFace2?.length) throw Error('ориентация коннектора по грани пока не поддерживается');
+        const base = loc(p.location[0]);
+        const origin = p.mode === 'between' ? v3.lerp(base.origin, loc(p.location2?.[0]).origin, 0.5) : base.origin;
+        let z = p.primaryAxis[0] ? axis(p.primaryAxis[0]).dir : base.normal;
+        const hint = p.secondaryAxis[0] ? axis(p.secondaryAxis[0]).dir : p.primaryAxis[0] ? undefined : base.xDir;
+        if (p.flipPrimary) z = v3.neg(z);
+        let x = frameFromNormal(origin, z, hint).xDir;
+        if (p.reorient === 'x') [z, x] = [x, v3.neg(z)];
+        else if (p.reorient === 'y') z = v3.cross(z, x);
+        x = v3.norm(rotateVec(x, z, angle(p.rotation)));
+        const y = v3.cross(z, x);
+        const pos = v3.add(origin, v3.add(v3.scale(x, length(p.dx)), v3.add(v3.scale(y, length(p.dy)), v3.scale(z, length(p.dz)))));
+        planes.set(f.id, { origin: pos, normal: z, xDir: x, yDir: y });
       } else if (f.type === 'sketch') {
         const p = f.params;
-        if (p.plane.kind !== 'std' || !STD_PLANES[p.plane.name]) throw Error('эскиз не на базовой плоскости');
+        const frame = p.plane.kind === 'std' ? planes.get(p.plane.name) : p.plane.kind === 'feature' ? planes.get(p.plane.featureId) : undefined;
+        if (!frame) throw Error('не найдена плоскость эскиза или эскиз привязан к грани');
         if (p.patterns?.length || p.entities.some((e) => e.use || !['point', 'line', 'circle', 'arc'].includes(e.type)))
           throw Error('проекции, массивы, сплайны, текст и другие сложные кривые не поддерживаются');
         const { dims, errors } = sketchDims(p, ec);
         if (errors.length) throw Error('не удалось вычислить размер эскиза');
         const solved = p.constraints.length ? solveSketch(p.entities, p.constraints, dims, { analyze: false }) : { entities: p.entities, ok: true };
         if (!solved.ok) throw Error('ограничения эскиза не сошлись');
-        sketches.set(f.id, { frame: STD_PLANES[p.plane.name], regions: computeRegions(solved.entities) });
+        sketches.set(f.id, { frame, regions: computeRegions(solved.entities), entities: solved.entities });
       } else if (f.type === 'extrude') {
         const p = f.params;
-        if (p.op !== 'new' || p.bodyType === 'surface' || p.thin || p.draft || p.secondEnd ||
-            (p.endType !== 'blind' && p.endType !== 'symmetric'))
-          throw Error('поддерживается только новое сплошное тело с заданной глубиной, без булевых операций и дополнительных параметров');
-        if (!p.profiles.length) throw Error('не выбран профиль');
-        const depth = evaluate(p.depth, 'length', ec);
-        if (!Number.isFinite(depth) || depth <= 1e-7 || depth > 1e6) throw Error('недопустимая глубина');
-        if (p.startOffset && p.startType === 'entity') throw Error('начало выдавливания от выбранной грани или точки не поддерживается');
-        const start = p.startOffset ? evaluate(p.startDistance || '0 mm', 'length', ec) * (p.startFlip ? -1 : 1) : 0;
-        if (!Number.isFinite(start) || Math.abs(start) > 1e6) throw Error('недопустимое начальное смещение');
-        const step = p.profiles.map((r): Prism => {
-          if (r.kind !== 'region') throw Error('выдавливание из грани тела не поддерживается');
-          const sk = sketches.get(r.sketchId);
-          const reg = sk && findRegion(sk.regions, r.key);
-          if (!sk || !reg) throw Error('не удалось найти профиль эскиза');
-          const signed = p.flip ? -depth : depth;
-          const shift = start * (p.flip ? -1 : 1) - (p.endType === 'symmetric' ? signed / 2 : 0);
-          const loops = [reg.outer, ...reg.holes].map((l) => wire(l, sk.frame, shift));
-          const xs = reg.polygon.map((q) => q[0]), ys = reg.polygon.map((q) => q[1]);
-          const diagonal = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), depth);
-          if (!Number.isFinite(diagonal) || diagonal > 1e6) throw Error('размер профиля вне диапазона эксперимента');
-          return { loops, sweep: v3.scale(sk.frame.normal, signed), tolerance: Math.max(diagonal * 6e-4, 1e-4) };
+        if (p.bodyType === 'surface' || p.thin || p.draft) throw Error('тонкие стенки, поверхности и уклон пока не поддерживаются');
+        const sign = p.flip ? -1 : 1;
+        if ((p.endType === 'throughAll' || p.secondEnd && p.endType2 === 'throughAll')
+          && p.op === 'new') throw Error('сквозной режим поддержан только для изменения собственных тел');
+        const tools = p.profiles.map((ref): Tool => {
+          const { frame } = profile(ref);
+          const dir = v3.scale(frame.normal, sign);
+          const far = (priorExtent + v3.len(frame.origin) + 1) * 4;
+          const toPlane = (ref?: SelRef) => {
+            const target = plane(ref);
+            const denominator = v3.dot(target.normal, dir);
+            if (Math.abs(denominator) < 1e-6) throw Error('целевая плоскость параллельна направлению');
+            return v3.dot(v3.sub(target.origin, frame.origin), target.normal) / denominator;
+          };
+          let start = 0;
+          let end: number;
+          if (p.endType === 'symmetric') { end = length(p.depth) / 2; start = -end; }
+          else {
+            end = p.endType === 'blind' ? length(p.depth) : p.endType === 'throughAll' ? far : toPlane(p.upTo[0]);
+            if (p.secondEnd) start = p.endType2 === 'blind' ? -length(p.depth2) : p.endType2 === 'throughAll' ? -far : toPlane(p.upTo2[0]);
+          }
+          const startShift = !p.startOffset ? 0
+            : p.startType === 'entity' ? toPlane(p.startEntity?.[0])
+            : length(p.startDistance || '0 mm') * (p.startFlip ? -1 : 1);
+          if (p.endType !== 'upToFace') end += startShift;
+          if (!p.secondEnd || p.endType === 'symmetric' || p.endType2 !== 'upToFace') start += startShift;
+          if (!Number.isFinite(start) || !Number.isFinite(end) || Math.abs(start) > 1e6 || Math.abs(end) > 1e6)
+            throw Error('недопустимая глубина или смещение');
+          return { prism: prism(ref, start * sign, end * sign) };
         });
-        // A blocked feature must not leave a subset of its bodies in the comparison.
-        if (!issues.length) prisms.push(...step);
+        addGeometry(i, f.name, p.op, p.mergeAll, tools);
+      } else if (f.type === 'revolve') {
+        const p = f.params;
+        if (!meshOps || p.bodyType === 'surface') throw Error('вращение твёрдых тел доступно в сеточном режиме');
+        const ax = axis(p.axis[0]);
+        let dir = p.flip ? v3.neg(ax.dir) : ax.dir;
+        let sweep = p.revolveType === 'full' ? Math.PI * 2 : angle(p.angle);
+        let start = p.revolveType === 'symmetric' ? -sweep / 2 : 0;
+        if (p.revolveType === 'two') { const second = angle(p.angle2); start = -second; sweep += second; }
+        if (sweep < 0) { dir = v3.neg(dir); sweep = -sweep; start = -start; }
+        sweep = Math.min(sweep, Math.PI * 2);
+        if (!Number.isFinite(sweep) || sweep < 1e-6) throw Error('недопустимый угол вращения');
+        const tools = p.profiles.map((ref): Tool => {
+          const { frame, region } = profile(ref);
+          if (Math.abs(v3.dot(frame.normal, dir)) > 1e-7 || Math.abs(v3.dot(v3.sub(ax.origin, frame.origin), frame.normal)) > 1e-7)
+            throw Error('ось вращения должна лежать в плоскости профиля');
+          let radial = v3.norm(v3.cross(frame.normal, dir));
+          const input = [region.polygon, ...region.holePolygons];
+          const along = (q: Vec2) => v3.sub(toWorld(frame,q), ax.origin);
+          const distances = input.flatMap(loop => loop.map(q => v3.dot(along(q), radial)));
+          if (distances.some(d => d < -1e-7) && distances.some(d => d > 1e-7)) throw Error('профиль пересекает ось вращения');
+          if (distances.some(d => d < -1e-7)) radial = v3.neg(radial);
+          const contours = input.map(loop => loop.map((q): Vec2 => {
+            const v = along(q);
+            return [Math.max(0, v3.dot(v, radial)), v3.dot(v, dir)];
+          }));
+          radial = rotateVec(radial, dir, start);
+          return { prism: prism(ref, 0, 1), revolution: {
+            contours, radial, tangent: v3.cross(dir, radial), axis: dir, origin: ax.origin, degrees: sweep * 180 / Math.PI,
+          } };
+        });
+        addGeometry(i, f.name, p.op, p.mergeAll, tools);
+      } else if (f.type === 'hole') {
+        const p = f.params;
+        if ((p.standard && p.standard !== 'custom') || p.holeType === 'tapped' || !['simple', 'counterbore'].includes(p.style))
+          throw Error('поддержаны цилиндрические отверстия и цековки с заданным диаметром, без резьбы и зенковки');
+        const through = p.endType === 'throughAll';
+        if (!through && Math.abs(angle(p.tipAngle) - Math.PI) > 1e-6) throw Error('глухое отверстие поддерживается только с плоским дном');
+        const radius = length(p.diameter) / 2;
+        if (!(radius > 1e-6)) throw Error('недопустимый диаметр отверстия');
+        const tools = p.points.flatMap((ref): Tool[] => {
+          const sk = ref.kind === 'sketchEntity' ? sketches.get(ref.sketchId) : undefined;
+          const pt = ref.kind === 'sketchEntity' ? sk?.entities.find(e => e.id === ref.entityId) : undefined;
+          if (!sk || pt?.type !== 'point') throw Error('центр отверстия должен быть точкой эскиза');
+          const ctr = toWorld(sk.frame, [pt.x, pt.y]);
+          const dir = v3.scale(sk.frame.normal, p.flip ? 1 : -1);
+          const cylinder = (r: number, depth: number): Tool => {
+            if (!(r > 1e-6 && depth > 1e-6 && depth < 1e6)) throw Error('недопустимые размеры отверстия');
+            const eps = Math.max(radius * 0.02, 0.01);
+            const base = v3.sub(ctr, v3.scale(dir, eps));
+            const at = (a: number) => v3.add(base, v3.add(v3.scale(sk.frame.xDir, Math.cos(a) * r), v3.scale(sk.frame.yDir, Math.sin(a) * r)));
+            const loop = [0, 1, 2, 3].map((i) => ({ from: at(i * Math.PI / 2), via: at((i + 0.5) * Math.PI / 2) }));
+            return { prism: { loops: [loop], sweep: v3.scale(dir, depth + eps), tolerance: Math.max(r * 0.001, 1e-4) } };
+          };
+          const d = through ? (priorExtent + v3.len(ctr) + 1) * 4 : length(p.depth);
+          const result = [cylinder(radius, d)];
+          if (p.style === 'counterbore') {
+            const r = length(p.cboreDiameter) / 2;
+            const h = length(p.cboreDepth);
+            if (!(r > radius && h < d)) throw Error('недопустимая цековка');
+            result.push(cylinder(r, h));
+          }
+          return result;
+        });
+        addGeometry(i, f.name, 'remove', p.scopeAll, tools);
+      } else if (f.type === 'boolean' || f.type === 'transform') {
+        if (!meshOps) throw Error('эта операция пока поддерживается только в сеточном режиме');
+        const ids = (rs: SelRef[]) => [...new Set(rs.map(r => {
+          if (r.kind !== 'part') throw Error('выбор должен ссылаться на целое тело, не на его грань');
+          return r.partId;
+        }))];
+        if (f.type === 'boolean') {
+          const p = f.params;
+          const tools = ids(p.tools);
+          const targets = ids(p.targets).filter(t => !tools.includes(t));
+          if (p.op === 'union' || p.op === 'intersect' && !p.keepTools) {
+            if (tools.length < 2) throw Error('нужно минимум два тела');
+          } else if (!tools.length || !targets.length) throw Error('укажи исходные и целевые тела');
+          commands.push({ kind: 'boolean', index: i, name: f.name, id: f.id, op: p.op, tools, targets, keep: p.keepTools });
+        } else {
+          const p = f.params;
+          const parts = ids(p.parts);
+          if (!parts.length || p.mode !== 'translateXYZ') throw Error('пока поддержано только смещение XYZ выбранных тел');
+          const offset: Vec3 = [length(p.dx), length(p.dy), length(p.dz)];
+          if (offset.some(x => !Number.isFinite(x) || Math.abs(x) > 1e6)) throw Error('недопустимое смещение');
+          priorExtent += v3.len(offset);
+          commands.push({ kind: 'transform', index: i, name: f.name, id: f.id, parts, offset, copy: p.copy });
+        }
       } else {
         throw Error(`операция «${f.type}» не поддерживается`);
       }
     } catch (error) {
       prefix = Math.min(prefix, i);
       issues.push({ feature: `${i + 1}. ${f.name}`, reason: String(error instanceof Error ? error.message : error) });
+      break;
     }
   }
-  return { prefix, prisms, issues };
+  return { prefix, prisms, commands, issues };
 }
 
 export function demo(depth = '12 mm', hole = false): CadDocument {

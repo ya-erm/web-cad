@@ -5,15 +5,22 @@ storage, cloud sync, Service Worker and GitHub Pages workflow are unchanged.
 Open a copy exported from WebCAD as `.webcad` or `.webcad.json`, choose a Part
 Studio, and compare. The lab does not upload, store or resave the file.
 
-**Implemented in Truck:** fresh solid extrusions from sketch regions on Top,
-Front and Right, with exact lines and circular arcs (including circular holes),
-blind or symmetric depth, numeric starting offsets and reverse direction. Sketch regions, constraints and
-expressions reuse the existing TypeScript implementation; body creation and
-meshing run in Truck 0.6.0 in its own WASM worker. Layout and topology references
-are not migrated. Boolean operations, rounds, imported/derived solids, custom
-planes, assemblies, drawings, and most other feature types are not implemented.
-The lab lists blocked features and compares only the prefix before the first
-unsupported one; it never mixes in OpenCascade to complete a Truck result.
+## What the comparison supports
+
+| WebCAD feature | Experimental coverage |
+| --- | --- |
+| Sketches, variables, planes | Lines, circular arcs, circles, ordinary constraints, expressions; standard, offset, mid- and line-angle planes; geometry-only mate-connector frames based on the origin or a known plane. Sketches on body faces, projected geometry, patterns and spline/text profiles are not supported. |
+| Solid extrude | Blind, symmetric, two blind depths, numeric/plane starting offset, ending at a reference plane, and through-all cuts with a conservative extent computed from native bodies; no face-to-face, thin walls, surfaces or draft. |
+| **Truck + Manifold (mesh)** | Explicitly opt-in. Truck builds extrusions, Manifold performs add/remove/intersect on closed triangle meshes and solid revolutions around an in-plane axis (touching is allowed, crossing is rejected); also supports standalone Boolean from explicit native body IDs and non-copy XYZ translations. Extrusion Boolean operations currently require one existing body with default scope. No B-Rep topology or exact CAD dimensions are promised by this mode. |
+| Hole | Custom simple / counterbore cylinders from sketch points, through-all or flat-bottom blind, default scope. No tip cone, standards, tapped hole or countersink. |
+| Other features | Native B-Rep revolve and Boolean, STEP/STL import, fillet, chamfer, shell, sweep, loft, pattern, derived models, arbitrary transformations, faces/edges as anchors, assembly constraints, assemblies, and drawings are not implemented in Truck Lab. Ordinary WebCAD is unchanged. |
+
+Both modes stop on the first unavailable step. The stand compares the prefix
+that both can build without falling back to OpenCascade on the Truck side. It
+shows a caught Truck geometry failure separately from missing feature support.
+Matching bounds, body count and approximate volume are sanity checks, not a
+proof of matching holes, face identities or topology. A full archive can be
+read while only some Part Studios (or their prefixes) can be rebuilt.
 
 **Build** with Node, Rust including the `wasm32-unknown-unknown` target, and
 `wasm-bindgen` CLI **0.2.100** (download the release binary or run

@@ -17,7 +17,7 @@ test('same plan after reading a .webcad archive; converts units and keeps exact 
 test('comparison stops at the first unsupported operation, and does not append later bodies', () => {
   const doc = demo();
   const studio = doc.tabs[0] as PartStudioTab;
-  const modify = { ...studio.features[1], id: 'cut', name: 'Вырез', params: { ...studio.features[1].params, op: 'remove' } } as Feature;
+  const modify = { ...studio.features[1], id: 'cut', name: 'Вырез', params: { ...studio.features[1].params, thin: true } } as Feature;
   studio.features.push(modify, { ...studio.features[1], id: 'another' });
   const result = prepare(timeline(studio), doc.units);
   expect(result.prefix).toBe(2);
@@ -54,7 +54,7 @@ test('refuses entity-based start instead of silently placing the prism on the sk
   const result = prepare(timeline(studio), doc.units);
   expect(result.prisms).toEqual([]);
   expect(result.prefix).toBe(1);
-  expect(result.issues[0].reason).toContain('грани');
+  expect(result.issues[0].reason).toContain('плоскости');
 });
 
 test('evaluates a variable in the starting offset', () => {
@@ -70,4 +70,21 @@ test('evaluates a variable in the starting offset', () => {
   const result = prepare(timeline(studio), doc.units);
   expect(result.issues).toEqual([]);
   expect(result.prisms[0].loops[0][0].from[2]).toBe(3);
+});
+
+test('prepares offset planes and two-direction extrusions', () => {
+  const doc = demo();
+  const studio = doc.tabs[0] as PartStudioTab;
+  const [sk, ex] = studio.features;
+  if (sk.type !== 'sketch' || ex.type !== 'extrude') throw Error('Bad demo');
+  studio.features.unshift({
+    id: 'shift', type: 'plane', name: 'Shift',
+    params: { planeType: 'offset', refs: [{ kind: 'plane', planeId: 'top' }], offset: '5 mm', angle: '', flip: false, size: '' },
+  });
+  sk.params.plane = { kind: 'feature', featureId: 'shift' };
+  Object.assign(ex.params, { secondEnd: true, endType2: 'blind', depth: '9 mm', depth2: '2 mm' });
+  const result = prepare(timeline(studio), doc.units);
+  expect(result.issues).toEqual([]);
+  expect(result.prisms[0].loops[0][0].from[2]).toBe(3);
+  expect(result.prisms[0].sweep[2]).toBe(11);
 });

@@ -5,7 +5,7 @@ import { decodeProject } from '../../../src/core/projectFile';
 import type { PartStudioTab } from '../../../src/core/types';
 import { KernelClient } from '../../../src/kernel/client';
 import type { PartMesh } from '../../../src/kernel/protocol';
-import { demo, prepare, timeline, type Prism } from './model';
+import { demo, prepare, timeline, type Command } from './model';
 import './style.css';
 
 const lab = document.querySelector<HTMLElement>('#lab')!;
@@ -16,17 +16,19 @@ lab.innerHTML = `
 <label>Part Studio<select id="studio"></select></label>
 <label id="demo-mode">Пример<select id="sample"><option value="box">Блок</option><option value="hole">Пластина с круглым отверстием</option></select></label>
 <label id="demo-depth">Глубина, мм<input id="depth" type="number" min="0.1" max="10000" step="1" value="12"></label>
+<label>Операции над телами<select id="mode"><option value="brep">Truck B-Rep</option><option value="mesh">Truck + Manifold (по сетке)</option></select></label>
 <button id="run">Сравнить</button><button id="reset" class="secondary">Вернуть пример</button></section>
 <p id="status" role="status" aria-live="polite"></p><ul id="issues"></ul>
 <div class="grid">
  <section><h2>OpenCascade <small>C++ / WASM</small></h2><div id="oc-canvas" class="canvas"></div><pre id="oc-stats"></pre></section>
  <section><h2>Truck <small>Rust / WASM</small></h2><div id="truck-canvas" class="canvas"></div><pre id="truck-stats"></pre></section>
 </div>
-<footer>Замер: медиана 3 пересборок без кэша после прогрева. Не включает загрузку WASM и отрисовку. Время включает подготовку эскизов и сетку; набор выходных данных и алгоритмы сетки у ядер различаются. Это не прогноз скорости всей программы.</footer>`;
+<footer>Габариты и объём не подтверждают совпадение отверстий, кромок и топологии. Замер: медиана 3 пересборок без кэша после прогрева. Не включает загрузку WASM и отрисовку. Время включает подготовку эскизов и сетку; набор выходных данных и алгоритмы сетки у ядер различаются. Это не прогноз скорости всей программы.</footer>`;
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const file = byId<HTMLInputElement>('file'), select = byId<HTMLSelectElement>('studio');
 const depth = byId<HTMLInputElement>('depth'), sample = byId<HTMLSelectElement>('sample');
+const mode = byId<HTMLSelectElement>('mode');
 const run = byId<HTMLButtonElement>('run'), reset = byId<HTMLButtonElement>('reset');
 const status = byId('status'), issues = byId('issues');
 const ocStats = byId('oc-stats'), truckStats = byId('truck-stats');
@@ -86,7 +88,7 @@ file.onchange = async () => {
 };
 reset.onclick = () => { clear(); loadDemo(); };
 sample.onchange = () => { clear(); loadDemo(); };
-select.onchange = clear;
+select.onchange = mode.onchange = clear;
 
 type Mesh = { positions: Float32Array; indices?: Uint32Array; normals?: Float32Array };
 function view(id: string, color: number) {
@@ -148,7 +150,7 @@ function view(id: string, color: number) {
 const showOc = view('oc-canvas', 0x85abfb), showTruck = view('truck-canvas', 0x64dfb2);
 function clear() { issues.replaceChildren(); ocStats.textContent = truckStats.textContent = ''; showOc([]); showTruck([]); }
 function lock(busy: boolean) {
-  for (const el of [file, select, run, reset, depth, sample]) el.disabled = busy;
+  for (const el of [file, select, mode, run, reset, depth, sample]) el.disabled = busy;
   if (!busy) run.disabled = !studios.length;
 }
 function note(message: string) { const li = document.createElement('li'); li.textContent = message; issues.append(li); }
@@ -173,7 +175,7 @@ function stats(parts: Mesh[]) {
   return { box, tri, volume };
 }
 type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; ms?: number; error?: string };
-function truckClient() {
+function truckClient(meshOps: boolean) {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const wait = (id?: number) => new Promise<WorkerReply>((resolve, reject) => {
     const timer = setTimeout(() => { cleanup(); reject(Error('Truck не ответил за 30 секунд')); }, 30_000);
@@ -194,9 +196,9 @@ function truckClient() {
   });
   const ready = wait();
   let id = 0;
-  return { ready, terminate: () => worker.terminate(), build: (prisms: Prism[]) => {
+  return { ready, terminate: () => worker.terminate(), build: (commands: Command[]) => {
     const promise = wait(++id);
-    worker.postMessage({ id, prisms });
+    worker.postMessage({ id, commands, meshOps });
     return promise;
   } };
 }
@@ -224,21 +226,48 @@ run.onclick = async () => {
   clear();
   lock(true);
   status.textContent = 'Инициализация ядер…';
+  const meshOps = mode.value === 'mesh';
   let oc: KernelClient | undefined, truck: ReturnType<typeof truckClient> | undefined;
   try {
     const features = timeline(studio);
-    const check = prepare(features, doc.units);
-    for (const i of check.issues) note(`${i.feature}: ${i.reason}.`);
-    const prefix = features.slice(0, check.prefix);
-    const both = check.prisms.length > 0;
+    const check = prepare(features, doc.units, meshOps);
+    if (meshOps && check.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))) note('Гибрид: Truck строит выдавливания, Manifold выполняет вращения и операции над треугольной сеткой. Это не точная B-Rep и не чистый замер Truck.');
+    let supported = check.prefix;
+    let commands = check.commands;
+    if (check.issues.length) note(check.issues.map(r => `${r.feature}: ${r.reason}.`).join(' '));
+    let both = commands.length > 0;
     oc = new KernelClient();
-    truck = both ? truckClient() : undefined;
+    truck = both ? truckClient(meshOps) : undefined;
     await Promise.all([deadline(oc.ready(), 60_000), truck?.ready]);
     status.textContent = 'Пересборка…';
     let a: PartMesh[] = [], b: Mesh[] = [];
     const at: number[] = [], bt: number[] = [];
+    if (truck) {
+      try { await truck.build(commands); }
+      catch (error) {
+        // Recover a verified common prefix instead of showing the full OC model as a Truck result.
+        let failure = String(error);
+        truck.terminate();
+        truck = undefined;
+        let lo = 0, hi = commands.length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >> 1;
+          const probe = truckClient(meshOps);
+          try { await probe.ready; await probe.build(commands.slice(0, mid)); lo = mid; }
+          catch (e) { hi = mid; failure = String(e); }
+          finally { probe.terminate(); }
+        }
+        const blocked = commands[lo];
+        note(`Truck остановился на операции ${blocked.index + 1} «${blocked.name}»: ${failure}.`);
+        supported = blocked.index;
+        commands = commands.slice(0, lo);
+        both = lo > 0;
+        if (both) { truck = truckClient(meshOps); await truck.ready; await truck.build(commands); }
+      }
+    }
     let comparable = both;
-    for (let i = 0; i < (both ? 4 : 1); i++) {
+    const prefix = features.slice(0, supported);
+    for (let i = 0; i < (both ? 3 : 1); i++) {
       const ocFeatures = both ? prefix : features;
       const request = { units: doc.units, features: ocFeatures, upTo: ocFeatures.length, partMeta: {} } as Parameters<KernelClient['build']>[1];
       const aResult = await deadline(oc.build(`run-${i}`, request), 60_000);
@@ -248,15 +277,21 @@ run.onclick = async () => {
           const r = aResult.statuses[f.id];
           if (r && !r.ok) { comparable = false; note(`OpenCascade / ${f.name}: ${r.error ?? 'ошибка операции'}.`); }
         }
-      } else at.push(aResult.timeMs);
+      }
+      if (i || !both) at.push(aResult.timeMs);
       if (truck) {
         const t = performance.now();
-        const p = prepare(prefix, doc.units);
+        const p = prepare(prefix, doc.units, meshOps);
         const prep = performance.now() - t;
-        const r = await truck.build(p.prisms);
+        const r = await truck.build(p.commands);
         b = (r.parts ?? []).map((positions) => ({ positions }));
-        if (i) bt.push(prep + (r.ms ?? 0));
+        bt.push(prep + (r.ms ?? 0));
       }
+    }
+    // The first OC build warms up its worker; measure one more to keep three timed samples.
+    if (both && comparable) {
+      const request = { units: doc.units, features: prefix, upTo: prefix.length, partMeta: {} } as Parameters<KernelClient['build']>[1];
+      at.push((await deadline(oc.build('run-last', request), 60_000)).timeMs);
     }
     const left = stats(a), right = stats(b);
     const frame = left.box.clone().union(right.box);
@@ -271,7 +306,7 @@ run.onclick = async () => {
     ocStats.textContent = summary(a, comparable ? at : undefined);
     truckStats.textContent = both ? summary(b, comparable ? bt : undefined) : 'Нет сравнимых тел. См. ограничения выше.';
     status.textContent = !both ? 'Truck не построил тело из поддерживаемого начала истории. Слева обычный результат OpenCascade.' :
-      check.issues.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
+      supported < features.length ? `В обоих движках построено только начало истории: ${prefix.length} из ${features.length} шагов. Полной совместимости нет.` :
       comparable ? 'Построены обе модели. Можно вращать и приближать каждую.' : 'Модели построены, но численное сравнение не прошло проверку.';
   } catch (error) { status.textContent = 'Эксперимент остановился: ' + String(error); }
   finally { oc?.dispose(); truck?.terminate(); lock(false); }
