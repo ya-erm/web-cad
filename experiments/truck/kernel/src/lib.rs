@@ -858,6 +858,23 @@ mod tests {
     }
 
     #[test]
+    fn perpendicular_rail_fuses_without_internal_contact_faces() {
+        let input:Prism=serde_json::from_str(include_str!("../tests/slab-attachment.json")).unwrap();
+        let solid=prism_solid(&input).unwrap();
+        let mut area=0.;
+        let mut volume=0.;
+        for q in solid_mesh(&solid,0.001).unwrap().chunks_exact(9){
+            let p=|i|Vector3::new(q[i] as f64,q[i+1] as f64,q[i+2] as f64);
+            let (a,b,c)=(p(0),p(3),p(6));
+            area+=(b-a).cross(c-a).magnitude()/2.;
+            volume+=a.dot(b.cross(c))/6.;
+        }
+        let pi=std::f64::consts::PI;
+        assert!((area-(127.9+12.8*pi)).abs()<0.06,"area {area}");
+        assert!((volume-(48.65+5.8*pi)).abs()<0.06,"volume {volume}");
+    }
+
+    #[test]
     fn step_keeps_curved_faces_and_is_independent_of_display_resolution() {
         let a = BrepModel::from_prisms(vec![disk(0.02)]).unwrap();
         let b = BrepModel::from_prisms(vec![disk(0.5)]).unwrap();

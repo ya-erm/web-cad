@@ -9,7 +9,11 @@ pub struct SlabSpec {pub plan:Plan}
 pub struct Plan {
     normal:[f64;3], levels:Vec<f64>, points:Vec<[f64;3]>, edges:Vec<EdgeSpec>,
     walls:Vec<Wall>, faces:Vec<Cap>,
+    #[serde(default)]
+    attachments:Vec<Attachment>,
 }
+#[derive(Deserialize)]
+struct Attachment {cap:usize,tool:Box<super::Prism>}
 #[derive(Deserialize)]
 struct EdgeSpec {nodes:[usize;2], via:Option<[f64;3]>}
 #[derive(Deserialize)]
@@ -63,7 +67,7 @@ pub fn build(plan:&Plan)->Result<Solid,String>{
        plan.levels.len()<2 || plan.levels.len()>48 ||
        plan.levels.iter().any(|v|!v.is_finite()) ||
        plan.levels.windows(2).any(|v|v[1]-v[0]<1e-7) ||
-       plan.points.len()>1000 || plan.edges.len()>800 || plan.faces.len()+plan.walls.len()>8000 {
+       plan.attachments.len()>24 || plan.points.len()>1000 || plan.edges.len()>800 || plan.faces.len()+plan.walls.len()>8000 {
         return Err("Invalid slab graph".into());
     }
     let mut topo=Topology{plan,normal,nodes:HashMap::new(),horiz:HashMap::new(),vert:HashMap::new()};
@@ -80,12 +84,28 @@ pub fn build(plan:&Plan)->Result<Solid,String>{
         let f=Face::try_new(vec![wire],swept.oriented_surface()).map_err(|e|format!("Slab wall: {e}"))?;
         faces.push(if w.edge<0{f.inverse()}else{f});
     }
-    for cap in &plan.faces{
-        let wires=cap.wires.iter().map(|edges|{
+    let mut holes:HashMap<usize,Vec<Wire>>=HashMap::new();
+    for a in &plan.attachments{
+        let cap=plan.faces.get(a.cap).ok_or("Unknown attachment face")?;
+        let reference=Point3::from(*plan.points.first().ok_or("Missing attachment datum")?);
+        let level=*plan.levels.get(cap.level).ok_or("Unknown attachment plane")?;
+        if !cap.up || a.tool.slab.is_some() || a.tool.revolve.is_some(){return Err("Unsupported attachment".into());}
+        let mut shell=super::prism_solid(&a.tool)?.into_boundaries();
+        if shell.len()!=1{return Err("Attachment needs one exterior shell".into());}
+        let mut shell=shell.pop().unwrap();
+        let face=super::cap_index(&shell,reference,normal,level).ok_or("No unique attachment contact face")?;
+        let contact=shell.remove(face).boundaries();
+        if contact.len()!=1{return Err("Invalid attachment footprint".into());}
+        holes.entry(a.cap).or_default().extend(contact);
+        faces.extend(shell);
+    }
+    for (i,cap) in plan.faces.iter().enumerate(){
+        let mut wires=cap.wires.iter().map(|edges|{
             let wire=edges.iter().map(|i|topo.rim(cap.level,*i)).collect::<Result<Vec<_>,_>>()?;
             let w=Wire::from(wire);
             Ok(if cap.up{w}else{w.inverse()})
         }).collect::<Result<Vec<_>,String>>()?;
+        if let Some(joined)=holes.remove(&i){wires.extend(joined);}
         faces.push(builder::try_attach_plane(&wires).map_err(|e|format!("Planar slab cap: {e}"))?);
     }
     Solid::try_new(vec![faces.into_iter().collect::<Shell>()]).map_err(|e|format!("Not one closed slab solid: {e}"))

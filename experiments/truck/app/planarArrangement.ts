@@ -183,3 +183,7 @@ export function rings(pieces:Piece[], selected:number[]) {
   }
   return faces;
 }
+
+export function meet(a:Edg,b:Edg):boolean {
+  return crossings(a,b).some(p=>parameter(a,p)!==undefined&&parameter(b,p)!==undefined);
+}

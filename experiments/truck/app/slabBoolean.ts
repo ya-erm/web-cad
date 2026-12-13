@@ -3,12 +3,14 @@ import type { Vec2, Vec3 } from '../../../src/core/types';
 import { rectangle } from './axialCut';
 import { arrangement, contains, curve, geomEps, rings } from './planarArrangement';
 import type { Prism } from './model';
+import type { SlabAttachment } from './slabAttachment';
 
 export type SlabPlan={
   normal:Vec3; levels:number[]; points:Vec3[];
   edges:{nodes:[number,number];via?:Vec3}[];
   walls:{layer:number;edge:number}[];
   faces:{level:number;up:boolean;wires:number[][]}[];
+  attachments?:SlabAttachment[];
 };
 export type SlabEdit={part:Prism; add:boolean};
 const e=geomEps;
@@ -37,7 +39,7 @@ export function reframeBox(box:Prism,direction:Vec3):Prism|undefined {
 
 export function editParallelPrism(base:Prism, tools:Prism[], add:boolean) {
   const simple=(p:Prism)=>!p.revolve&&!p.bevel&&!p.pocket&&!p.pads&&!p.slots&&!p.slab;
-  if(!tools.length || (!base.slab&&!simple(base)) || tools.some(p=>!simple(p)))return;
+  if(base.slab?.plan.attachments?.length || !tools.length || (!base.slab&&!simple(base)) || tools.some(p=>!simple(p)))return;
   if(!base.slab && v3.len(v3.cross(v3.norm(base.sweep),v3.norm(tools[0].sweep)))>e){
     const reoriented=reframeBox(base,tools[0].sweep);
     if(reoriented)base=reoriented;

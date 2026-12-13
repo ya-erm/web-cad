@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Vec3 } from '../../../src/core/types';
 import type { Prism } from './model';
+import { attachOnSlab } from './slabAttachment';
 import { editParallelPrism,reframeBox } from './slabBoolean';
 
 const box=(x:number,y:number,w:number,h:number,z:number,d:number):Prism=>({
@@ -42,4 +43,15 @@ it('reframes a rectangular support onto a perpendicular sweep without changing i
   expect(b.sweep).toEqual([0,-8,0]);
   expect(corners(b)).toEqual(corners(a));
   expect(reframeBox(a,[1,1,0])).toBeUndefined();
+});
+
+it('certifies a perpendicular rail on one cap and rejects a covered existing hole',()=>{
+  const b=editParallelPrism(box(-4,-3,8,6,0,1),[disk(.75,.2,1)],false)!;
+  const rail:Prism={loops:[[[3,-2.9,1],[3.5,-2.9,1],[3.5,-2.9,2.3],[3,-2.9,2.3]]
+    .map(from=>({from:from as Vec3}))],sweep:[0,1,0],tolerance:.001};
+  const p=attachOnSlab(b,[rail]);
+  expect(p?.slab?.plan.attachments?.[0].tool).toBe(rail);
+  expect(attachOnSlab(p!,[rail])).toBeUndefined();
+  expect(attachOnSlab(b,[box(-1.2,-1.2,2.4,2.4,1,.3)])).toBeUndefined();
+  expect(attachOnSlab(b,[box(2,2,1,1,1.05,1)])).toBeUndefined();
 });

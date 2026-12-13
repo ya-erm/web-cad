@@ -12,6 +12,7 @@ import { addCapPads } from './capPads';
 import { cutAnnulusAtPadTips } from './annularNotches';
 import { isolated, joinStampedStem } from './stampedLead';
 import { leadSockets } from './leadSockets';
+import { attachOnSlab } from './slabAttachment';
 import { editParallelPrism, type SlabEdit, type SlabPlan } from './slabBoolean';
 import { capChamfers } from './capChamfer';
 import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
@@ -377,7 +378,11 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
            !commands[0].tools[0].revolution && tools.every(t=>!t.revolution)){
           const c=commands[0], base=c.tools[0].prism;
           let edited:Prism|undefined;
-          try{edited=editParallelPrism(base,tools.map(t=>t.prism),p.op==='add');}
+          try {
+            const t=tools.map(t=>t.prism);
+            edited=p.op==='add'?attachOnSlab(base,t):undefined;
+            edited??=editParallelPrism(base,t,p.op==='add');
+          }
           catch(err){throw Error('точная послойная операция Truck: '+(err instanceof Error?err.message:String(err)));}
           if(edited){
             commands[0]={...c,index:i,name:f.name,tools:[{prism:edited}]};
