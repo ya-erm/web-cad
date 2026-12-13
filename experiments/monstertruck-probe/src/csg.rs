@@ -2,7 +2,7 @@ use monstertruck_healing::SplitClosedEdgesAndFaces;
 use monstertruck_io::step::load::Table;
 use monstertruck_meshing::tessellation::{MeshedShape,RobustMeshableShape};
 use monstertruck_modeling::{builder,primitive,BoundingBox,Curve,Matrix4,Point3,Solid,Surface,Vector3};
-use monstertruck_modeling::{InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
+use monstertruck_modeling::{BoundedCurve,Cut,InnerSpace,Line,ParametricSurface3D,Transform,Transformed};
 use monstertruck_topology::compress::{CompressedSolid,CompressedShell,CompressedEdge,CompressedFace};
 type Packed=CompressedSolid<Point3,Curve,Surface>;
 type ErrBox=Box<dyn std::error::Error>;
@@ -168,8 +168,20 @@ fn raw_model(path:&str)->Result<Packed,ErrBox>{
     Ok(CompressedSolid{boundaries,id_allocator:shape.id_allocator,attributes:shape.attributes})
 }
 
+fn rational_hull(curve:&Curve,points:&mut Vec<Point3>,depth:u8)->Option<()> {
+    let before=points.len();
+    if monstertruck_modeling::bounding::push_curve_hull(curve,points).is_some() {return Some(());}
+    points.truncate(before);
+    if depth==0 || !matches!(curve,Curve::NurbsCurve(_)) {return None;}
+    let (a,b)=curve.range_tuple();
+    if !a.is_finite() || !b.is_finite() || b-a<1e-10 {return None;}
+    let mut head=curve.clone();
+    let tail=head.cut(a+(b-a)*0.5);
+    rational_hull(&head,points,depth-1)?;
+    rational_hull(&tail,points,depth-1)
+}
+
 fn shorten_packed_tops(mut shape:Packed,low:Point3,high:Point3)->Result<Solid,ErrBox>{
-    use monstertruck_modeling::bounding::push_curve_hull;
     let eps=1e-7;
     let top=shape.boundaries.iter().flat_map(|s|s.vertices.iter())
         .map(|p|p.z).fold(f64::NEG_INFINITY,f64::max);
@@ -196,7 +208,7 @@ fn shorten_packed_tops(mut shape:Packed,low:Point3,high:Point3)->Result<Solid,Er
                     points.extend([shell.vertices[edge.vertices.0],shell.vertices[edge.vertices.1]]);
                     Some(())
                 }
-                c => push_curve_hull(c,&mut points),
+                c => rational_hull(c,&mut points,8),
             };
             hull.ok_or_else(||format!("Cannot bound edge {index} ({})",curve_kind(carrier)))?;
             if points.is_empty() || points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()) {
