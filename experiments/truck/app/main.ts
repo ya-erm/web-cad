@@ -327,8 +327,10 @@ async function openReference(tab:ModelTab){
 }
 async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<string>{
   if(tab.type==='assembly')return 'Сборка в Truck не поддерживается';
+  const planStart=performance.now();
   const features=timeline(tab);
   const check=prepare(features,doc.units,false);
+  const planMs=performance.now()-planStart;
   if(check.issues.length){
     const issue=check.issues[0];
     return `Нет полной модели · ${issue.feature}: ${issue.reason}`;
@@ -338,7 +340,7 @@ async function surveyTruck(tab:ModelTab,reference:ReferenceResult):Promise<strin
   try{
     await client.ready;
     const start=performance.now(), result=await client.build(check.commands);
-    const prepMs=performance.now()-start;
+    const prepMs=planMs+performance.now()-start;
     const parts=(result.parts??[]).map(positions=>({positions}));
     const a=stats(reference.parts), b=stats(parts);
     const eps = Math.max(0.02,a.box.getSize(new THREE.Vector3()).length()*0.002);
@@ -394,6 +396,8 @@ survey.onclick=async()=>{
     for(const tab of items){
       if(stopping)break;
       select.value=tab.id;
+      showTruck([]);
+      truckStats.textContent='Ожидает результата';
       status.textContent=`Замер ${done+1} из ${items.length}: ${tab.name} · OpenCascade`;
       await new Promise(r=>setTimeout(r,0));
       try{
