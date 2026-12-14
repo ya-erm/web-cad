@@ -15,6 +15,7 @@ import { leadSockets } from './leadSockets';
 import { attachOnSlab } from './slabAttachment';
 import { editParallelPrism, type SlabEdit, type SlabPlan } from './slabBoolean';
 import { capChamfers } from './capChamfer';
+import { openPrismShell } from './openPrismShell';
 import { diskOf, revolveStack, tubeChamfers, unionDisks, type AxisStack } from './axisStack';
 
 type CapOpening = { floor: { from:Vec3; via?:Vec3 }[]; sweep:Vec3; onEnd:boolean };
@@ -525,6 +526,16 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
           return result;
         });
         addGeometry(i, f.name, 'remove', p.scopeAll, tools);
+      } else if (f.type === 'shell') {
+        const a=commands[0], picking=f.params.faces[0];
+        if(meshOps||f.params.outward||f.params.faces.length!==1||picking?.kind!=='face'||
+           commands.length!==1||a.kind!=='geometry'||a.op!=='new'||a.tools.length!==1||
+           a.tools[0].revolution||picking.partId!==`${a.id}.0`)
+          throw Error('поддерживается оболочка одного выпуклого выдавливания с открытой торцевой гранью');
+        const result=openPrismShell(a.tools[0].prism,picking,length(f.params.thickness));
+        if(!result)throw Error('не удалось точно построить оболочку с выбранной толщиной');
+        commands[0]={...a,index:i,name:f.name,tools:[{prism:result}]};
+        prisms[0]=result;stack=undefined;
       } else if (f.type === 'fillet' || f.type === 'chamfer') {
         if(!meshOps&&f.type==='chamfer'&&f.params.chamferType==='equal'&&f.params.edges.length){
           const grouped=new Map<string,SelRef[]>();
