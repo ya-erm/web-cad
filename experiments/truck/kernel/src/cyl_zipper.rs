@@ -69,6 +69,7 @@ pub(super) fn zip_band(low: &[Uv], high: &[Uv], radius: f64, chord_error: f64) -
         .min_by(|a,b|a.1.total_cmp(&b.1))?;
     let lo=ordered_turn(low,first,start,false)?;
     let hi=ordered_turn(high,top_first,start-delta,true)?;
+    let mut vertical:Option<(f64,f64)>=None;
     let mut jumps=0;
     let mut bands=Vec::<(f64,f64,f64)>::new();
     for pair in lo.windows(2) {
@@ -77,8 +78,15 @@ pub(super) fn zip_band(low: &[Uv], high: &[Uv], radius: f64, chord_error: f64) -
         let rise=(b.height-a.height).abs();
         if width<=U_EPS {
             if rise<=Z_EPS {return None;}
-            jumps+=1;
+            let direction=(b.height-a.height).signum();
+            if let Some((prev_angle,prev_direction))=vertical {
+                if (prev_angle-a.angle).abs()>U_EPS || prev_direction!=direction {return None;}
+            } else {
+                jumps+=1;
+                vertical=Some((a.angle,direction));
+            }
         } else {
+            vertical=None;
             if rise>Z_EPS || width>angular_limit {return None;}
             let last=bands.last_mut();
             if let Some(last)=last.filter(|last|(last.2-a.height).abs()<=Z_EPS) {last.1=b.angle;}
@@ -233,7 +241,6 @@ pub(super) fn stepped_preview(
     };
     let [a,b]=face.boundaries.as_slice() else {return None;};
     let (ring,steps)=match (a.len(),b.len()) {(1,4)=>(a,b),(4,1)=>(b,a),_=>return None};
-    if ring.iter().chain(steps).any(|e|e.trim_curve.is_some()) {return None;}
     if !matches!(shell.edges.get(ring[0].index)?.curve,Curve3D::Conic(Conic3D::Ellipse(_))) {return None;}
     let eps=1e-6/mm;
     let start=cylinder.subs(0.,0.);
