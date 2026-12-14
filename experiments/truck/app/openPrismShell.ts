@@ -41,7 +41,9 @@ export function openPrismShell(p:Prism,ref:SelRef,t:number):Prism|undefined {
     area+=.5*R*R*(theta-Math.sin(theta));
     joins.push({start:shrink(from),end:shrink(to),a:tangent(from),b:tangent(to),via:shrink(via)});
   }
-  if(Math.abs(ref.sig.size-area)>Math.max(eps,area*1e-6))return;
+  // Geometry and normal already distinguish the two caps; stored area is
+  // a sanity check, not a requirement for bit-identical CAD kernel values.
+  if(!Number.isFinite(ref.sig.size)||Math.abs(ref.sig.size-area)>Math.max(eps,area*2e-4))return;
   if(joins.some((j,i)=>{
     const k=joins[(i+1)%joins.length];
     return v3.dist(j.end,k.start)>eps||v3.dist(j.b,k.a)>eps||
