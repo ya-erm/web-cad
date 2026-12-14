@@ -201,6 +201,35 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
     stack=undefined;
     return true;
   }
+  // For a default-scope cut, plan every affected solid before changing any.
+  // Import/transform/composite members are not editable by this fast path.
+  function cutIndependentPrisms(tools:Tool[], index:number, name:string):boolean {
+    if(!tools.length||tools.some(t=>t.revolution)||!commands.every(c=>
+      c.kind==='composite'||c.kind==='geometry'&&c.op==='new'&&c.tools.every(t=>!t.revolution)))return false;
+    const steps:{c:Extract<Command,{kind:'geometry'}>;slot:number;at:number;next:Prism}[]=[];
+    const consumed=new Set(commands.flatMap(c=>c.kind==='composite'?c.members:[]));
+    for(const c of commands)if(c.kind==='geometry'){
+      for(const [slot,{prism:base}] of c.tools.entries()){
+        const cutters=tools.map(t=>t.prism).filter(p=>!isolated(base,p));
+        if(!cutters.length)continue;
+        if(consumed.has(`${c.id}.${slot}`))return false;
+        const at=prisms.indexOf(base);
+        let next=coaxialThroughCut(base,cutters);
+        if(!next){
+          try {next=editParallelPrism(base,cutters,false);}
+          catch {return false;}
+        }
+        if(!next||at<0)return false;
+        steps.push({c,slot,at,next});
+      }
+    }
+    for(const {c,slot,at,next} of steps){
+      c.tools[slot]={prism:next};
+      c.index=index;c.name=name;prisms[at]=next;
+    }
+    if(steps.length)stack=undefined;
+    return steps.length>0;
+  }
   function nativePrisms() {
     const bodies=new Map<string,{c:Extract<Command,{kind:'geometry'}>;tool:Tool;i:number}>();
     for(const c of commands){
@@ -322,6 +351,7 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             if(cut&&cut.kind!=='seat'){commands[0].cuts=[...prior,cut];continue;}
           }
           if(commands.length===1 && commands[0].kind==='geometry' && drill(commands[0],tools,i,f.name,true))continue;
+          if(commands.length>1&&!p.parts.length&&cutIndependentPrisms(tools,i,f.name))continue;
           if(tools.length===1 && commands.every(c=>c.kind==='geometry'&&c.op==='new')){
             // For a default-scope pocket with multiple live bodies, every
             // other body must be in a disjoint axial slab. Do not ignore a
