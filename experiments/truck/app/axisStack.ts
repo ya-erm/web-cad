@@ -8,7 +8,7 @@ const eps = 1e-5;
 
 export function diskOf(p: Prism): AxisStack | undefined {
   const loop = p.loops[0];
-  if (p.revolve || p.pocket || p.slots || p.slab || p.pads || p.bevel || p.loops.length !== 1 || loop?.length !== 4 || loop.some(e => !e.via)) return;
+  if (p.revolve || p.pocket || p.slots || p.slab || p.csg || p.pads || p.bevel || p.loops.length !== 1 || loop?.length !== 4 || loop.some(e => !e.via)) return;
   const h = v3.len(p.sweep);
   if (h < eps) return;
   const axis = v3.norm(p.sweep);
@@ -72,4 +72,50 @@ export function revolveStack(s: AxisStack, treatment?: { refs: SelRef[]; partId:
   loop.push({from:world(0,top.high)});
   return { loops:[loop],sweep:s.axis,tolerance:Math.max(1e-4,Math.min(0.02,top.radius*0.001)),
     revolve:{origin:s.zero,direction:s.axis,radians:2*Math.PI,axisEdge:true} };
+}
+
+/** Equal-distance chamfers on explicitly selected rims of a circular tube.
+ * Build a radial section and use a full analytic revolution. */
+export function tubeChamfers(p:Prism, refs:SelRef[], partId:string, amount:number):Prism|undefined {
+  if(p.loops.length!==2||!refs.length||!Number.isFinite(amount)||amount<=eps)return;
+  const outer=diskOf({...p,loops:[p.loops[0]]});
+  const inner=diskOf({...p,loops:[p.loops[1]]});
+  if(!outer||!inner||v3.dist(outer.zero,inner.zero)>eps)return;
+  const R=outer.bands[0].radius,r=inner.bands[0].radius,h=outer.bands[0].high;
+  if(r<=eps || R-r<=eps||h<=eps)return;
+  const selected=new Set<number>();
+  for(const ref of refs){
+    if(ref.kind!=='edge'||ref.partId!==partId||ref.sig.type!=='CIRCLE'||!Number.isFinite(ref.sig.radius))return;
+    const rel=v3.sub(ref.sig.center,outer.zero),z=v3.dot(rel,outer.axis);
+    const seamDistance=v3.len(v3.sub(rel,v3.scale(outer.axis,z)));
+    const rad=ref.sig.radius!;
+    let side=Math.abs(z)<eps?0:Math.abs(z-h)<eps?1:-1;
+    // A standard-axis extrusion may resize after selection. When the saved
+    // relative axial coordinate denotes one end, its rim is still unique
+    // by radius, circumference and the unchanged radial center/seam point.
+    if(side<0&&ref.sig.rel){
+      const a=outer.axis.findIndex(x=>Math.abs(x)>1-eps);
+      if(a>=0){
+        const u=(outer.axis[a]>0?ref.sig.rel[a]:1-ref.sig.rel[a]);
+        side=Math.abs(u)<eps?0:Math.abs(u-1)<eps?1:-1;
+      }
+    }
+    const rim=Math.abs(rad-R)<eps?0:Math.abs(rad-r)<eps?1:-1;
+    if(side<0||rim<0||Math.abs(ref.sig.size-2*Math.PI*rad)>eps||
+       !(seamDistance<eps||Math.abs(seamDistance-rad)<eps))return;
+    selected.add(rim===0?side:3-side);
+  }
+  const limits=[[0,1,h],[2,3,h],[1,2,R-r],[3,0,R-r]];
+  if(limits.some(([a,b,l])=>amount*(Number(selected.has(a))+Number(selected.has(b)))>=l-eps))return;
+  const corners:[[number,number],[number,number],[number,number],[number,number]]=[[R,0],[R,h],[r,h],[r,0]];
+  const world=(q:[number,number]):Vec3=>v3.add(outer.zero,v3.add(v3.scale(outer.radial,q[0]),v3.scale(outer.axis,q[1])));
+  const loop=corners.flatMap((q,i)=>{
+    const toward=(j:number):[number,number]=>{
+      const to=corners[j];
+      return [q[0]+Math.sign(to[0]-q[0])*amount,q[1]+Math.sign(to[1]-q[1])*amount];
+    };
+    return (selected.has(i)?[toward((i+3)%4),toward((i+1)%4)]:[q]).map(q=>({from:world(q)}));
+  });
+  return {loops:[loop],sweep:outer.axis,tolerance:Math.min(p.tolerance,0.002),
+    revolve:{origin:outer.zero,direction:outer.axis,radians:2*Math.PI}};
 }

@@ -88,3 +88,26 @@ test('prepares offset planes and two-direction extrusions', () => {
   expect(result.prisms[0].loops[0][0].from[2]).toBe(3);
   expect(result.prisms[0].sweep[2]).toBe(11);
 });
+
+test('drills both independent plates and leaves a separated plate intact', () => {
+  const d=demo(), studio=d.tabs[0] as PartStudioTab;
+  const [sk, ex]=studio.features;
+  if(sk.type!=='sketch'||ex.type!=='extrude')throw Error('Bad fixture');
+  const plate=(id:string,z:number):Feature=>({...ex,id,params:{...ex.params,
+    startOffset:true,startType:'blind',startDistance:`${z} mm`,startFlip:false}});
+  studio.features.push(plate('upper',14),plate('spare',30));
+  studio.features.push(
+    {...sk,id:'holes',params:{...sk.params,entities:[
+      {type:'point',id:'center',x:10,y:10},{type:'circle',id:'drill',r:1,c:'center'}
+    ]}},
+    {...ex,id:'cut',params:{...ex.params,op:'remove',depth:'28 mm',mergeAll:true,parts:[],
+      startOffset:true,startType:'blind',startDistance:'1 mm',startFlip:true,
+      profiles:[{kind:'region',sketchId:'holes',key:{ents:['drill'],pt:[10,10]}}]
+    }},
+  );
+  const r=prepare(timeline(studio),d.units);
+  expect(r.issues).toEqual([]);
+  expect(r.commands.map(c=>c.id)).toEqual(['extrude','upper','spare']);
+  expect(r.prisms.map(p=>p.loops.length)).toEqual([2,2,1]);
+  expect(r.prisms.slice(0,2).every(p=>p.loops[1].every(e=>e.via))).toBe(true);
+});

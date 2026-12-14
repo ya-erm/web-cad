@@ -1,7 +1,7 @@
 name: Verify Truck B-Rep experiment
 on:
   push:
-    branches: [experiment/truck-brep-ci]
+    branches: [experiment/truck-brep-ci, experiment/truck-verified-corpus]
 permissions:
   contents: read
 jobs:

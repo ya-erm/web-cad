@@ -16,7 +16,7 @@ export function editParallelPrism(base:Prism, tools:Prism[], add:boolean) {
   const simple=(p:Prism)=>!p.revolve&&!p.bevel&&!p.pocket&&!p.pads&&!p.slots&&!p.slab;
   if(!tools.length || (!base.slab&&!simple(base)) || tools.some(p=>!simple(p)))return;
   const edits=[...(base.slab?.edits??[{part:base,add:true}]),...tools.map(part=>({part,add}))];
-  if(edits.length>24)return;
+  if(edits.length>64 || edits.reduce((n,{part})=>n+part.loops.reduce((m,l)=>m+l.length,0),0)>512)return;
   const normal=v3.norm(base.sweep);
   if(!normal.every(Number.isFinite)||v3.len(normal)<.999)return;
   const origin=base.loops[0]?.[0]?.from;
