@@ -1,0 +1,105 @@
+//! Plan a paired shared-edge preview edit without mutating either B-rep face.
+//! The caller commits both verified faces together or neither.
+use std::collections::{BTreeMap,BTreeSet};
+type Position=[f64;3];
+
+#[derive(Clone,Copy)]
+pub(super) struct SampleEdit {
+    pub old:Position,
+    pub new:Position,
+}
+#[derive(Clone,Copy)]
+pub(super) struct Cylinder {
+    pub center:Position,
+    pub axis:Position,
+    pub radius:f64,
+}
+fn diff(a: Position,b: Position)->Position {std::array::from_fn(|i|a[i]-b[i])}
+fn val(x:Position)->bool {x.into_iter().all(f64::is_finite)}
+fn dot(a:Position,b:Position)->f64 {(0..3).map(|i|a[i]*b[i]).sum()}
+fn cross(a:Position,b:Position)->Position {
+    [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+}
+fn len(x:Position)->f64{x[0].hypot(x[1]).hypot(x[2])}
+fn radial(p:Position,c:Cylinder)->Position {
+    let v=diff(p,c.center);
+    let z=dot(v,c.axis);
+    std::array::from_fn(|i|v[i]-z*c.axis[i])
+}
+
+/// A triangle's radial upper bound is the largest vertex radius by
+/// convexity. A lower bound comes from projecting all vertices onto the
+/// bisector of their common short angular arc.
+fn on_cylinder(triangle:[Position;3], c:Cylinder, tolerance:f64)->bool {
+    let r=triangle.map(|p|radial(p,c));
+    let lengths=r.map(len);
+    if lengths.iter().any(|x|*x<=0.||*x>c.radius+tolerance) {return false;}
+    let reference=r[0].map(|x|x/lengths[0]);
+    let angles=r.map(|v|dot(cross(reference,v),c.axis).atan2(dot(reference,v)));
+    let lo=angles.into_iter().fold(f64::INFINITY,f64::min);
+    let hi=angles.into_iter().fold(f64::NEG_INFINITY,f64::max);
+    if hi-lo>=std::f64::consts::PI {return false;}
+    let half=(lo+hi)*0.5;
+    let v=cross(c.axis,reference);
+    let bisector=std::array::from_fn(|i|reference[i]*half.cos()+v[i]*half.sin());
+    r.iter().all(|p|dot(*p,bisector)>=c.radius-tolerance)
+}
+
+/// Only a unique existing *boundary* vertex is eligible. Interior, ambiguous,
+/// and unmatched requests refuse rather than infer a neighboring edge.
+pub(super) fn plan_neighbor(
+    original:&[Position], triangles:&[[usize;3]], edits:&[SampleEdit],
+    cylinder:Cylinder, tolerance:f64, max_shift:f64, exact_match:f64,
+)->Option<Vec<(usize,Position)>> {
+    if original.len()>200_000 || triangles.len()>200_000 || edits.len()>128 ||
+       !val(cylinder.center)||!val(cylinder.axis)||(len(cylinder.axis)-1.).abs()>1e-10 ||
+       !cylinder.radius.is_finite()||cylinder.radius<=tolerance ||
+       !tolerance.is_finite() || !(tolerance>0. && max_shift>0. && max_shift<tolerance &&
+        exact_match>0. && exact_match<max_shift) ||
+       original.iter().any(|x|!val(*x)) {return None;}
+    let mut incidences=BTreeMap::<(usize,usize),usize>::new();
+    for [a,b,c] in triangles.iter().copied() {
+        if a==b||b==c||a==c||[a,b,c].into_iter().any(|i|i>=original.len()) {return None;}
+        for (u,v) in [(a,b),(b,c),(c,a)] {
+            let count=incidences.entry((u.min(v),u.max(v))).or_default();
+            *count+=1;
+            if *count>2 {return None;}
+        }
+    }
+    let boundary:BTreeSet<_>=incidences.into_iter().filter(|(_,count)|*count==1)
+        .flat_map(|((a,b),_)|[a,b]).collect();
+    let mut changed=BTreeMap::new();
+    for ed in edits {
+        if !val(ed.old)||!val(ed.new)||len(diff(ed.old,ed.new))>max_shift {return None;}
+        let mut hits=boundary.iter().filter(|&&i|len(diff(original[i],ed.old))<=exact_match);
+        let id=*hits.next()?;
+        if hits.next().is_some()||changed.insert(id,ed.new).is_some() {return None;}
+    }
+    let normal=|[a,b,c]:[Position;3]|cross(diff(b,a),diff(c,a));
+    for triangle in triangles {
+        if !triangle.iter().any(|i|changed.contains_key(i)){continue;}
+        let old=triangle.map(|i|original[i]);
+        let new=triangle.map(|i|changed.get(&i).copied().unwrap_or(original[i]));
+        let n=normal(old);let m=normal(new);
+        if len(n)<=1e-14||len(m)<=1e-14||dot(n,m)<=0.||!on_cylinder(new,cylinder,tolerance){return None;}
+    }
+    Some(changed.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restricts_shared_edits_to_matched_safe_neighbor_vertices() {
+        let c=Cylinder{center:[0.;3],axis:[0.,0.,1.],radius:14.};
+        let p=|u:f64,z:f64|[14.*u.cos(),14.*u.sin(),z];
+        let pos=[p(0.,0.),p(0.03,0.),p(0.,1.),p(0.03,1.)];
+        let tris=[[0,1,2],[1,3,2]];
+        let good=[SampleEdit{old:pos[0],new:[13.9996,0.,0.]}];
+        assert_eq!(plan_neighbor(&pos,&tris,&good,c,0.004,0.0007,0.000001),Some(vec![(0,good[0].new)]));
+        assert!(plan_neighbor(&pos,&[[0,1,3],[1,2,3],[2,0,3]],
+            &[SampleEdit{old:pos[3],new:pos[3]}],c,0.004,0.0007,0.000001).is_none());
+        let long=[p(0.,0.),p(0.12,0.),p(0.,1.),p(0.12,1.)];
+        assert!(plan_neighbor(&long,&tris,&good,c,0.004,0.0007,0.000001).is_none());
+    }
+}

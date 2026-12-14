@@ -33,6 +33,8 @@ mod ruled_projection;
 mod ruled_mesh;
 #[cfg(all(test, feature = "step-import"))]
 mod ruled_surface;
+#[cfg(all(test, feature = "step-import"))]
+mod shared_update;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]
