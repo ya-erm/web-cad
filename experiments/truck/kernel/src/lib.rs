@@ -23,7 +23,7 @@ mod planar_step;
 mod step_occurrences;
 #[cfg(feature = "step-import")]
 mod step_mm;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod cyl_zipper;
 #[cfg(feature = "step-import")]
 mod trimmed_step;

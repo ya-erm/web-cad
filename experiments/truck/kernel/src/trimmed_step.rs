@@ -18,6 +18,16 @@ pub(super) struct TrimmedImport {
     placement: Option<Pose>,
     millimetres_per_unit: f64,
 }
+fn repair_stepped_previews(shell:&StepCompressedTrimmedShell, m:&mut <StepCompressedTrimmedShell as RobustMeshableShape>::MeshedShape, tolerance:f64, mm:f64) -> usize {
+    let mut repaired=0;
+    for (i,f) in m.faces.iter_mut().enumerate() {
+        if let Some(mesh)=crate::cyl_zipper::stepped_preview(shell,i,&m.edges,tolerance,mm) {
+            f.surface=Some(mesh);
+            repaired+=1;
+        }
+    }
+    repaired
+}
 impl TrimmedImport {
     /// One row per original face, ordered as in the compressed shell:
     /// shell, face index, triangle count, area, oriented area vector, signed volume.
@@ -25,7 +35,8 @@ impl TrimmedImport {
         let mut rows=Vec::new();
         let mm=self.millimetres_per_unit;
         for (shell_index,shell) in self.boundaries.iter().enumerate() {
-            let m=shell.robust_triangulation(0.004/mm);
+            let mut m=shell.robust_triangulation(0.004/mm);
+            repair_stepped_previews(shell,&mut m,0.004/mm,mm);
             for (face_index,face) in m.faces.iter().enumerate() {
                 let p=face.surface.as_ref().ok_or("Missing tessellated face")?;
                 let triangles=p.faces().triangle_iter();
@@ -59,8 +70,11 @@ impl TrimmedImport {
         for (index, shell) in self.boundaries.iter().enumerate() {
             let mut mark=|stage,triangles|trace(DisplayStage {stage,shell:index,faces:shell.faces.len(),triangles});
             mark("triangulation:start",0);
-            let m=shell.robust_triangulation(0.004 / self.millimetres_per_unit);
+            let tol=0.004 / self.millimetres_per_unit;
+            let mut m=shell.robust_triangulation(tol);
+            let repaired=repair_stepped_previews(shell,&mut m,tol,self.millimetres_per_unit);
             mark("triangulation:end",0);
+            if repaired>0 {mark("stepped-patches",repaired);}
             if m.faces.iter().any(|f|f.surface.is_none()) {
                 return Err("A STEP face with an explicit trim could not be tessellated".into());
             }

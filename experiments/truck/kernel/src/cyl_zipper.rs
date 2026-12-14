@@ -209,3 +209,119 @@ mod tests {
         assert!(zip_band(&low,&high,4.,0.004).is_none());
     }
 }
+
+use monstertruck_io::step::load::{
+    convert::StepCompressedTrimmedShell,
+    step_geometry::{Conic3D, Curve3D, ElementarySurface, Faces, InnerSpace, ParametricSurface,
+        Point3, PolygonMesh, StandardAttributes, Surface, Transform, Vector3},
+};
+use monstertruck_topology::compress::CompressedEdge;
+use monstertruck_io::step::load::step_geometry::PolylineCurve;
+
+/// Install a display-only patch for the exact stepped circular band. The
+/// tessellated shared edges and the B-rep face itself are never modified.
+pub(super) fn stepped_preview(
+    shell: &StepCompressedTrimmedShell,
+    face_index: usize,
+    shared: &[CompressedEdge<PolylineCurve<Point3>>],
+    tolerance: f64,
+    mm: f64,
+) -> Option<PolygonMesh> {
+    let face=shell.faces.get(face_index)?;
+    let Surface::ElementarySurface(ElementarySurface::CylindricalSurface(cylinder))=&face.surface else {
+        return None;
+    };
+    let [a,b]=face.boundaries.as_slice() else {return None;};
+    let (ring,steps)=match (a.len(),b.len()) {(1,4)=>(a,b),(4,1)=>(b,a),_=>return None};
+    if ring.iter().chain(steps).any(|e|e.trim_curve.is_some()) {return None;}
+    if !matches!(shell.edges.get(ring[0].index)?.curve,Curve3D::Conic(Conic3D::Ellipse(_))) {return None;}
+    let eps=1e-6/mm;
+    let start=cylinder.subs(0.,0.);
+    let center=start+(cylinder.subs(std::f64::consts::PI,0.)-start)*0.5;
+    let r=(start-center).magnitude();
+    let axis=cylinder.vder(0.,0.).normalize();
+    let x=(start-center).normalize();
+    let y=axis.cross(x);
+    if !r.is_finite() || !(r>3.*tolerance) || (y.magnitude2()-1.).abs()>1e-8 {return None;}
+    let coordinates=|p:Point3| {
+        let q=p-center;
+        let (u,v,z)=(q.dot(x),q.dot(y),q.dot(axis));
+        ((u.hypot(v)-r).abs()<=eps).then_some(Uv{angle:v.atan2(u),height:z})
+    };
+    let mut category_count=[0;2];
+    let loops=[ring,steps].map(|wire| {
+        let mut points=Vec::<Point3>::new();
+        for edge_use in wire {
+            let analytic=shell.edges.get(edge_use.index)?;
+            let mesh=shared.get(edge_use.index)?;
+            if analytic.vertices!=mesh.vertices {return None;}
+            let [p,q]=[mesh.vertices.0,mesh.vertices.1].map(|n|shell.vertices[n]);
+            let (a,b)=(coordinates(p)?,coordinates(q)?);
+            match &analytic.curve {
+                Curve3D::Line(_) if wire.len()==4 => {
+                    let v=q-p;
+                    if v.cross(axis).magnitude()>eps || (a.height-b.height).abs()<=eps {return None;}
+                    category_count[0]+=1;
+                },
+                Curve3D::Conic(Conic3D::Ellipse(circle)) => {
+                    let m=circle.transform();
+                    let c=m.transform_point(Point3::new(0.,0.,0.));
+                    let u=m.transform_vector(Vector3::unit_x());
+                    let v=m.transform_vector(Vector3::unit_y());
+                    if (c-center).cross(axis).magnitude()>eps || (u.magnitude()-r).abs()>eps ||
+                        (v.magnitude()-r).abs()>eps || u.dot(v).abs()>eps*r ||
+                        u.dot(axis).abs()>eps || v.dot(axis).abs()>eps || (a.height-b.height).abs()>eps {return None;}
+                    if (mesh.vertices.0==mesh.vertices.1)!=(wire.len()==1) {return None;}
+                    if wire.len()==4 {category_count[1]+=1;}
+                },
+                _=>return None,
+            };
+            let mut poly=mesh.curve.0.clone();
+            if poly.len()<2 {return None;}
+            let direct=(poly[0]-p).magnitude()<=eps && (*poly.last()?-q).magnitude()<=eps;
+            let reverse=(poly[0]-q).magnitude()<=eps && (*poly.last()?-p).magnitude()<=eps;
+            if !direct && !reverse {return None;}
+            if edge_use.orientation!=direct {poly.reverse();}
+            if let Some(last)=points.last() {
+                if (*last-poly[0]).magnitude()>eps {return None;}
+                points.pop();
+            }
+            points.extend(poly);
+        }
+        if (*points.first()?-*points.last()?).magnitude()>eps {return None;}
+        points.pop();
+        let uv=points.iter().map(|&p|coordinates(p)).collect::<Option<Vec<_>>>()?;
+        let winding=uv.iter().zip(uv.iter().cycle().skip(1)).map(|(a,b)| {
+            let delta=(b.angle-a.angle+std::f64::consts::PI).rem_euclid(TAU)-std::f64::consts::PI;
+            delta
+        }).sum::<f64>()/TAU;
+        if (winding.abs()-1.).abs()>1e-8 {return None;}
+        Some((points,uv,winding>0.))
+    });
+    if category_count!=[2,2] {return None;}
+    let [a,b]=loops;
+    let (mut ring_points,mut ring_uv,ring_increasing)=a?;
+    let (mut step_points,mut step_uv,step_increasing)=b?;
+    if ring_increasing==step_increasing {return None;}
+    // Work in increasing height from the stepped ring toward the flat rim.
+    let rim=ring_uv.first()?.height;
+    if ring_uv.iter().any(|u|(u.height-rim).abs()>eps) {return None;}
+    let direction=if step_uv.iter().all(|u|u.height<rim-eps) {1.}
+        else if step_uv.iter().all(|u|u.height>rim+eps) {-1.} else {return None;};
+    for p in ring_uv.iter_mut().chain(&mut step_uv) {p.height*=direction;}
+    if !ring_increasing {ring_points.reverse();ring_uv.reverse();}
+    if !step_increasing {step_points.reverse();step_uv.reverse();}
+    let tris=zip_band(&step_uv,&ring_uv,r,tolerance)?;
+    let n=step_points.len();
+    let mut faces=Faces::default();
+    for tri in tris {
+        let mut ids=tri.map(|v|match v {Vertex::Low(i)=>i,Vertex::High(i)=>i+n});
+        // zip_band follows the stepped rim in positive angular direction.
+        // Match the source face-local orientation; to_polygon will apply the
+        // compressed shell's separate face/shell orientation flag.
+        if !step_increasing {ids.swap(1,2);}
+        faces.push(ids);
+    }
+    step_points.extend(ring_points);
+    Some(PolygonMesh::new(StandardAttributes{positions:step_points,..Default::default()},faces))
+}
