@@ -50,6 +50,30 @@ impl<'a> Ruled<'a> {
         Some(Self{surface,u,spans})
     }
 
+    /// Full rectangular support area is bounded by the Bernstein hulls of
+    /// the area derivative on each span. Any valid single trim has no more
+    /// area than its full support. This detects a severely folded old preview
+    /// without relying on filename, entity number, or a reference CAD mesh.
+    pub fn area_upper(&self) -> Option<f64> {
+        let sub=|a:[f64;3],b:[f64;3]|std::array::from_fn(|i|a[i]-b[i]);
+        let mut total=0.;
+        for knot in &self.spans {
+            let span=knot.surface;
+            let mut max=0_f64;
+            for k in 0..4 {
+                let [a,b,c]=sub(span.high[k],span.low[k]);
+                for rail in [span.low,span.high] {
+                    for j in 0..3 {
+                        let [x,y,z]=sub(rail[j+1],rail[j]);
+                        max=max.max(3.*(b*z-c*y).hypot(c*x-a*z).hypot(a*y-b*x));
+                    }
+                }
+            }
+            total+=max;
+        }
+        (total.is_finite()&&total>0.).then_some(total*(1.+512.*f64::EPSILON))
+    }
+
     pub fn evaluate(&self,u:f64,v:f64)->Option<[f64;3]> {
         if !(0. ..=1.).contains(&u) || !(self.spans.first()?.start..=self.spans.last()?.end).contains(&v) {
             return None;
@@ -63,6 +87,14 @@ impl<'a> Ruled<'a> {
 mod tests {
     use super::*;
     use monstertruck_io::step::load::step_geometry::{BsplineSurface,KnotVector};
+    #[test]
+    fn exact_unit_plane_area_bound() {
+        let poles=(0..2).map(|i|(0..4).map(|j|
+            Point3::new(i as f64, j as f64/3.,0.)).collect()).collect();
+        let plane=Surface::BsplineSurface(BsplineSurface::new((KnotVector::bezier_knot(1),KnotVector::bezier_knot(3)),poles));
+        let b=Ruled::from_surface(&plane).unwrap().area_upper().unwrap();
+        assert!((1. ..1.000000001).contains(&b));
+    }
     #[test]
     fn bounded_bernstein_spans_match_the_exact_surface_evaluation() {
         let poles=(0..2).map(|i|(0..4).map(|j|

@@ -28,6 +28,46 @@ fn repair_stepped_previews(shell:&StepCompressedTrimmedShell, m:&mut <StepCompre
     }
     repaired
 }
+/// At this stage the source STEP is already exact Rust B-Rep. A repair
+/// affects a single unplaced millimetre preview shell only, and the complete
+/// set of disjoint seam/corner edits is verified before modifying its mesh.
+fn repair_ruled_previews(
+    shell:&StepCompressedTrimmedShell,
+    m:&mut <StepCompressedTrimmedShell as RobustMeshableShape>::MeshedShape,
+)->Result<usize,String> {
+    let area=|p:&monstertruck_io::step::load::step_geometry::PolygonMesh|{
+        p.faces().triangle_iter().map(|tri|{
+            let [a,b,c]=tri.map(|v|p.positions()[v.pos]);
+            let (x,y,z)=(b.x-a.x,b.y-a.y,b.z-a.z);
+            let (u,v,w)=(c.x-a.x,c.y-a.y,c.z-a.z);
+            (y*w-z*v).hypot(z*u-x*w).hypot(x*v-y*u)*0.5
+        }).sum::<f64>()
+    };
+    let mut suspects=Vec::new();
+    for (i,f) in shell.faces.iter().enumerate() {
+        let [rim]=f.boundaries.as_slice() else {continue;};
+        if rim.len()!=4 {continue;}
+        let Some(old)=m.faces[i].surface.as_ref() else {continue;};
+        let Some(s)=crate::ruled_surface::Ruled::from_surface(&f.surface) else {continue;};
+        let Some(upper)=s.area_upper() else {continue;};
+        // Generous extra margin skips marginal differences due to the
+        // legacy approximation and triggers this specialized work only
+        // on obviously invalid triangulation.
+        if area(old)>upper*1.25 {suspects.push(i);}
+    }
+    if suspects.len()>8{return Err("Too many suspect ruled previews".into());}
+    let mut pending=BTreeMap::new();
+    for &i in &suspects {
+        let patches=crate::ruled_pair::patches(shell,&m.edges,i,
+            |n|m.faces.get(n).and_then(|f|f.surface.as_ref()))?;
+        for (f,p) in patches {
+            if pending.insert(f,p).is_some() {return Err("Overlapping paired ruled previews".into());}
+        }
+    }
+    for (f,p) in pending {m.faces[f].surface=Some(p);}
+    Ok(suspects.len())
+}
+
 impl TrimmedImport {
     /// Identify whether the current mesher kept the shared edge samples on
     /// either incident face. Diagnostic only; never edits a mesh or sends a body.
@@ -185,6 +225,7 @@ impl TrimmedImport {
         for (shell_index,shell) in self.boundaries.iter().enumerate() {
             let mut m=shell.robust_triangulation(0.004/mm);
             repair_stepped_previews(shell,&mut m,0.004/mm,mm);
+            if mm==1. && self.placement.is_none(){repair_ruled_previews(shell,&mut m)?;}
             for (face_index,face) in m.faces.iter().enumerate() {
                 let p=face.surface.as_ref().ok_or("Missing tessellated face")?;
                 let triangles=p.faces().triangle_iter();
@@ -223,6 +264,10 @@ impl TrimmedImport {
             let repaired=repair_stepped_previews(shell,&mut m,tol,self.millimetres_per_unit);
             mark("triangulation:end",0);
             if repaired>0 {mark("stepped-patches",repaired);}
+            if self.millimetres_per_unit==1. && self.placement.is_none() {
+                let ruled=repair_ruled_previews(shell,&mut m)?;
+                if ruled>0 {mark("ruled-patches",ruled);}
+            }
             if m.faces.iter().any(|f|f.surface.is_none()) {
                 return Err("A STEP face with an explicit trim could not be tessellated".into());
             }
