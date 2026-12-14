@@ -97,14 +97,15 @@ impl TrimmedImport {
                 if polygon.positions().len()>30000 || polygon.faces().triangle_iter().len()>60000 {
                     return Err("Corner face exceeds trace budget".into());
                 }
+                let triangles:Vec<_>=polygon.faces().triangle_iter().map(|tri|tri.map(|v|v.pos)).collect();
                 let mut segments=BTreeMap::<(usize,usize),usize>::new();
-                for tri in polygon.faces().triangle_iter() {
-                    let [a,b,c]=tri.map(|v|v.pos);
+                for [a,b,c] in triangles.iter().copied() {
                     for (i,j) in [(a,b),(b,c),(c,a)] {
                         *segments.entry((i.min(j),i.max(j))).or_default()+=1;
                     }
                 }
-                let boundary:Vec<_>=segments.into_iter().filter(|(_,count)|*count==1).map(|(e,_)|e).collect();
+                let boundary:Vec<_>=segments.iter().filter(|(_,count)|**count==1).map(|(&e,_)|e).collect();
+                let mut endpoint_ids=BTreeSet::new();
                 for use_ in incident {
                     let source=&shell.edges[use_.index];
                     let other=if source.vertices.0==corner {source.vertices.1} else {source.vertices.0};
@@ -123,15 +124,26 @@ impl TrimmedImport {
                     let mut choices=Vec::new();
                     for &(i,j) in &boundary {
                         let uv=polygon.positions();
-                        for (a,b) in [(uv[i],uv[j]),(uv[j],uv[i])] {
-                            if diff(a,p)<0.0025 && seed.is_some_and(|s|diff(b,s)<1e-8) {
-                                choices.push([a.x*mm,a.y*mm,a.z*mm,diff(a,p)]);
+                        for (a0,b0) in [(i,j),(j,i)] {
+                            let (a,b)=(uv[a0],uv[b0]);
+                            let linked=if points.len()==2 && direct!=reverse {diff(b,q)<0.0025}
+                                else {seed.is_some_and(|s|diff(b,s)<1e-8)};
+                            if diff(a,p)<0.0025 && linked {
+                                choices.push([a0 as f64,b0 as f64,a.x*mm,a.y*mm,a.z*mm,diff(a,p)]);
+                                endpoint_ids.insert(a0);
                             }
                         }
                     }
                     out.extend([corner as f64,fi as f64,use_.index as f64,points.len() as f64,
                         choices.len() as f64,p.x*mm,p.y*mm,p.z*mm]);
                     out.extend(choices.into_iter().flatten());
+                }
+                let ids:Vec<_>=endpoint_ids.into_iter().collect();
+                for (i,&u) in ids.iter().enumerate() {
+                    for &v in &ids[i+1..] {
+                        let touching=triangles.iter().filter(|t|t.contains(&u)&&t.contains(&v)).count();
+                        out.extend([corner as f64,fi as f64,-1.,u as f64,v as f64,touching as f64,0.,0.]);
+                    }
                 }
             }
         }
