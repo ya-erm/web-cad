@@ -29,6 +29,39 @@ fn repair_stepped_previews(shell:&StepCompressedTrimmedShell, m:&mut <StepCompre
     repaired
 }
 impl TrimmedImport {
+    /// Identify whether the current mesher kept the shared edge samples on
+    /// either incident face. Diagnostic only; never edits a mesh or sends a body.
+    pub fn edge_diagnostics(&self, face_index:usize) -> Result<Vec<f64>,String> {
+        let [shell]=self.boundaries.as_slice() else {return Err("Expected one shell for inspection".into())};
+        let m=shell.robust_triangulation(0.004/self.millimetres_per_unit);
+        let face=m.faces.get(face_index).ok_or("Unknown face index")?;
+        let mm=self.millimetres_per_unit;
+        let mut out=Vec::new();
+        let indices:std::collections::BTreeSet<_>=face.boundaries.iter().flatten().map(|u|u.index).collect();
+        for index in indices {
+            let peers:Vec<_>=m.faces.iter().enumerate().filter(|(fi,f)|*fi!=face_index &&
+                f.boundaries.iter().flatten().any(|e|e.index==index)).collect();
+            let [(neighbor_id,neighbor)]=peers.as_slice() else {return Err("Expected one neighboring face".into())};
+            let other=neighbor.surface.as_ref().ok_or("Neighbor has no preview")?;
+            let this=face.surface.as_ref().ok_or("Face has no preview")?;
+            let edge=m.edges.get(index).ok_or("Unknown shared edge")?;
+            if edge.curve.0.len()>1024 ||
+                (this.positions().len()+other.positions().len()) * edge.curve.0.len()>30_000_000 {
+                return Err("Shared edge inspection exceeds its diagnostic budget".into());
+            }
+            let nearest=|p:monstertruck_io::step::load::step_geometry::Point3,
+                         geom:&monstertruck_io::step::load::step_geometry::PolygonMesh| {
+                geom.positions().iter().map(|q|((p.x-q.x).hypot(p.y-q.y)).hypot(p.z-q.z))
+                   .fold(f64::INFINITY,f64::min)*mm
+            };
+            out.extend([index as f64,*neighbor_id as f64,edge.curve.0.len() as f64]);
+            for &p in &edge.curve.0 {
+                out.extend([p.x*mm,p.y*mm,p.z*mm,nearest(p,this),nearest(p,other)]);
+            }
+        }
+        Ok(out)
+    }
+
     /// One row per original face, ordered as in the compressed shell:
     /// shell, face index, triangle count, area, oriented area vector, signed volume.
     pub fn face_metrics(&self) -> Result<Vec<f64>,String> {
