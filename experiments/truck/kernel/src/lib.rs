@@ -31,6 +31,8 @@ mod ruled_certificate;
 mod ruled_projection;
 #[cfg(all(test, feature = "step-import"))]
 mod ruled_mesh;
+#[cfg(all(test, feature = "step-import"))]
+mod ruled_surface;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]
