@@ -89,7 +89,17 @@ export function tubeChamfers(p:Prism, refs:SelRef[], partId:string, amount:numbe
     const rel=v3.sub(ref.sig.center,outer.zero),z=v3.dot(rel,outer.axis);
     const seamDistance=v3.len(v3.sub(rel,v3.scale(outer.axis,z)));
     const rad=ref.sig.radius!;
-    const side=Math.abs(z)<eps?0:Math.abs(z-h)<eps?1:-1;
+    let side=Math.abs(z)<eps?0:Math.abs(z-h)<eps?1:-1;
+    // A standard-axis extrusion may resize after selection. When the saved
+    // relative axial coordinate denotes one end, its rim is still unique
+    // by radius, circumference and the unchanged radial center/seam point.
+    if(side<0&&ref.sig.rel){
+      const a=outer.axis.findIndex(x=>Math.abs(x)>1-eps);
+      if(a>=0){
+        const u=(outer.axis[a]>0?ref.sig.rel[a]:1-ref.sig.rel[a]);
+        side=Math.abs(u)<eps?0:Math.abs(u-1)<eps?1:-1;
+      }
+    }
     const rim=Math.abs(rad-R)<eps?0:Math.abs(rad-r)<eps?1:-1;
     if(side<0||rim<0||Math.abs(ref.sig.size-2*Math.PI*rad)>eps||
        !(seamDistance<eps||Math.abs(seamDistance-rad)<eps))return;
