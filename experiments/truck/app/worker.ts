@@ -40,11 +40,11 @@ function build(commands: Command[], trimmed = false, report:(stage:string,path?:
   const stepCommands = commands.filter(c => c.kind === 'import').map(c => ({c,step:decodeStep(c.data)}));
   const path = stepImportPath(false,stepCommands.length>0,stepCommands.some(({step})=>/\bITEM_DEFINED_TRANSFORMATION\s*\(/i.test(step)),trimmed);
   const exactTrims = path==='trimmed';
-  report('построение тел',path);
+  report('построение тел');
   brep = new BrepModel(JSON.stringify(prisms));
   for (const {c,step} of stepCommands) {
     try {
-      report(exactTrims?'импорт STEP с точными обрезками':'импорт STEP');
+      report(exactTrims?'импорт STEP с точными обрезками':'импорт STEP',path);
       const count = exactTrims ? brep.import_trimmed_step(step) : brep.import_step(step);
       if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
       else {
