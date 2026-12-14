@@ -19,6 +19,41 @@ pub(super) struct TrimmedImport {
     millimetres_per_unit: f64,
 }
 impl TrimmedImport {
+    /// One row per original face, ordered as in the compressed shell:
+    /// shell, face index, triangle count, area, oriented area vector, signed volume.
+    pub fn face_metrics(&self) -> Result<Vec<f64>,String> {
+        let mut rows=Vec::new();
+        let mm=self.millimetres_per_unit;
+        for (shell_index,shell) in self.boundaries.iter().enumerate() {
+            let m=shell.robust_triangulation(0.004/mm);
+            for (face_index,face) in m.faces.iter().enumerate() {
+                let p=face.surface.as_ref().ok_or("Missing tessellated face")?;
+                let triangles=p.faces().triangle_iter();
+                let count=triangles.len();
+                let mut area=0.0;
+                let mut flux=[0.;3];
+                let mut volume=0.0;
+                let orientation=if face.orientation {1.0} else {-1.0};
+                for vertices in triangles {
+                    let [a,b,c]=vertices.map(|v| {
+                        let p=p.positions()[v.pos];
+                        [p.x*mm,p.y*mm,p.z*mm]
+                    });
+                    let [u,v,w]=std::array::from_fn(|i|b[i]-a[i]);
+                    let [x,y,z]=std::array::from_fn(|i|c[i]-a[i]);
+                    let normal=[v*z-w*y,w*x-u*z,u*y-v*x];
+                    area+=normal[0].hypot(normal[1]).hypot(normal[2])*0.5;
+                    for i in 0..3 {
+                        flux[i]+=normal[i]*0.5*orientation;
+                        volume+=a[i]*normal[i]*orientation/6.;
+                    }
+                }
+                rows.extend([shell_index as f64,face_index as f64,count as f64,area,flux[0],flux[1],flux[2],volume]);
+            }
+        }
+        Ok(rows)
+    }
+
     pub fn display(&self, mut trace: impl FnMut(DisplayStage)) -> Result<Vec<f32>,String> {
         let mut mesh=Vec::new();
         for (index, shell) in self.boundaries.iter().enumerate() {

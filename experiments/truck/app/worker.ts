@@ -21,7 +21,7 @@ function decodeStep(data:string){
 type DisplayTrace = (stage: string, solid: number, shell: number, faces: number, triangles: number) => void;
 function build(
   commands: Command[], trimmed = false, report:(stage:string,path?:ImportPath)=>void,
-  trace?: DisplayTrace, inspectSolid?: number,
+  trace?: DisplayTrace, inspectSolid?: number, inspectFaces?: boolean,
 ) {
   const edited=commands.find(c=>c.kind==='import' && c.cuts?.length);
   if(edited?.kind==='import'){
@@ -62,6 +62,9 @@ function build(
   if (inspectSolid !== undefined) {
     if (!exactTrims || !trace || !Number.isInteger(inspectSolid) || inspectSolid < 0 || inspectSolid >= 500)
       throw Error('Некорректный запрос диагностики STEP');
+    if (inspectFaces) {
+      return { inspection: {solid: inspectSolid, faces: Array.from(brep.inspect_trimmed_faces(inspectSolid))} };
+    }
     const triangles = brep.inspect_trimmed_solid(inspectSolid, trace);
     return { inspection: {solid: inspectSolid, triangles} };
   }
@@ -168,7 +171,7 @@ async function meshBuild(commands: Command[]) {
   } finally { bodies.forEach(x => x.delete()); }
 }
 
-type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean; trimmed?: boolean; traceDisplay?: boolean; inspectSolid?: number }
+type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean; trimmed?: boolean; traceDisplay?: boolean; inspectSolid?: number; inspectFaces?: boolean }
   | { id: number; type: 'step' };
 self.addEventListener('message', async (e: MessageEvent<Request>) => {
   try {
@@ -190,7 +193,7 @@ self.addEventListener('message', async (e: MessageEvent<Request>) => {
       throw Error('Диагностика доступна только для STEP с точными обрезками');
     const result = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
       ? {parts:await meshBuild(r.commands), groups:undefined} : build(r.commands, r.trimmed,
-        (stage,path)=>self.postMessage({id:r.id,stage,path}), trace, r.inspectSolid);
+        (stage,path)=>self.postMessage({id:r.id,stage,path}), trace, r.inspectSolid, r.inspectFaces);
     const ms = performance.now() - t;
     if ('inspection' in result && result.inspection) {
       freeBrep();

@@ -557,6 +557,13 @@ impl BrepModel {
         Ok(mesh.len() / 9)
     }
 
+    #[cfg(feature = "step-import")]
+    pub fn inspect_trimmed_faces(&self, solid: usize) -> Result<Box<[f64]>, JsValue> {
+        self.trimmed_imports.get(solid)
+            .ok_or_else(|| JsValue::from_str("No trimmed STEP solid at that index"))?
+            .face_metrics().map(Vec::into_boxed_slice).map_err(|e| JsValue::from_str(&e))
+    }
+
     /// Exports boundary faces, edges and their underlying curves/surfaces.
     /// Does not read the display mesh or depend on the display tolerance.
     pub fn export_step(&self) -> Result<String, JsValue> {
