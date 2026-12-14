@@ -34,6 +34,10 @@ impl TrimmedImport {
     pub fn edge_diagnostics(&self, face_index:usize) -> Result<Vec<f64>,String> {
         let [shell]=self.boundaries.as_slice() else {return Err("Expected one shell for inspection".into())};
         let m=shell.robust_triangulation(0.004/self.millimetres_per_unit);
+        if face_index>=65536 {
+            // Explicit QA selector. This changes neither body meshes nor edge samples.
+            return self.corner_diagnostics(shell,&m,face_index-65536);
+        }
         let face=m.faces.get(face_index).ok_or("Unknown face index")?;
         let mm=self.millimetres_per_unit;
         let mut out=Vec::new();
@@ -57,6 +61,72 @@ impl TrimmedImport {
             out.extend([index as f64,*neighbor_id as f64,edge.curve.0.len() as f64]);
             for &p in &edge.curve.0 {
                 out.extend([p.x*mm,p.y*mm,p.z*mm,nearest(p,this),nearest(p,other)]);
+            }
+        }
+        Ok(out)
+    }
+
+    fn corner_diagnostics(
+        &self, shell:&StepCompressedTrimmedShell,
+        m:&<StepCompressedTrimmedShell as RobustMeshableShape>::MeshedShape, face_index:usize,
+    )->Result<Vec<f64>,String> {
+        use std::collections::BTreeSet;
+        let face=shell.faces.get(face_index).ok_or("Unknown face index")?;
+        let mm=self.millimetres_per_unit;
+        let mut corners=BTreeSet::new();
+        for edge in face.boundaries.iter().flatten() {
+            let (a,b)=shell.edges.get(edge.index).ok_or("Unknown edge")?.vertices;
+            corners.extend([a,b]);
+        }
+        if corners.len()>8 || shell.faces.len()>4096 {return Err("Corner trace budget exceeded".into());}
+        let mut out=Vec::new();
+        for corner in corners {
+            let p=shell.vertices[corner];
+            for (fi,f) in shell.faces.iter().enumerate() {
+                let incident:Vec<_>=f.boundaries.iter().flatten().filter(|use_|{
+                    let (a,b)=shell.edges[use_.index].vertices; a==corner || b==corner
+                }).collect();
+                if incident.is_empty() || fi==face_index {continue;}
+                let polygon=m.faces[fi].surface.as_ref().ok_or("Incident face has no preview")?;
+                if polygon.positions().len()>30000 || polygon.faces().triangle_iter().len()>60000 {
+                    return Err("Corner face exceeds trace budget".into());
+                }
+                let mut segments=BTreeMap::<(usize,usize),usize>::new();
+                for tri in polygon.faces().triangle_iter() {
+                    let [a,b,c]=tri.map(|v|v.pos);
+                    for (i,j) in [(a,b),(b,c),(c,a)] {
+                        *segments.entry((i.min(j),i.max(j))).or_default()+=1;
+                    }
+                }
+                let boundary:Vec<_>=segments.into_iter().filter(|(_,count)|*count==1).map(|(e,_)|e).collect();
+                for use_ in incident {
+                    let source=&shell.edges[use_.index];
+                    let other=if source.vertices.0==corner {source.vertices.1} else {source.vertices.0};
+                    let q=shell.vertices[other];
+                    let points=&m.edges[use_.index].curve.0;
+                    let diff=|a:monstertruck_io::step::load::step_geometry::Point3,
+                               b:monstertruck_io::step::load::step_geometry::Point3|
+                        (a.x-b.x).hypot(a.y-b.y).hypot(a.z-b.z)*mm;
+                    let a=*points.first().ok_or("Empty preview curve")?;
+                    let b=*points.last().ok_or("Empty preview curve")?;
+                    let direct=diff(a,p)<0.0025 && diff(b,q)<0.0025;
+                    let reverse=diff(a,q)<0.0025 && diff(b,p)<0.0025;
+                    let seed=if direct!=reverse && points.len()>=3 {
+                        Some(points[if direct {1} else {points.len()-2}])
+                    } else {None};
+                    let mut choices=Vec::new();
+                    for &(i,j) in &boundary {
+                        let uv=polygon.positions();
+                        for (a,b) in [(uv[i],uv[j]),(uv[j],uv[i])] {
+                            if diff(a,p)<0.0025 && seed.is_some_and(|s|diff(b,s)<1e-8) {
+                                choices.push([a.x*mm,a.y*mm,a.z*mm,diff(a,p)]);
+                            }
+                        }
+                    }
+                    out.extend([corner as f64,fi as f64,use_.index as f64,points.len() as f64,
+                        choices.len() as f64,p.x*mm,p.y*mm,p.z*mm]);
+                    out.extend(choices.into_iter().flatten());
+                }
             }
         }
         Ok(out)
