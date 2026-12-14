@@ -25,14 +25,16 @@ mod step_occurrences;
 mod step_mm;
 #[cfg(feature = "step-import")]
 mod cyl_zipper;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod ruled_certificate;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod ruled_projection;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod ruled_mesh;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod ruled_surface;
+#[cfg(feature = "step-import")]
+mod ruled_candidate;
 #[cfg(all(test, feature = "step-import"))]
 mod shared_update;
 #[cfg(all(test, feature = "step-import"))]

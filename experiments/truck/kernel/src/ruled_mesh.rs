@@ -1,6 +1,6 @@
 //! Mesh a certified UV rim using its exact caller-provided 3D preview samples.
 //! No shared edge positions are chosen or changed here.
-use crate::ruled_certificate::{KnotSpan,Sample,verified_within};
+use crate::ruled_certificate::{KnotSpan,Sample,verify_packed_mm};
 use spade::{ConstrainedDelaunayTriangulation,HasPosition,Point2,Triangulation};
 use std::collections::{BTreeMap,BTreeSet};
 
@@ -99,7 +99,8 @@ pub(super) fn triangulate(
         for i in 0..3 {
             *incidence.entry(edge(ids[i],ids[(i+1)%3])).or_insert(0_u32)+=1;
         }
-        let measured=verified_within(spans,ids.map(|i|surface[i]),tolerance)?;
+        let src=ids.map(|i|surface[i]);
+        let measured=verify_packed_mm(spans,src,src.map(|s|s.mesh.map(|x|x as f32)),tolerance)?;
         displacement=displacement.max(measured);
         covered+=area.abs();
         triangles.push(ids);
@@ -126,7 +127,7 @@ mod tests {
              |u,t|Some([u,t,0.]));
         let m=run(&rim).unwrap();
         assert_eq!(m.points[..4],rim.map(|p|p.mesh));
-        assert!(m.displacement<1e-10 && m.triangles.len()>50);
+        assert!(m.displacement<1e-6 && m.triangles.len()>50);
         rim[0].mesh[2]=0.00421;
         assert!(run(&rim).is_none());
     }

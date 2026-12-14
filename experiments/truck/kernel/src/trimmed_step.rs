@@ -34,6 +34,12 @@ impl TrimmedImport {
     pub fn edge_diagnostics(&self, face_index:usize) -> Result<Vec<f64>,String> {
         let [shell]=self.boundaries.as_slice() else {return Err("Expected one shell for inspection".into())};
         let m=shell.robust_triangulation(0.004/self.millimetres_per_unit);
+        if face_index>=131072 {
+            if self.millimetres_per_unit!=1. || self.placement.is_some() {
+                return Err("Ruled preview replay requires unplaced millimetre geometry".into());
+            }
+            return crate::ruled_candidate::replay(shell,&m.edges,face_index-131072);
+        }
         if face_index>=65536 {
             // Explicit QA selector. This changes neither body meshes nor edge samples.
             return self.corner_diagnostics(shell,&m,face_index-65536);
