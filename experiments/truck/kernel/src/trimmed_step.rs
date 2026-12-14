@@ -70,7 +70,7 @@ pub(super) fn read(step:&str) -> Result<Vec<TrimmedImport>,String> {
         return Err("Unsupported STEP units, placements or non-solid models".into());
     }
     use monstertruck_io::step::load::step_p21::parser;
-    let parsed=parser::parse(step).map_err(|_|"Could not parse STEP occurrence metadata")?;
+    let mut parsed=parser::parse(step).map_err(|_|"Could not parse STEP occurrence metadata")?;
     if parsed.data.len()!=1 {return Err("Expected one STEP data section".into());}
     let rows=&parsed.data[0].entities;
     if upper.contains("MAPPED_ITEM(") && !step_occurrences::drafting_maps_only(rows) {
@@ -88,6 +88,11 @@ pub(super) fn read(step:&str) -> Result<Vec<TrimmedImport>,String> {
     if placement.is_some() && upper.contains("BREP_WITH_VOIDS(") {
         return Err("Combined STEP placements and cavity shells are not supported".into());
     }
+    let millimetres_per_unit = if millimetres_per_unit == 1000.0 && placement.is_none()
+        && crate::step_mm::normalize_metre_geometry(&mut parsed.data[0].entities,
+            &definitions.iter().map(|(solid,_)|*solid).collect::<Vec<_>>()) {
+        1.0
+    } else { millimetres_per_unit };
     let table=Table::from_data_section(&parsed.data[0]);
     if table.manifold_solid_brep.len()!=definitions.len() {
         return Err("STEP analytic solid definitions do not agree".into());
