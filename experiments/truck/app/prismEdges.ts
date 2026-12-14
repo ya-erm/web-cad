@@ -15,11 +15,30 @@ export function treatPrismEdges(body: Prism, partId: string, refs: SelRef[], amo
   const loop = body.loops[0];
   const selected = new Set<number>();
   const eps = Math.max(1e-5, length * 1e-7);
+  const fullExtentPoints=loop.flatMap(({from})=>[from,v3.add(from,body.sweep)]);
+  const low=[0,1,2].map(a=>Math.min(...fullExtentPoints.map(p=>p[a])));
+  const high=[0,1,2].map(a=>Math.max(...fullExtentPoints.map(p=>p[a])));
+  const middle=(p:Vec3)=>v3.add(p,v3.scale(body.sweep,.5));
+  const relative=(p:Vec3)=>p.map((x,a)=>(x-low[a])/(high[a]-low[a]));
+  const rectangularFootprint=loop.length===4 && !!dir.find(a=>Math.abs(a)>1-1e-7) &&
+    loop.every(({from,via},i)=>{
+      const along=v3.norm(v3.sub(loop[(i+1)%loop.length].from,from));
+      return !via && along.filter(a=>Math.abs(a)>1-1e-7).length===1 &&
+        Math.abs(v3.dot(dir,along))<1e-7;
+    }) && high.every((x,a)=>x-low[a]>eps);
   for (const r of refs) {
     if (r.kind !== 'edge' || r.partId !== partId || r.sig.type !== 'LINE' || !r.sig.dir
-      || Math.abs(v3.dot(v3.norm(r.sig.dir), dir)) < 1 - 1e-7 || Math.abs(r.sig.size - length) > eps)
+      || Math.abs(v3.dot(v3.norm(r.sig.dir), dir)) < 1 - 1e-7)
       throw Error('Ребро должно быть прямым и проходить через всю высоту исходного выдавливания');
-    const matches = loop.flatMap((e, i) => v3.dist(v3.add(e.from, v3.scale(body.sweep, 0.5)), r.sig.center) <= eps ? [i] : []);
+    let matches = Math.abs(r.sig.size-length)<=eps
+      ? loop.flatMap((e,i)=>v3.dist(middle(e.from),r.sig.center)<=eps?[i]:[])
+      : [];
+    // A resized axis-aligned rectangular extrusion still has exactly one
+    // full-height straight edge at each normalized corner in its old selection.
+    if(!matches.length&&rectangularFootprint&&r.sig.rel?.every(Number.isFinite)){
+      const anchor=r.sig.rel;
+      matches=loop.flatMap((e,i)=>relative(middle(e.from)).every((x,a)=>Math.abs(x-anchor[a])<1e-5)?[i]:[]);
+    }
     if (matches.length !== 1) throw Error('Ребро нельзя однозначно сопоставить с углом профиля');
     selected.add(matches[0]);
   }
