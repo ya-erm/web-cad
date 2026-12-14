@@ -86,9 +86,66 @@ pub(super) fn plan_neighbor(
     Some(changed.into_iter().collect())
 }
 
+#[derive(Clone,Copy)]
+pub(super) enum Support {
+    Plane {center:Position,normal:Position},
+    Round(Cylinder),
+}
+
+/// This variant consumes indices already associated with specific source
+/// edge ordinals or a proved incident vertex fan. It never searches by
+/// proximity and checks final emitted float coordinates of all new triangles.
+pub(super) fn plan_indexed(
+    original:&[Position], triangles:&[[usize;3]], edits:&[(usize,Position)],
+    support:Support, tolerance:f64, corner_allowance:f64,
+)->Option<Vec<(usize,Position)>> {
+    if original.len()>200_000 || triangles.len()>200_000 || edits.is_empty() || edits.len()>128
+        || !tolerance.is_finite() || !(0.<corner_allowance && corner_allowance<tolerance)
+        || original.iter().any(|&p|!val(p)) {return None;}
+    match &support {
+        Support::Plane{center,normal} if !val(*center)||!val(*normal)||(len(*normal)-1.).abs()>1e-10=>return None,
+        Support::Round(c) if !val(c.center)||!val(c.axis)||(len(c.axis)-1.).abs()>1e-10 ||
+            !c.radius.is_finite() || c.radius<=tolerance=>return None,
+        _=>{},
+    }
+    let mut changed=BTreeMap::new();
+    for &(id,p) in edits {
+        if !val(p) || len(diff(*original.get(id)?,p))>corner_allowance ||
+            changed.insert(id,p).is_some() {return None;}
+    }
+    let packed=|p:Position|p.map(|x|f64::from(x as f32));
+    let normal=|[a,b,c]:[Position;3]|cross(diff(b,a),diff(c,a));
+    let mut affected=BTreeSet::new();
+    for tri in triangles.iter().copied() {
+        if tri.iter().any(|&id|id>=original.len()) {return None;}
+        if !tri.iter().any(|id|changed.contains_key(id)) {continue;}
+        let old=tri.map(|id|packed(original[id]));
+        let new=tri.map(|id|packed(changed.get(&id).copied().unwrap_or(original[id])));
+        let n=normal(old);let m=normal(new);
+        if !new.into_iter().all(val) || len(n)<=1e-14 || len(m)<=1e-14 || dot(n,m)<=0. {return None;}
+        let on_support=match support {
+            Support::Plane{center,normal}=>new.into_iter().all(|p|dot(diff(p,center),normal).abs()<=tolerance),
+            Support::Round(c)=>on_cylinder(new,c,tolerance),
+        };
+        if !on_support{return None;}
+        affected.extend(tri.into_iter().filter(|id|changed.contains_key(id)));
+    }
+    (affected.len()==changed.len()).then(||changed.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checks_indexed_plane_repairs_after_packing() {
+        let c=Support::Plane{center:[1000.0000151,0.,0.],normal:[1.,0.,0.]};
+        let pos=[[1000.0039,0.,0.],[1000.0039,1.,0.],[1000.0039,0.,1.]];
+        let good=[(0,[1000.0038,0.,0.])];
+        let bad=[(0,[1000.003997841,0.,0.])];
+        assert_eq!(plan_indexed(&pos,&[[0,1,2]],&good,c,0.004,0.0025),Some(good.to_vec()));
+        assert!(plan_indexed(&pos,&[[0,1,2]],&bad,c,0.004,0.0025).is_none());
+        assert!(plan_indexed(&pos,&[],&good,c,0.004,0.0025).is_none());
+    }
     #[test]
     fn restricts_shared_edits_to_matched_safe_neighbor_vertices() {
         let c=Cylinder{center:[0.;3],axis:[0.,0.,1.],radius:14.};

@@ -89,9 +89,63 @@ pub(super) fn paired_seams(uses: &[EdgeUse<'_>], seams: &BTreeSet<usize>, corner
     true
 }
 
+/// Resolve only chains with an exact unique interior sample for every
+/// ordinal. Identify the endpoints by directed boundary connectivity.
+/// The positional allowance confirms the two resulting corner candidates;
+/// it never welds the closest pair of vertices.
+pub(super) fn resolve_chain(
+    positions:&[[f64;3]], outward:&[[usize;3]], samples:&[[f64;3]],
+    topology_ends:[[f64;3];2], endpoint_allowance:f64,
+)->Option<Vec<usize>> {
+    if !(4..=1024).contains(&samples.len()) || positions.len()>200_000
+        || outward.len()>200_000 || !endpoint_allowance.is_finite() || endpoint_allowance<=0.
+        || topology_ends.into_iter().chain(samples.iter().copied()).flatten().any(|x|!x.is_finite()) {return None;}
+    let mut incidences=BTreeMap::new();
+    for &[a,b,c] in outward {
+        if a==b || b==c || c==a || [a,b,c].into_iter().any(|i|i>=positions.len()) {return None;}
+        for (u,v) in [(a,b),(b,c),(c,a)] {
+            let count=incidences.entry((u.min(v),u.max(v))).or_insert((0,u,v));
+            count.0+=1;
+        }
+    }
+    let boundary:BTreeMap<_,_>=incidences.into_iter().filter(|(_,r)|r.0==1)
+        .map(|(key,(_,u,v))|(key,(u,v))).collect();
+    let ids:BTreeSet<_>=boundary.values().flat_map(|&(u,v)|[u,v]).collect();
+    let mut chain=Vec::new();
+    for sample in &samples[1..samples.len()-1] {
+        let mut hits=ids.iter().copied().filter(|&i|positions[i]==*sample);
+        let id=hits.next()?;
+        if hits.next().is_some(){return None;}
+        chain.push(id);
+    }
+    let start=*chain.first()?;
+    let end=*chain.last()?;
+    let mut before=boundary.values().filter(|&&(_,v)|v==start).map(|&(u,_)|u);
+    let mut after=boundary.values().filter(|&&(u,_)|u==end).map(|&(_,v)|v);
+    let (a,b)=(before.next()?,after.next()?);
+    if before.next().is_some() || after.next().is_some() {return None;}
+    let close=|id, p:[f64;3]|{
+        let [a,b,c]:[f64;3]=positions.get(id).copied().unwrap_or([f64::INFINITY;3]);
+        (a-p[0]).hypot(b-p[1]).hypot(c-p[2])<=endpoint_allowance
+    };
+    if !close(a,topology_ends[0]) || !close(b,topology_ends[1]) {return None;}
+    chain.insert(0,a);
+    chain.push(b);
+    oriented_chain(outward,&chain).then_some(chain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_interior_ordinals_determine_corner_connectivity() {
+        let p=[[0.,0.,0.],[1.,0.,0.],[2.,0.,0.],[3.,0.,0.],[1.,1.,0.],[2.,1.,0.]];
+        let tri=[[0,1,4],[1,2,4],[2,5,4],[2,3,5]];
+        let ends=[[0.001,0.,0.],[3.001,0.,0.]];
+        assert_eq!(resolve_chain(&p,&tri,&p[..4],ends,0.0025),Some(vec![0,1,2,3]));
+        assert!(resolve_chain(&p,&tri,&[p[0],p[2],p[1],p[3]],ends,0.0025).is_none());
+        assert!(resolve_chain(&p,&tri,&p[..4],[ends[1],ends[0]],0.0025).is_none());
+    }
     #[test]
     fn rejects_co_directed_and_subdivided_preview_seams() {
         assert!(oriented_chain(&[[0,1,2],[0,2,3]], &[0,1,2]));
@@ -120,7 +174,7 @@ mod tests {
     fn each_touched_corner_must_have_one_complete_fan() {
         let f=[[0.,0.,0.],[1.,0.,0.]];
         let r=[f[1],f[0]];
-        let ring=|off|[(0,1),(1,2),(2,0)].into_iter().flat_map(|(a,b)|[
+        let ring=|off:usize|[(0_usize,1),(1,2),(2,0)].into_iter().flat_map(|(a,b)|[
             EdgeUse{face:off+a,edge:off+a,canonical_ends:[0,off+a+1],forward:true,samples:&f},
             EdgeUse{face:off+b,edge:off+a,canonical_ends:[0,off+a+1],forward:false,samples:&r},
         ]).collect::<Vec<_>>();
