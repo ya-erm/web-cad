@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-step-import = ["truck-stepio/in", "truck-stepio/derive", "dep:truck-topology", "dep:truck-shapeops", "dep:earcutr", "dep:monstertruck-io", "dep:monstertruck-meshing", "dep:monstertruck-modeling", "dep:monstertruck-topology", "dep:monstertruck-healing"]
+step-import = ["truck-stepio/in", "truck-stepio/derive", "dep:truck-topology", "dep:truck-shapeops", "dep:earcutr", "dep:monstertruck-io", "dep:monstertruck-meshing", "dep:monstertruck-modeling", "dep:monstertruck-topology", "dep:monstertruck-healing", "dep:spade"]
 
 [dependencies]
 monstertruck-io = { version = "=0.4.3", optional = true }
@@ -25,6 +25,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 truck-topology = { version = "=0.6.0", optional = true }
 truck-shapeops = { version = "=0.4.0", default-features = false, optional = true }
+
+spade = { version = "=2.15.1", optional = true }
 
 [profile.release]
 opt-level = 3

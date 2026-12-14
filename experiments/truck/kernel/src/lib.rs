@@ -22,6 +22,28 @@ mod planar_step;
 #[cfg(feature = "step-import")]
 mod step_occurrences;
 #[cfg(feature = "step-import")]
+mod step_mm;
+#[cfg(feature = "step-import")]
+mod cyl_zipper;
+#[cfg(feature = "step-import")]
+mod ruled_certificate;
+#[cfg(feature = "step-import")]
+mod ruled_projection;
+#[cfg(feature = "step-import")]
+mod ruled_mesh;
+#[cfg(feature = "step-import")]
+mod ruled_surface;
+#[cfg(feature = "step-import")]
+mod ruled_candidate;
+#[cfg(feature = "step-import")]
+mod shared_update;
+#[cfg(feature = "step-import")]
+mod shared_seam;
+#[cfg(feature = "step-import")]
+mod boundary_collapse;
+#[cfg(feature = "step-import")]
+mod ruled_pair;
+#[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]
 mod import_cuts;
@@ -440,6 +462,16 @@ impl BrepModel {
     }
 }
 
+#[cfg(feature = "step-import")]
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "(stage: string, solid: number, shell: number, faces: number, triangles: number) => void")]
+    pub type TrimDisplayTrace;
+
+    #[wasm_bindgen(method, js_name = call)]
+    fn record(this: &TrimDisplayTrace, receiver: &JsValue, stage: &str, solid: usize, shell: usize, faces: usize, triangles: usize);
+}
+
 #[wasm_bindgen]
 impl BrepModel {
     #[wasm_bindgen(constructor)]
@@ -487,6 +519,38 @@ impl BrepModel {
     }
 
     pub fn display_meshes(&self) -> Result<Box<[f32]>, JsValue> {
+        #[cfg(feature = "step-import")]
+        { self.pack_display(None) }
+        #[cfg(not(feature = "step-import"))]
+        { self.pack_display() }
+    }
+
+    /// Diagnostic entry point; tracing must not change the mesh or any IDs.
+    #[cfg(feature = "step-import")]
+    pub fn display_meshes_traced(&self, trace: &TrimDisplayTrace) -> Result<Box<[f32]>, JsValue> {
+        self.pack_display(Some(trace))
+    }
+
+    /// Exports boundary faces, edges and their underlying curves/surfaces.
+    /// Does not read the display mesh or depend on the display tolerance.
+    pub fn export_step(&self) -> Result<String, JsValue> {
+        if !self.can_export {
+            return Err(JsValue::from_str("STEP round-trip is not yet verified for revolved or imported bodies"));
+        }
+        let header = StepHeaderDescriptor {
+            file_name: "truck-model.step".to_owned(),
+            organization_system: "WebCAD Truck Lab".to_owned(),
+            ..Default::default()
+        };
+        if self.parts.is_empty() { return Err(JsValue::from_str("No exact solid body to export")); }
+        let solids: Vec<_> = self.parts.iter().map(|(solid, _)| solid.compress()).collect();
+        let models: StepModels<'_, _, _, _> = solids.iter().collect();
+        Ok(CompleteStepDisplay::new(models, header).to_string())
+    }
+}
+
+impl BrepModel {
+    fn pack_display(&self, #[cfg(feature = "step-import")] trace: Option<&TrimDisplayTrace>) -> Result<Box<[f32]>, JsValue> {
         let mut packed = vec![0.];
         let mut add = |part: Vec<f32>| -> Result<(), JsValue> {
             if part.len() > 16_777_216 || packed.len() + part.len() > 33_554_432 {
@@ -517,27 +581,14 @@ impl BrepModel {
             add(combined)?;
         }
         #[cfg(feature = "step-import")]
-        for model in &self.trimmed_imports {
-            add(model.display().map_err(|e| JsValue::from_str(&e))?)?;
+        for (solid, model) in self.trimmed_imports.iter().enumerate() {
+            add(model.display(|event| {
+                if let Some(trace) = trace {
+                    trace.record(&JsValue::UNDEFINED, event.stage, solid, event.shell, event.faces, event.triangles);
+                }
+            }).map_err(|e| JsValue::from_str(&e))?)?;
         }
         Ok(packed.into_boxed_slice())
-    }
-
-    /// Exports boundary faces, edges and their underlying curves/surfaces.
-    /// Does not read the display mesh or depend on the display tolerance.
-    pub fn export_step(&self) -> Result<String, JsValue> {
-        if !self.can_export {
-            return Err(JsValue::from_str("STEP round-trip is not yet verified for revolved or imported bodies"));
-        }
-        let header = StepHeaderDescriptor {
-            file_name: "truck-model.step".to_owned(),
-            organization_system: "WebCAD Truck Lab".to_owned(),
-            ..Default::default()
-        };
-        if self.parts.is_empty() { return Err(JsValue::from_str("No exact solid body to export")); }
-        let solids: Vec<_> = self.parts.iter().map(|(solid, _)| solid.compress()).collect();
-        let models: StepModels<'_, _, _, _> = solids.iter().collect();
-        Ok(CompleteStepDisplay::new(models, header).to_string())
     }
 }
 
@@ -634,8 +685,16 @@ fn imported_solids(step: &str) -> Result<Vec<ImportedSolid>, String> {
     use truck_stepio::r#in::ruststep::{ast::{EntityInstance, Parameter}, parser};
     let mut parsed=parser::parse(step).map_err(|_| "Could not parse STEP")?;
     if parsed.data.len()!=1 { return Err("Expected exactly one STEP data section".into()); }
-    let occurrences = step_occurrences::occurrences(&parsed.data[0].entities)?;
-    let cavities = step_occurrences::void_shells(&parsed.data[0].entities)?;
+    // Keep using the older geometry table here, but use the same schema-neutral
+    // Part 21 metadata parser as the trim-aware path when placements/cavities
+    // need checking. Simple, unplaced solids do not need a second parse.
+    let (occurrences,cavities)=if ["ITEM_DEFINED_TRANSFORMATION(", "BREP_WITH_VOIDS(",
+        "ORIENTED_CLOSED_SHELL("].iter().any(|key|normalized.contains(key)) {
+        let p=monstertruck_io::step::load::step_p21::parser::parse(step)
+            .map_err(|_|"Could not parse STEP placement metadata")?;
+        if p.data.len()!=1 {return Err("Expected exactly one STEP metadata section".into());}
+        (step_occurrences::occurrences(&p.data[0].entities)?,step_occurrences::void_shells(&p.data[0].entities)?)
+    }else{(None,None)};
     if occurrences.is_some() && cavities.is_some() {
         return Err("Combined STEP placements and cavity shells are not yet supported".into());
     }
@@ -952,7 +1011,7 @@ mod tests {
         let original = BrepModel::from_prisms(vec![disk(0.01)]).unwrap();
         let solid = trimmed_step::read(&original.export_step().unwrap()).unwrap();
         assert_eq!(solid.len(),1);
-        let mesh=solid[0].display().unwrap();
+        let mesh=solid[0].display(|_|{}).unwrap();
         assert!(mesh.len()>36 && mesh.len()%9==0);
         let volume=mesh.chunks_exact(9).map(|t|(
             t[0]*(t[4]*t[8]-t[5]*t[7])+t[1]*(t[5]*t[6]-t[3]*t[8])+t[2]*(t[3]*t[7]-t[4]*t[6])
