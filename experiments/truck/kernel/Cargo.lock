@@ -1699,6 +1699,7 @@ dependencies = [
  "monstertruck-topology",
  "serde",
  "serde_json",
+ "spade",
  "truck-meshalgo",
  "truck-modeling",
  "truck-shapeops",

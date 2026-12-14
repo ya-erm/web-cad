@@ -29,6 +29,8 @@ mod cyl_zipper;
 mod ruled_certificate;
 #[cfg(all(test, feature = "step-import"))]
 mod ruled_projection;
+#[cfg(all(test, feature = "step-import"))]
+mod ruled_mesh;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]
