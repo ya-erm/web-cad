@@ -35,6 +35,8 @@ mod ruled_mesh;
 mod ruled_surface;
 #[cfg(all(test, feature = "step-import"))]
 mod shared_update;
+#[cfg(all(test, feature = "step-import"))]
+mod shared_seam;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]

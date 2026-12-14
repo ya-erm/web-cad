@@ -164,12 +164,33 @@ pub(super) fn verified_within(spans:&[KnotSpan], original:[Sample;3], tolerance:
     Some(upper)
 }
 
+/// Check the actual emitted values, converted back to f64 for the
+/// certificate. This entry point requires unplaced, millimetre output.
+pub(super) fn verify_packed_mm(
+    spans:&[KnotSpan], original:[Sample;3], emitted:[[f32;3];3], tolerance:f64,
+)->Option<f64> {
+    let tri=std::array::from_fn(|i|Sample{mesh:emitted[i].map(f64::from),..original[i]});
+    verified_within(spans,tri,tolerance)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn triangle()->[Sample;3] {
         [Sample{u:0.,t:0.,mesh:[0.,0.,0.]},Sample{u:1.,t:0.,mesh:[1.,0.,0.]},
          Sample{u:0.,t:1.,mesh:[0.,1.,0.]}]
+    }
+    #[test]
+    fn packed_coordinates_can_fail_after_a_valid_f64_result() {
+        let fixed=1000.0000151;
+        let span=KnotSpan{start:0.,end:1.,surface:Span{
+            low:std::array::from_fn(|i|[fixed,0.,i as f64/3.]),
+            high:std::array::from_fn(|i|[fixed,1.,i as f64/3.]),
+        }};
+        let mut tri=triangle();
+        for s in &mut tri {s.mesh=[1000.003997841,s.u,s.t];}
+        assert!(verified_within(&[span],tri,0.004).is_some());
+        assert_eq!(verify_packed_mm(&[span],tri,tri.map(|s|s.mesh.map(|x|x as f32)),0.004),None);
     }
     #[test]
     fn zero_corner_error_does_not_clear_a_curved_span() {
