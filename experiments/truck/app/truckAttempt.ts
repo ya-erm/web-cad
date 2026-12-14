@@ -7,7 +7,8 @@ export function stepImportPath(edited:boolean,hasStep:boolean,placed:boolean,for
 }
 
 export class TruckAttemptError extends Error {
-  constructor(message:string, readonly path:ImportPath|undefined) { super(message); }
+  readonly path:ImportPath|undefined;
+  constructor(message:string, path:ImportPath|undefined) { super(message); this.path=path; }
 }
 
 export function mayTryTrimmed(error:unknown):boolean {
