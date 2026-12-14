@@ -45,6 +45,26 @@ fn on_cylinder(triangle:[Position;3], c:Cylinder, tolerance:f64)->bool {
     r.iter().all(|p|dot(*p,bisector)>=c.radius-tolerance)
 }
 
+/// Distance range of a projected triangle from its cylinder axis, not
+/// just a lower bound along the bisector of its angular bounding arc.
+/// The minimum is attained at the origin if covered, otherwise on an edge.
+fn cylinder_error(triangle:[Position;3], c:Cylinder)->f64 {
+    let r=triangle.map(|p|radial(p,c));
+    let edges=[(r[0],r[1]),(r[1],r[2]),(r[2],r[0])];
+    let span=dot(cross(diff(r[1],r[0]),diff(r[2],r[0])),c.axis);
+    let signed=edges.map(|(a,b)|dot(cross(a,b),c.axis));
+    let min=if span.abs()>1e-14 &&
+        (signed.iter().all(|&x|x>=0.)||signed.iter().all(|&x|x<=0.)) {0.}
+    else {edges.iter().map(|&(a,b)|{
+        let d=diff(b,a);
+        let d2=dot(d,d);
+        let t=if d2>0. {(-dot(a,d)/d2).clamp(0.,1.)} else {0.};
+        len(std::array::from_fn(|i|a[i]+t*d[i]))
+    }).fold(f64::INFINITY,f64::min)};
+    let max=r.into_iter().map(len).fold(0.,f64::max);
+    (c.radius-min).max(max-c.radius)+128.*f64::EPSILON*(1.+c.radius.max(max))
+}
+
 /// Only a unique existing *boundary* vertex is eligible. Interior, ambiguous,
 /// and unmatched requests refuse rather than infer a neighboring edge.
 pub(super) fn plan_neighbor(
@@ -98,53 +118,70 @@ pub(super) enum Support {
 pub(super) fn plan_indexed(
     original:&[Position], triangles:&[[usize;3]], edits:&[(usize,Position)],
     support:Support, tolerance:f64, corner_allowance:f64,
-)->Option<Vec<(usize,Position)>> {
+)->Result<Vec<(usize,Position)>,String> {
     if original.len()>200_000 || triangles.len()>200_000 || edits.is_empty() || edits.len()>128
         || !tolerance.is_finite() || !(0.<corner_allowance && corner_allowance<tolerance)
-        || original.iter().any(|&p|!val(p)) {return None;}
+        || original.iter().any(|&p|!val(p)) {return Err("Invalid shared triangle or edit".into());}
     match &support {
-        Support::Plane{center,normal} if !val(*center)||!val(*normal)||(len(*normal)-1.).abs()>1e-10=>return None,
+        Support::Plane{center,normal} if !val(*center)||!val(*normal)||(len(*normal)-1.).abs()>1e-10=>return Err("Invalid exact support".into()),
         Support::Round(c) if !val(c.center)||!val(c.axis)||(len(c.axis)-1.).abs()>1e-10 ||
-            !c.radius.is_finite() || c.radius<=tolerance=>return None,
+            !c.radius.is_finite() || c.radius<=tolerance=>return Err("Invalid exact support".into()),
         _=>{},
     }
     let mut changed=BTreeMap::new();
     for &(id,p) in edits {
-        if !val(p) || len(diff(*original.get(id)?,p))>corner_allowance ||
-            changed.insert(id,p).is_some() {return None;}
+        if !val(p) || len(diff(*original.get(id).ok_or("Unknown preview vertex")?,p))>corner_allowance ||
+            changed.insert(id,p).is_some() {return Err("Invalid shared triangle or edit".into());}
     }
     let packed=|p:Position|p.map(|x|f64::from(x as f32));
     let normal=|[a,b,c]:[Position;3]|cross(diff(b,a),diff(c,a));
     let mut affected=BTreeSet::new();
-    for tri in triangles.iter().copied() {
-        if tri.iter().any(|&id|id>=original.len()) {return None;}
+    for (i,tri) in triangles.iter().copied().enumerate() {
+        if tri.iter().any(|&id|id>=original.len()) {return Err("Invalid shared triangle or edit".into());}
         if !tri.iter().any(|id|changed.contains_key(id)) {continue;}
         let old=tri.map(|id|packed(original[id]));
         let new=tri.map(|id|packed(changed.get(&id).copied().unwrap_or(original[id])));
         let n=normal(old);let m=normal(new);
-        if !new.into_iter().all(val) || len(n)<=1e-14 || len(m)<=1e-14 || dot(n,m)<=0. {return None;}
-        let on_support=match support {
-            Support::Plane{center,normal}=>new.into_iter().all(|p|dot(diff(p,center),normal).abs()<=tolerance),
-            Support::Round(c)=>on_cylinder(new,c,tolerance),
+        if !new.into_iter().all(val) || len(n)<=1e-14 || len(m)<=1e-14 || dot(n,m)<=0. {
+            return Err(format!("Triangle {i} loses orientation or degenerates"));
+        }
+        let error=|triangle:[Position;3]|match support {
+            Support::Plane{center,normal}=>triangle.into_iter().map(|p|dot(diff(p,center),normal).abs()).fold(0.,f64::max),
+            Support::Round(c)=>cylinder_error(triangle,c),
         };
-        if !on_support{return None;}
+        let departure=error(new);
+        if !departure.is_finite() || departure>tolerance {
+            return Err(format!("Triangle {i} exceeds support bound: before {:.8}, after {:.8} mm",
+                error(old),departure));
+        }
         affected.extend(tri.into_iter().filter(|id|changed.contains_key(id)));
     }
-    (affected.len()==changed.len()).then(||changed.into_iter().collect())
+    (affected.len()==changed.len()).then(||changed.into_iter().collect()).ok_or_else(||"Edit has no adjacent triangle".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn exact_cylinder_distance_checks_interior_not_only_vertices() {
+        let c=Cylinder{center:[0.;3],axis:[0.,0.,1.],radius:10.};
+        let same=[[10.,0.,0.],[10.,0.,1.],[10.,0.,3.]];
+        assert!(cylinder_error(same,c)<1e-10);
+        let rim=[[10.,0.,0.],[0.,10.,0.],[-10.,0.,0.]];
+        assert!((cylinder_error(rim,c)-10.).abs()<1e-10);
+        let w=0.03_f64;
+        let arc=[[10.,0.,0.],[10.*w.cos(),10.*w.sin(),0.],[10.,0.,1.]];
+        assert!((cylinder_error(arc,c)-10.*(1.-(w*0.5).cos())).abs()<1e-10);
+    }
+    #[test]
     fn checks_indexed_plane_repairs_after_packing() {
         let c=Support::Plane{center:[1000.0000151,0.,0.],normal:[1.,0.,0.]};
         let pos=[[1000.0039,0.,0.],[1000.0039,1.,0.],[1000.0039,0.,1.]];
         let good=[(0,[1000.0038,0.,0.])];
         let bad=[(0,[1000.003997841,0.,0.])];
-        assert_eq!(plan_indexed(&pos,&[[0,1,2]],&good,c,0.004,0.0025),Some(good.to_vec()));
-        assert!(plan_indexed(&pos,&[[0,1,2]],&bad,c,0.004,0.0025).is_none());
-        assert!(plan_indexed(&pos,&[],&good,c,0.004,0.0025).is_none());
+        assert_eq!(plan_indexed(&pos,&[[0,1,2]],&good,c,0.004,0.0025),Ok(good.to_vec()));
+        assert!(plan_indexed(&pos,&[[0,1,2]],&bad,c,0.004,0.0025).is_err());
+        assert!(plan_indexed(&pos,&[],&good,c,0.004,0.0025).is_err());
     }
     #[test]
     fn restricts_shared_edits_to_matched_safe_neighbor_vertices() {

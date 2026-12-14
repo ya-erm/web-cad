@@ -140,7 +140,7 @@ pub(super) fn patches<'a>(
         if !edits.is_empty() {
             let edits=edits.into_iter().collect::<Vec<_>>();
             let verified=shared_update::plan_indexed(&plan.points,&plan.tris,&edits,support,0.004,0.0025)
-                .ok_or_else(||format!("Neighbor triangles fail after shared edit: {fi}"))?;
+                .map_err(|why|format!("Adjacent preview face {fi}: {why}"))?;
             for (i,p) in verified {plan.points[i]=p;}
         }
         staged.push(plan);
