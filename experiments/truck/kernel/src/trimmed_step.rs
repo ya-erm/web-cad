@@ -5,24 +5,39 @@ use monstertruck_io::step::load::{convert::StepCompressedTrimmedShell, Table};
 use monstertruck_meshing::tessellation::{MeshedShape, RobustMeshableShape};
 use std::{collections::BTreeMap, rc::Rc};
 
+/// Display-only stages; indices refer to the unmodified imported shell order.
+pub(super) struct DisplayStage {
+    pub stage: &'static str,
+    pub shell: usize,
+    pub faces: usize,
+    pub triangles: usize,
+}
+
 pub(super) struct TrimmedImport {
     boundaries: Rc<Vec<StepCompressedTrimmedShell>>,
     placement: Option<Pose>,
     millimetres_per_unit: f64,
 }
 impl TrimmedImport {
-    pub fn display(&self) -> Result<Vec<f32>,String> {
+    pub fn display(&self, mut trace: impl FnMut(DisplayStage)) -> Result<Vec<f32>,String> {
         let mut mesh=Vec::new();
-        for shell in self.boundaries.iter() {
+        for (index, shell) in self.boundaries.iter().enumerate() {
+            let mut mark=|stage,triangles|trace(DisplayStage {stage,shell:index,faces:shell.faces.len(),triangles});
+            mark("triangulation:start",0);
             let m=shell.robust_triangulation(0.004 / self.millimetres_per_unit);
+            mark("triangulation:end",0);
             if m.faces.iter().any(|f|f.surface.is_none()) {
                 return Err("A STEP face with an explicit trim could not be tessellated".into());
             }
+            mark("polygon:start",0);
             let p=m.to_polygon();
             let triangles=p.faces().triangle_iter();
+            let triangle_count=triangles.len();
+            mark("polygon:end",triangle_count);
             if triangles.len()>1_000_000 || mesh.len()+triangles.len()*9>16_777_216 {
                 return Err("STEP trimmed display buffer is too large".into());
             }
+            mark("packing:start",triangle_count);
             for tri in triangles {
                 for vertex in tri {
                     let q=p.positions()[vertex.pos];
@@ -36,6 +51,7 @@ impl TrimmedImport {
                     mesh.extend([(q.x*mm) as f32,(q.y*mm) as f32,(q.z*mm) as f32]);
                 }
             }
+            mark("packing:end",triangle_count);
         }
         if mesh.is_empty() {return Err("No complete STEP triangles".into());}
         if let Some(p)=self.placement { p.apply(&mut mesh)?; }

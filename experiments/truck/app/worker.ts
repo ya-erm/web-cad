@@ -18,7 +18,11 @@ function decodeStep(data:string){
   for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
   return new TextDecoder().decode(bytes);
 }
-function build(commands: Command[], trimmed = false, report:(stage:string,path?:ImportPath)=>void) {
+type DisplayTrace = (stage: string, solid: number, shell: number, faces: number, triangles: number) => void;
+function build(
+  commands: Command[], trimmed = false, report:(stage:string,path?:ImportPath)=>void,
+  trace?: DisplayTrace, inspectSolid?: number,
+) {
   const edited=commands.find(c=>c.kind==='import' && c.cuts?.length);
   if(edited?.kind==='import'){
     if(commands.length!==1)throw Error('Точная обработка STEP требует ровно одного тела');
@@ -55,7 +59,13 @@ function build(commands: Command[], trimmed = false, report:(stage:string,path?:
     catch (e) { throw Error(`${c.name}: ${String(e)}`); }
   }
   report('тесселяция для экрана');
-  const flat = brep.display_meshes();
+  if (inspectSolid !== undefined) {
+    if (!exactTrims || !trace || !Number.isInteger(inspectSolid) || inspectSolid < 0 || inspectSolid >= 500)
+      throw Error('Некорректный запрос диагностики STEP');
+    const triangles = brep.inspect_trimmed_solid(inspectSolid, trace);
+    return { inspection: {solid: inspectSolid, triangles} };
+  }
+  const flat = exactTrims && trace ? brep.display_meshes_traced(trace) : brep.display_meshes();
   const count = flat[0];
   if (!Number.isInteger(count) || count < 1 || count > 500) throw Error('Некорректный ответ Truck');
   let cursor = 1;
@@ -158,7 +168,7 @@ async function meshBuild(commands: Command[]) {
   } finally { bodies.forEach(x => x.delete()); }
 }
 
-type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean; trimmed?: boolean }
+type Request = { id: number; type: 'build'; commands: Command[]; meshOps: boolean; trimmed?: boolean; traceDisplay?: boolean; inspectSolid?: number }
   | { id: number; type: 'step' };
 self.addEventListener('message', async (e: MessageEvent<Request>) => {
   try {
@@ -172,9 +182,23 @@ self.addEventListener('message', async (e: MessageEvent<Request>) => {
     }
     freeBrep();
     const t = performance.now();
-    const { parts, groups } = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
-      ? { parts: await meshBuild(r.commands), groups: undefined } : build(r.commands, r.trimmed,(stage,path)=>self.postMessage({id:r.id,stage,path}));
+    const trace: DisplayTrace | undefined = r.traceDisplay === true || r.inspectSolid !== undefined
+      ? (stage,solid,shell,faces,triangles) => self.postMessage({
+        traceDisplay: {id:r.id,stage,solid,shell,faces,triangles,ms:performance.now()-t},
+      }) : undefined;
+    if (r.inspectSolid !== undefined && (r.meshOps || r.commands.some(c=>c.kind==='import'&&c.cuts?.length)))
+      throw Error('Диагностика доступна только для STEP с точными обрезками');
+    const result = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
+      ? {parts:await meshBuild(r.commands), groups:undefined} : build(r.commands, r.trimmed,
+        (stage,path)=>self.postMessage({id:r.id,stage,path}), trace, r.inspectSolid);
     const ms = performance.now() - t;
+    if ('inspection' in result && result.inspection) {
+      freeBrep();
+      self.postMessage({id:r.id,inspection:result.inspection,ms});
+      return;
+    }
+    const {parts,groups} = result;
+    if (!parts) throw Error('Некорректный ответ Truck');
     // In the mesh mode never let caller mistake its output for a STEP-ready model.
     if (r.meshOps) freeBrep();
     self.postMessage({ id: r.id, parts, groups, ms }, { transfer: parts.map((p) => p.buffer) });
