@@ -15,7 +15,7 @@ import { leadSockets } from './leadSockets';
 import { attachOnSlab } from './slabAttachment';
 import { editParallelPrism, type SlabEdit, type SlabPlan } from './slabBoolean';
 import { capChamfers } from './capChamfer';
-import { diskOf, revolveStack, unionDisks, type AxisStack } from './axisStack';
+import { diskOf, revolveStack, tubeChamfers, unionDisks, type AxisStack } from './axisStack';
 
 type CapOpening = { floor: { from:Vec3; via?:Vec3 }[]; sweep:Vec3; onEnd:boolean };
 export type Prism = { loops: { from: Vec3; via?: Vec3 }[][]; sweep: Vec3; tolerance: number; bevel?: { distance:number; start:boolean; end:boolean }; pocket?: CapOpening; slots?: CapOpening[]; csg?: {start:Prism;steps:{tool:Prism;add:boolean}[]}; slab?: {edits:SlabEdit[];plan:SlabPlan}; pads?: { onEnd: boolean; patches: {loop: Prism['loops'][number]; sweep: Vec3}[] }; revolve?: { origin: Vec3; direction: Vec3; radians: number; axisEdge?: boolean } };
@@ -535,7 +535,9 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
             const bodies=nativePrisms();
             const todo=[...grouped].map(([id,l])=>{
               const source=bodies.get(id);
-              const p=source&&!source.tool.revolution?capChamfers(source.tool.prism,l,length(f.params.distance)):undefined;
+              const p=source&&!source.tool.revolution?
+                capChamfers(source.tool.prism,l,length(f.params.distance)) ??
+                tubeChamfers(source.tool.prism,l,id,length(f.params.distance)):undefined;
               return {source,p};
             });
             if(todo.length&&todo.every(x=>x.source&&x.p)){
