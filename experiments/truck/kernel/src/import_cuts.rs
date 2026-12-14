@@ -236,7 +236,7 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
                     eprintln!("planar rejoin candidate face={fi} shared={shared:?} exact_reverse_edges={pairs:?} edges_a={:?} edges_b={:?}",
                         a.iter().map(|e|(e.index,e.orientation)).collect::<Vec<_>>(),
                         b.iter().map(|e|(e.index,e.orientation)).collect::<Vec<_>>());
-                    if pairs.len()!=1 || a.len()<3 || b.len()<3 {continue;}
+                    if pairs.len()!=1 || a.len()<2 || b.len()<2 {continue;}
                     let (i,j,idx)=pairs[0];
                     if uses[idx]!=2 || a_vertices.len()!=a.len() || b_vertices.len()!=b.len(){continue;}
                     // Both curves are exactly the same topological edge, with opposite uses.
@@ -254,6 +254,25 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
             Ok(shape) => {
                 for (i,shell) in shape.boundaries().iter().enumerate() {
                     eprintln!("direct trimmed shell {i} validation: {:?}", shell.check_solid_boundary());
+                }
+                if let Some(request)=std::env::var_os("WEBCAD_LOCAL_SEAT_REQUEST") {
+                    let result=(||->Result<(),ErrBox>{
+                        let ops:Vec<CutOp>=serde_json::from_slice(&std::fs::read(request)?)?;
+                        let (lo,hi,window)=match ops.as_slice(){
+                            [CutOp::Seat{min,max}, CutOp::SeatWindow{outline,..}] => (checked(*min)?,checked(*max)?,outline),
+                            _=>return Err("Expected local Seat and SeatWindow request".into()),
+                        };
+                        for shell in shape.boundaries(){shell.check_solid_boundary()?;}
+                        let source=shape.erase_trims();
+                        let shells=source.boundaries().iter().map(|shell|shell.try_mapped(
+                            |p|Some(*p),|c|Curve::try_from(c).ok(),|s|Surface::try_from(s).ok()
+                        ).ok_or("Could not map exact test input")).collect::<Result<Vec<_>,_>>()?;
+                        let solid=Solid::try_new(shells)?;
+                        let edited=crate::seat_wall::replace(&solid,lo,hi,Some(window.as_slice()))?;
+                        eprintln!("Exact switch seat and window passed: shells={} faces={}",edited.boundaries().len(),edited.boundaries().iter().map(|s|s.len()).sum::<usize>());
+                        Ok(())
+                    })();
+                    if let Err(e)=result { eprintln!("Exact switch seat and window refused: {e}"); }
                 }
             }
             Err(error) => eprintln!("direct trimmed conversion error: {error:?}"),
