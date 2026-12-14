@@ -25,6 +25,8 @@ mod step_occurrences;
 mod step_mm;
 #[cfg(feature = "step-import")]
 mod cyl_zipper;
+#[cfg(all(test, feature = "step-import"))]
+mod ruled_certificate;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]

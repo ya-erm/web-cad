@@ -1,0 +1,189 @@
+//! Conservative displacement bound for a degree-(1,3) polynomial span.
+//! Tests only until the approved preview path supplies matched shared edges.
+type Xyz = [f64; 3];
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample {
+    pub u: f64,
+    pub t: f64,
+    pub mesh: Xyz,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Span {
+    // Cubic Bernstein coefficients of both rulings, in the local knot span.
+    pub low: [Xyz; 4],
+    pub high: [Xyz; 4],
+}
+
+/// Enumerate coefficients of four affine factors in barycentric monomials.
+/// Flatten the exponents of lambda0 and lambda1; lambda2 is the remainder.
+fn product(factors: [[f64; 3]; 4]) -> [[f64; 5]; 5] {
+    let mut m = [[0.; 5]; 5];
+    m[0][0] = 1.;
+    for (n, term) in factors.into_iter().enumerate() {
+        let mut next = [[0.; 5]; 5];
+        for i in 0..=n {
+            for j in 0..=n-i {
+                next[i+1][j] += m[i][j]*term[0];
+                next[i][j+1] += m[i][j]*term[1];
+                next[i][j] += m[i][j]*term[2];
+            }
+        }
+        m = next;
+    }
+    m
+}
+
+fn valid(s: Sample) -> bool {
+    (0. ..=1.).contains(&s.u) && (0. ..=1.).contains(&s.t) &&
+        s.mesh.into_iter().all(f64::is_finite)
+}
+
+/// Bound all continuous surface points minus their barycentrically matching
+/// positions in the actual mesh triangle. Caller must clip to a *single*
+/// knot span virtually; its mesh coordinates must use the same clipping.
+pub(super) fn displacement(span: Span, triangle: [Sample; 3]) -> Option<f64> {
+    if !triangle.into_iter().all(valid) ||
+        span.low.into_iter().chain(span.high).flatten().any(|v| !v.is_finite()) {return None;}
+    // Work in a local origin to keep cancellation small for moved solids.
+    let origin=triangle[0].mesh;
+    let u=triangle.map(|s|s.u);
+    let inv_u=u.map(|x|1.-x);
+    let t=triangle.map(|s|s.t);
+    let inv_t=t.map(|x|1.-x);
+    let mut residual=[[[0.;3];5];5];
+    let mut magnitude=0_f64;
+    let mut accumulate=|grid:[[f64;5];5],point:Xyz, weight:f64| {
+        let p=std::array::from_fn::<_,3,_>(|i|(point[i]-origin[i])*weight);
+        magnitude=magnitude.max(p[0].hypot(p[1]).hypot(p[2]));
+        for i in 0..=4 {
+            for j in 0..=4-i {
+                for (d,v) in p.iter().enumerate() {residual[i][j][d]+=grid[i][j]*v;}
+            }
+        }
+    };
+    for (idx, choose) in [1.,3.,3.,1.].into_iter().enumerate() {
+        let mut factors=[inv_t;4];
+        for f in &mut factors[..idx] {*f=t;}
+        factors[3]=inv_u;
+        accumulate(product(factors),span.low[idx],choose);
+        factors[3]=u;
+        accumulate(product(factors),span.high[idx],choose);
+    }
+    // Degree-elevate the affine 3D triangle by multiplying by
+    // (lambda0+lambda1+lambda2)^3 before subtracting.
+    for (n, v) in triangle.into_iter().enumerate() {
+        let mut basis=[0.;3];
+        basis[n]=1.;
+        accumulate(product([basis,[1.;3],[1.;3],[1.;3]]),v.mesh,-1.);
+    }
+    let factorial=[1.,1.,2.,6.,24.];
+    let mut upper=0_f64;
+    for i in 0..=4 {
+        for j in 0..=4-i {
+            let [x,y,z]=residual[i][j];
+            let weight=factorial[i]*factorial[j]*factorial[4-i-j]/24.;
+            upper=upper.max(x.hypot(y).hypot(z)*weight);
+        }
+    }
+    let bound=upper+256.*f64::EPSILON*magnitude.max(1.);
+    bound.is_finite().then_some(bound)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct KnotSpan {
+    pub start: f64,
+    pub end: f64,
+    pub surface: Span,
+}
+
+fn clip(poly:&[Sample], knot:f64, is_lower:bool) -> Vec<Sample> {
+    let inside=|p:Sample|if is_lower {p.t>=knot} else {p.t<=knot};
+    let mut result=Vec::new();
+    if let Some(&last)=poly.last() {
+        let mut a=last;
+        for &b in poly {
+            if inside(a)!=inside(b) {
+                let x=(knot-a.t)/(b.t-a.t);
+                result.push(Sample{u:(a.u+(b.u-a.u)*x).clamp(0.,1.),t:knot,
+                    mesh:std::array::from_fn(|i|a.mesh[i]+(b.mesh[i]-a.mesh[i])*x)});
+            }
+            if inside(b) {result.push(b);}
+            a=b;
+        }
+    }
+    result
+}
+
+/// Bound against all crossed knot spans. This clips only the certificate,
+/// never cuts a real triangle or resamples its shared mesh boundary.
+pub(super) fn over_knots(spans:&[KnotSpan], original:[Sample;3]) -> Option<f64> {
+    if original.iter().any(|v|!v.t.is_finite() || !(0. ..=1.).contains(&v.u) ||
+        v.mesh.into_iter().any(|x|!x.is_finite())) ||
+        spans.is_empty() || spans.iter().any(|v|!v.start.is_finite() || !v.end.is_finite() || v.start>=v.end) ||
+        spans.windows(2).any(|s|s[0].end!=s[1].start) {return None;}
+    if original.iter().any(|v|v.t<spans.first().unwrap().start || v.t>spans.last().unwrap().end) {return None;}
+    let mut bound=None;
+    for span in spans {
+        let mut poly=clip(&clip(&original,span.start,true),span.end,false);
+        if poly.len()<3 {continue;}
+        for node in &mut poly {node.t=((node.t-span.start)/(span.end-span.start)).clamp(0.,1.);}
+        for i in 1..poly.len()-1 {
+            let b=displacement(span.surface,[poly[0],poly[i],poly[i+1]])?;
+            bound=Some(bound.map_or(b,|previous:f64|previous.max(b)));
+        }
+    }
+    bound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn triangle()->[Sample;3] {
+        [Sample{u:0.,t:0.,mesh:[0.,0.,0.]},Sample{u:1.,t:0.,mesh:[1.,0.,0.]},
+         Sample{u:0.,t:1.,mesh:[0.,1.,0.]}]
+    }
+    #[test]
+    fn zero_corner_error_does_not_clear_a_curved_span() {
+        // z=.35*t*(1-t)+.2*u*(t^3-t)
+        let low_z=[0.,0.35/3.,0.35/3.,0.];
+        let high_z=[0.,0.15/3.,-0.05/3.,0.];
+        let span=Span {
+            low:std::array::from_fn(|i|[0.,i as f64/3.,low_z[i]]),
+            high:std::array::from_fn(|i|[1.,i as f64/3.,high_z[i]]),
+        };
+        let bound=displacement(span,triangle()).unwrap();
+        assert!(bound>=0.0539 && bound<0.2,"{bound}");
+        assert!(bound>0.004);
+    }
+    #[test]
+    fn exact_plane_and_wrong_shared_vertex() {
+        let span=Span {
+            low:std::array::from_fn(|i|[0.,i as f64/3.,0.]),
+            high:std::array::from_fn(|i|[1.,i as f64/3.,0.]),
+        };
+        let mut tri=triangle();
+        assert!(displacement(span,tri).unwrap()<1e-10);
+        tri[0].mesh[2]=0.004186;
+        assert!(displacement(span,tri).unwrap()>=0.004186);
+        tri[2].t=1.2;
+        assert_eq!(displacement(span,tri),None);
+    }
+    #[test]
+    fn checks_knot_crossings_against_the_original_triangle() {
+        let polynomial=|off: f64, height: [f64;4]| Span{
+            low:std::array::from_fn(|i|[0.,off+i as f64/6.,height[i]]),
+            high:std::array::from_fn(|i|[1.,off+i as f64/6.,height[i]]),
+        };
+        let mut spans=[
+            KnotSpan{start:0.,end:0.5,surface:polynomial(0.,[0.;4])},
+            KnotSpan{start:0.5,end:1.,surface:polynomial(0.5,[0.;4])},
+        ];
+        assert!(over_knots(&spans,triangle()).unwrap()<1e-10);
+        spans[1].surface=polynomial(0.5,[0.,0.03,0.02,0.]);
+        assert!(over_knots(&spans,triangle()).unwrap()>0.004);
+        spans[1].start=0.5001;
+        assert_eq!(over_knots(&spans,triangle()),None);
+    }
+}
