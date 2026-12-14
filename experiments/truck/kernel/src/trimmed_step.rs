@@ -34,6 +34,33 @@ impl TrimmedImport {
     pub fn edge_diagnostics(&self, face_index:usize) -> Result<Vec<f64>,String> {
         let [shell]=self.boundaries.as_slice() else {return Err("Expected one shell for inspection".into())};
         let m=shell.robust_triangulation(0.004/self.millimetres_per_unit);
+        if face_index>=196608 {
+            if self.millimetres_per_unit!=1. || self.placement.is_some() {
+                return Err("Paired ruled replay requires unplaced millimetre geometry".into());
+            }
+            let patches=crate::ruled_pair::patches(shell,&m.edges,face_index-196608,
+                 |i|m.faces.get(i).and_then(|f|f.surface.as_ref()))?;
+            let mut out=Vec::new();
+            for (id,p) in patches {
+                let tris=p.faces().triangle_iter();
+                let mut area=0.;
+                let mut volume=0.;
+                let sign=if m.faces[id].orientation {1.} else {-1.};
+                for tri in tris {
+                    let [a,b,c]=tri.map(|v| {
+                        let p=p.positions()[v.pos];
+                        [p.x,p.y,p.z].map(|x|f64::from(x as f32))
+                    });
+                    let [x,y,z]=std::array::from_fn(|i|b[i]-a[i]);
+                    let [u,v,w]=std::array::from_fn(|i|c[i]-a[i]);
+                    let normal=[y*w-z*v,z*u-x*w,x*v-y*u];
+                    area+=normal[0].hypot(normal[1]).hypot(normal[2])*0.5;
+                    volume+=sign*(a[0]*normal[0]+a[1]*normal[1]+a[2]*normal[2])/6.;
+                }
+                out.extend([id as f64,area,volume]);
+            }
+            return Ok(out);
+        }
         if face_index>=131072 {
             if self.millimetres_per_unit!=1. || self.placement.is_some() {
                 return Err("Ruled preview replay requires unplaced millimetre geometry".into());

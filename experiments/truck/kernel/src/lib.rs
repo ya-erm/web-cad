@@ -35,10 +35,14 @@ mod ruled_mesh;
 mod ruled_surface;
 #[cfg(feature = "step-import")]
 mod ruled_candidate;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod shared_update;
-#[cfg(all(test, feature = "step-import"))]
+#[cfg(feature = "step-import")]
 mod shared_seam;
+#[cfg(feature = "step-import")]
+mod boundary_collapse;
+#[cfg(feature = "step-import")]
+mod ruled_pair;
 #[cfg(feature = "step-import")]
 mod trimmed_step;
 #[cfg(feature = "step-import")]

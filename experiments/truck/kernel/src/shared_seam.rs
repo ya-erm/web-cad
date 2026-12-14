@@ -97,7 +97,7 @@ pub(super) fn resolve_chain(
     positions:&[[f64;3]], outward:&[[usize;3]], samples:&[[f64;3]],
     topology_ends:[[f64;3];2], endpoint_allowance:f64,
 )->Option<Vec<usize>> {
-    if !(4..=1024).contains(&samples.len()) || positions.len()>200_000
+    if !(2..=1024).contains(&samples.len()) || positions.len()>200_000
         || outward.len()>200_000 || !endpoint_allowance.is_finite() || endpoint_allowance<=0.
         || topology_ends.into_iter().chain(samples.iter().copied()).flatten().any(|x|!x.is_finite()) {return None;}
     let mut incidences=BTreeMap::new();
@@ -110,6 +110,17 @@ pub(super) fn resolve_chain(
     }
     let boundary:BTreeMap<_,_>=incidences.into_iter().filter(|(_,r)|r.0==1)
         .map(|(key,(_,u,v))|(key,(u,v))).collect();
+    let close=|id:usize,p:[f64;3]|{
+        let [a,b,c]=positions[id];
+        (a-p[0]).hypot(b-p[1]).hypot(c-p[2])<=endpoint_allowance
+    };
+    if samples.len()==2 {
+        // With no interior samples, the two distinct authoritative endpoint
+        // IDs together can identify only one directed boundary segment.
+        let mut found=boundary.values().filter(|&&(u,v)|close(u,topology_ends[0])&&close(v,topology_ends[1]));
+        let &(a,b)=found.next()?;
+        return found.next().is_none().then_some(vec![a,b]);
+    }
     let ids:BTreeSet<_>=boundary.values().flat_map(|&(u,v)|[u,v]).collect();
     let mut chain=Vec::new();
     for sample in &samples[1..samples.len()-1] {
@@ -124,10 +135,6 @@ pub(super) fn resolve_chain(
     let mut after=boundary.values().filter(|&&(u,_)|u==end).map(|&(_,v)|v);
     let (a,b)=(before.next()?,after.next()?);
     if before.next().is_some() || after.next().is_some() {return None;}
-    let close=|id, p:[f64;3]|{
-        let [a,b,c]:[f64;3]=positions.get(id).copied().unwrap_or([f64::INFINITY;3]);
-        (a-p[0]).hypot(b-p[1]).hypot(c-p[2])<=endpoint_allowance
-    };
     if !close(a,topology_ends[0]) || !close(b,topology_ends[1]) {return None;}
     chain.insert(0,a);
     chain.push(b);
