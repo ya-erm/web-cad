@@ -212,6 +212,44 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
                 }
             }
         }
+        if std::env::var_os("WEBCAD_LOCAL_PLANAR_REJOIN").is_some() {
+            for shell in &mut detail.boundaries {
+                let mut uses=vec![0usize; shell.edges.len()];
+                for edge in shell.faces.iter().flat_map(|f| f.boundaries.iter().flatten()) {
+                    uses[edge.index]+=1;
+                }
+                let edges=&shell.edges;
+                for (fi,face) in shell.faces.iter_mut().enumerate() {
+                    if !matches!(&face.surface,StepSurface::ElementarySurface(ElementarySurface::Plane(_))) ||
+                        face.boundaries.len()!=2 {continue;}
+                    let (a,b)=(&face.boundaries[0],&face.boundaries[1]);
+                    let vertex=|e:&monstertruck_topology::compress::CompressedEdgeUse<_>| {
+                        let (u,v)=edges[e.index].vertices;
+                        if e.orientation {(u,v)} else {(v,u)}
+                    };
+                    let a_vertices=a.iter().map(|e|vertex(e).0).collect::<std::collections::BTreeSet<_>>();
+                    let b_vertices=b.iter().map(|e|vertex(e).0).collect::<std::collections::BTreeSet<_>>();
+                    let shared=a_vertices.intersection(&b_vertices).copied().collect::<Vec<_>>();
+                    if shared.len()!=2 {continue;}
+                    let pairs=a.iter().enumerate().flat_map(|(i,e)|b.iter().enumerate().filter_map(move |(j,f)|
+                        (e.index==f.index && e.orientation!=f.orientation).then_some((i,j,e.index)))).collect::<Vec<_>>();
+                    eprintln!("planar rejoin candidate face={fi} shared={shared:?} exact_reverse_edges={pairs:?} edges_a={:?} edges_b={:?}",
+                        a.iter().map(|e|(e.index,e.orientation)).collect::<Vec<_>>(),
+                        b.iter().map(|e|(e.index,e.orientation)).collect::<Vec<_>>());
+                    if pairs.len()!=1 || a.len()<3 || b.len()<3 {continue;}
+                    let (i,j,idx)=pairs[0];
+                    if uses[idx]!=2 || a_vertices.len()!=a.len() || b_vertices.len()!=b.len(){continue;}
+                    // Both curves are exactly the same topological edge, with opposite uses.
+                    // This discards only an internal planar divider; no tolerance weld.
+                    let joined=a[i+1..].iter().chain(&a[..i]).chain(&b[j+1..]).chain(&b[..j]).cloned().collect::<Vec<_>>();
+                    let n=joined.len();
+                    if n<3 || joined.iter().map(|e|vertex(e).0).collect::<std::collections::BTreeSet<_>>().len()!=n ||
+                        (0..n).any(|k|vertex(&joined[k]).1!=vertex(&joined[(k+1)%n]).0) {continue;}
+                    face.boundaries=vec![joined];
+                    eprintln!("planar rejoin applied face={fi} divider={idx}");
+                }
+            }
+        }
         match monstertruck_topology::trimmed::TrimmedSolid::try_from(detail.clone()) {
             Ok(shape) => {
                 for (i,shell) in shape.boundaries().iter().enumerate() {
