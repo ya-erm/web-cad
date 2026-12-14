@@ -141,8 +141,20 @@ pub(super) fn patches<'a>(
             let edits=edits.into_iter().collect::<Vec<_>>();
             let authored=plan.uses.iter().flat_map(|u|u.ids.windows(2).map(move |w|
                 ((w[0].min(w[1]),w[0].max(w[1])),u.id))).collect();
-            let verified=shared_update::plan_indexed(&plan.points,&plan.tris,&edits,support,0.004,0.0025,&authored)
-                .map_err(|why|format!("Adjacent preview face {fi}: {why}"))?;
+            let verify=|tri:&[[usize;3]]|shared_update::plan_indexed(
+                &plan.points,tri,&edits,support,0.004,0.0025,&authored);
+            let verified=match verify(&plan.tris) {
+                Ok(edits)=>edits,
+                Err(why)=>{
+                    let Support::Round(c)=support else {return Err(format!("Adjacent preview face {fi}: {why}"));};
+                    let remeshed=shared_update::flip_failing_cylinder_neighbors(
+                        &plan.points,&plan.tris,&edits,c,0.004,&authored)
+                        .map_err(|e|format!("Adjacent preview face {fi}: {e}; {why}"))?;
+                    let checked=verify(&remeshed).map_err(|e|format!("Flipped face {fi}: {e}"))?;
+                    plan.tris=remeshed;
+                    checked
+                },
+            };
             for (i,p) in verified {plan.points[i]=p;}
         }
         staged.push(plan);

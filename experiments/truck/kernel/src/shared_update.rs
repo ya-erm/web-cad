@@ -73,6 +73,99 @@ fn cylinder_witness(triangle:[Position;3], c:Cylinder)->(f64,Witness) {
 }
 fn cylinder_error(triangle:[Position;3], c:Cylinder)->f64 {cylinder_witness(triangle,c).0}
 
+/// Flip an interior diagonal on an unwrapped cylindrical patch. The caller
+/// must supply the two face-local triangles with opposite shared traversal.
+/// The four original rim edges keep their directed orientation and vertices.
+/// Return no candidate if the quad folds or the new support error is too big.
+fn certified_cylinder_flip(
+    points:&[Position], tri_a:[usize;3], tri_b:[usize;3], diagonal:[usize;2],
+    c:Cylinder,tol:f64,
+)->Option<[[usize;3];2]> {
+    let edge=|tri:[usize;3],a,b| {
+        let i=(0..3).find(|&i|tri[i]==a && tri[(i+1)%3]==b)?;
+        Some(tri[(i+2)%3])
+    };
+    let [a,b]=diagonal;
+    let (a,b)=if edge(tri_a,a,b).is_some(){(a,b)}else{(b,a)};
+    let u=edge(tri_a,a,b)?;
+    let v=edge(tri_b,b,a)?;
+    let rim=[u,a,v,b];
+    if rim.into_iter().collect::<BTreeSet<_>>().len()!=4 {return None;}
+    let to_pos=|i:usize|Some(points.get(i)?.map(|x|f64::from(x as f32)));
+    let q=rim.map(to_pos);
+    let [w,x,y,z]=q;
+    let p=[w?,x?,y?,z?];
+    if !p.into_iter().all(val) {return None;}
+    let base=radial(p[0],c);
+    let uv=p.map(|p|{
+        let r=radial(p,c);
+        [dot(cross(base,r),c.axis).atan2(dot(base,r)),dot(diff(p,c.center),c.axis)]
+    });
+    let lo=uv.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min);
+    let hi=uv.iter().map(|p|p[0]).fold(f64::NEG_INFINITY,f64::max);
+    if hi-lo>std::f64::consts::FRAC_PI_2 {return None;}
+    let signs=(0..4).map(|i|{
+        let ([x,y],[a,b],[c,d])=(uv[i],uv[(i+1)%4],uv[(i+2)%4]);
+        (a-x)*(d-y)-(b-y)*(c-x)
+    }).collect::<Vec<_>>();
+    if !(signs.iter().all(|&x|x>1e-12)||signs.iter().all(|&x|x< -1e-12)){return None;}
+    let replacement=[[u,a,v],[u,v,b]];
+    for tri in replacement {
+        let [a,b,c0]=tri.map(|i|to_pos(i).unwrap());
+        if len(cross(diff(b,a),diff(c0,a)))<=1e-14 || cylinder_error([a,b,c0],c)>tol {return None;}
+    }
+    Some(replacement)
+}
+
+/// Local retriangulation for a cylinder that already exceeds the display
+/// budget. Never move a boundary or change positions in this operation.
+pub(super) fn flip_failing_cylinder_neighbors(
+    original:&[Position], triangles:&[[usize;3]], edits:&[(usize,Position)],
+    c:Cylinder,tol:f64,authored:&BTreeMap<(usize,usize),usize>,
+)->Result<Vec<[usize;3]>,String> {
+    let mut points=original.to_vec();
+    let changed:BTreeSet<_>=edits.iter().map(|(i,_)|*i).collect();
+    for &(id,p) in edits {*points.get_mut(id).ok_or("Unknown cylinder edit vertex")?=p;}
+    let mut candidate=triangles.to_vec();
+    let key=|a:usize,b:usize|(a.min(b),a.max(b));
+    let mut flipped=BTreeSet::new();
+    for _ in 0..=24 {
+        let mut neighbors=BTreeMap::<(usize,usize),Vec<usize>>::new();
+        for (i,&tri) in candidate.iter().enumerate() {
+            if tri.iter().any(|&v|v>=points.len()) {return Err("Unknown cylinder triangle vertex".into());}
+            let [a,b,c]=tri;
+            for k in [key(a,b),key(b,c),key(c,a)] {
+                neighbors.entry(k).or_default().push(i);
+            }
+        }
+        let mut failing=BTreeSet::new();
+        for &tri in &candidate {
+            if !tri.iter().any(|v|changed.contains(v)) {continue;}
+            let pack=tri.map(|v|points[v].map(|x|f64::from(x as f32)));
+            let (error,witness)=cylinder_witness(pack,c);
+            if error>tol {
+                let Witness::Segment(a,b)=witness else {return Err("Uncorrectable fixed endpoint or cylinder axis crossing".into());};
+                failing.insert(key(tri[a],tri[b]));
+            }
+        }
+        if failing.is_empty(){return Ok(candidate);}
+        let mut applied=false;
+        for e in failing {
+            if authored.contains_key(&e) || flipped.contains(&e) {continue;}
+            let Some([a,b])=neighbors.get(&e).map(Vec::as_slice) else {continue;};
+            let Some(new)=certified_cylinder_flip(&points,candidate[*a],candidate[*b],[e.0,e.1],c,tol) else {continue;};
+            let diagonal=key(new[0][0],new[0][2]);
+            if neighbors.contains_key(&diagonal)||flipped.contains(&diagonal) {continue;}
+            candidate[*a]=new[0];candidate[*b]=new[1];
+            flipped.extend([e,diagonal]);
+            applied=true;
+            break;
+        }
+        if !applied{return Err(format!("No certified convex flip after {} interior diagonal changes",flipped.len()/2));}
+    }
+    Err("Cylinder preview exceeded flip budget".into())
+}
+
 /// Only a unique existing *boundary* vertex is eligible. Interior, ambiguous,
 /// and unmatched requests refuse rather than infer a neighboring edge.
 pub(super) fn plan_neighbor(
@@ -203,6 +296,12 @@ mod tests {
         let f=[p(-0.065,0.),p(0.,-1.),p(0.065,0.),p(0.,1.)];
         let (old,w)=cylinder_witness([f[0],f[1],f[2]],c);
         assert!(old>0.004 && matches!(w,Witness::Segment(2,0)));
+        let old_tris=[[0,1,2],[0,2,3]];
+        let edits=[(0,f[0])];
+        let flip=flip_failing_cylinder_neighbors(&f,&old_tris,&edits,c,0.004,&BTreeMap::new()).unwrap();
+        assert_eq!(flip,[[1,2,3],[1,3,0]]);
+        let mut locked=BTreeMap::new();locked.insert((0,2),42);
+        assert!(flip_failing_cylinder_neighbors(&f,&old_tris,&edits,c,0.004,&locked).is_err());
         assert!(cylinder_error([f[0],f[1],f[3]],c)<0.004 &&
                 cylinder_error([f[1],f[2],f[3]],c)<0.004);
         let shifted=[p(-0.06,0.),p(0.06,0.),p(0.,1.)];
