@@ -306,8 +306,16 @@ export function prepare(features: Feature[], units: CadDocument['units'], meshOp
         const p = f.params;
         const frame = p.plane.kind === 'std' ? planes.get(p.plane.name) : p.plane.kind === 'feature' ? planes.get(p.plane.featureId) : undefined;
         if (!frame) throw Error('не найдена плоскость эскиза или эскиз привязан к грани');
-        if (p.patterns?.length || p.entities.some((e) => e.use || !['point', 'line', 'circle', 'arc'].includes(e.type)))
+        if (p.patterns?.length || p.entities.some((e) => e.use || !['point', 'line', 'circle', 'arc'].includes(e.type))) {
+          // The lab builds solid bodies, not free sketches. An annotation
+          // whose downstream features are all suppressed is not a blocker.
+          // Keep the rejection if any later live operation mentions this
+          // sketch, including an indirect reference through another sketch.
+          const referenced = features.slice(i+1).some(later=>
+            !later.suppressed && JSON.stringify(later.params).includes(f.id));
+          if(!meshOps&&!referenced)continue;
           throw Error('проекции, массивы, сплайны, текст и другие сложные кривые не поддерживаются');
+        }
         const { dims, errors } = sketchDims(p, ec);
         if (errors.length) throw Error('не удалось вычислить размер эскиза');
         const solved = p.constraints.length ? solveSketch(p.entities, p.constraints, dims, { analyze: false }) : { entities: p.entities, ok: true };

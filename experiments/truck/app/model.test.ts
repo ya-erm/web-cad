@@ -111,3 +111,17 @@ test('drills both independent plates and leaves a separated plate intact', () =>
   expect(r.prisms.map(p=>p.loops.length)).toEqual([2,2,1]);
   expect(r.prisms.slice(0,2).every(p=>p.loops[1].every(e=>e.via))).toBe(true);
 });
+
+test('unused unsupported sketch does not prevent already modeled solids from opening',()=>{
+  const doc=demo(), studio=doc.tabs[0] as PartStudioTab;
+  const [sk, ex]=studio.features;
+  if(sk.type!=='sketch'||ex.type!=='extrude')throw Error('Bad fixture');
+  studio.features.push({...sk,id:'annotation-sketch',params:{...sk.params,entities:[
+    {type:'unsupportedAnnotation'} as unknown as typeof sk.params.entities[number]
+  ]}});
+  expect(prepare(timeline(studio),doc.units).issues).toEqual([]);
+  studio.features.push({...ex,id:'consume-annotation',params:{...ex.params,profiles:[
+    {kind:'region',sketchId:'annotation-sketch',key:{ents:[],pt:[0,0]}}
+  ]}});
+  expect(prepare(timeline(studio),doc.units).issues[0]?.reason).toContain('не поддерживаются');
+});

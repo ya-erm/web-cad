@@ -10,3 +10,15 @@ test('matches a resized rectangular prism corner by normalized selection',()=>{
   expect(treatPrismEdges(box,'box.0',[ref],1,'round').loops[0].filter(x=>x.via)).toHaveLength(1);
   expect(()=>treatPrismEdges(box,'box.0',[{...ref,sig:{...ref.sig,rel:[.5,.5,.5]}}],1,'round')).toThrow();
 });
+
+test('rounds both rims of a rectangular frame without closing the opening',()=>{
+  const outline=(w:number,h:number):Vec3[]=>[[-w,-h,0],[w,-h,0],[w,h,0],[-w,h,0]];
+  const outer=outline(6,5), inner=outline(3,2).reverse();
+  const body:Prism={loops:[outer,inner].map(ps=>ps.map(from=>({from}))),sweep:[0,0,2],tolerance:.002};
+  const refs=[...outer,...inner].map(([x,y],index):SelRef=>({kind:'edge',partId:'frame.0',index,sig:{
+    type:'LINE',dir:[0,0,1],center:[x,y,1],size:2,
+  }}));
+  const result=treatPrismEdges(body,'frame.0',refs,1,'round');
+  expect(result.loops.map(r=>r.filter(e=>e.via).length)).toEqual([4,4]);
+  expect(()=>treatPrismEdges(body,'frame.0',refs,3.01,'round')).toThrow();
+});
