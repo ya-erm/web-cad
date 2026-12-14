@@ -137,6 +137,33 @@ pub(super) fn over_knots(spans:&[KnotSpan], original:[Sample;3]) -> Option<f64> 
     bound
 }
 
+/// Refine only the error certificate, not the output mesh. An inconclusive
+/// coefficient bound may become tight on a smaller virtual triangle.
+pub(super) fn verified_within(spans:&[KnotSpan], original:[Sample;3], tolerance:f64)->Option<f64> {
+    if !tolerance.is_finite() || tolerance<=0. {return None;}
+    let midpoint=|a:Sample,b:Sample|Sample {
+        u:a.u+(b.u-a.u)*0.5,t:a.t+(b.t-a.t)*0.5,
+        mesh:std::array::from_fn(|i|a.mesh[i]+(b.mesh[i]-a.mesh[i])*0.5),
+    };
+    let mut stack=vec![(original,0)];
+    let mut upper=0_f64;
+    let mut visits=0;
+    while let Some((tri,depth))=stack.pop() {
+        visits+=1;
+        if visits>512 {return None;}
+        let b=over_knots(spans,tri)?;
+        if b<=tolerance {
+            upper=upper.max(b);
+            continue;
+        }
+        if depth>=7 {return None;}
+        let [a,b,c]=tri;
+        let (p,q,r)=(midpoint(a,b),midpoint(b,c),midpoint(c,a));
+        stack.extend([([a,p,r],depth+1),([p,b,q],depth+1),([r,q,c],depth+1),([p,q,r],depth+1)]);
+    }
+    Some(upper)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +212,17 @@ mod tests {
         assert!(over_knots(&spans,triangle()).unwrap()>0.004);
         spans[1].start=0.5001;
         assert_eq!(over_knots(&spans,triangle()),None);
+    }
+    #[test]
+    fn subdivision_proves_a_near_limit_triangle_without_new_mesh_vertices() {
+        let c=[0.,0.0152/3.,0.0152/3.,0.];
+        let span=KnotSpan{start:0.,end:1.,surface:Span{
+           low:std::array::from_fn(|i|[0.,i as f64/3.,c[i]]),
+           high:std::array::from_fn(|i|[1.,i as f64/3.,c[i]]),
+        }};
+        let tri=triangle();
+        assert!(over_knots(&[span],tri).unwrap()>0.004);
+        assert!(verified_within(&[span],tri,0.004).unwrap()<=0.004);
+        assert_eq!(verified_within(&[span],tri,0.0037),None);
     }
 }
