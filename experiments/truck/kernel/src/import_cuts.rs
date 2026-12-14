@@ -194,6 +194,32 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
             }
             eprintln!("bad incidence summary shell={shell_index} classes={counts:?}");
         }
+        for (shell_index,shell) in detail.boundaries.iter().enumerate() {
+            for (face_index,face) in shell.faces.iter().enumerate() {
+                let mut vertices=std::collections::BTreeMap::new();
+                for (wire_index,wire) in face.boundaries.iter().enumerate() {
+                    if wire.is_empty() { eprintln!("empty wire shell={shell_index} face={face_index} wire={wire_index}"); }
+                    for edge_use in wire {
+                        let edge=&shell.edges[edge_use.index];
+                        let vertex=if edge_use.orientation {edge.vertices.0} else {edge.vertices.1};
+                        if let Some(prior)=vertices.insert(vertex,wire_index) {
+                            if prior!=wire_index {
+                                let p=shell.vertices[vertex];
+                                eprintln!("shared wire vertex shell={shell_index} face={face_index} wires=({prior},{wire_index}) vertex={vertex} point={:?}",[p.x,p.y,p.z]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        match monstertruck_topology::trimmed::TrimmedSolid::try_from(detail.clone()) {
+            Ok(shape) => {
+                for (i,shell) in shape.boundaries().iter().enumerate() {
+                    eprintln!("direct trimmed shell {i} validation: {:?}", shell.check_solid_boundary());
+                }
+            }
+            Err(error) => eprintln!("direct trimmed conversion error: {error:?}"),
+        }
         return Err("Stopped after the incidence census by request".into());
     }
     let mut residual=Vec::new();
