@@ -1,3 +1,4 @@
+import { mayTryTrimmed, retainComplete, TruckAttemptError, type ImportPath } from './truckAttempt';
 import { independentImports } from './independentImports';
 import { unzipSync } from 'fflate';
 import * as THREE from 'three';
@@ -244,11 +245,13 @@ function stats(parts: Mesh[]) {
   }
   return { box, tri, volume, area };
 }
-type WorkerReply = { ready?: true; id?: number; parts?: Float32Array[]; groups?: BodyGroup[]; ms?: number; error?: string; step?: string };
+type WorkerReply = { stage?: string; path?: ImportPath; ready?: true; id?: number; parts?: Float32Array[]; groups?: BodyGroup[]; ms?: number; error?: string; step?: string };
 function truckClient(meshOps: boolean) {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const wait = (id?: number, limit = 30_000) => new Promise<WorkerReply>((resolve, reject) => {
-    const timer = setTimeout(() => { cleanup(); reject(Error('Тайм-аут построения Truck')); }, limit);
+    let stage:string|undefined, path:ImportPath|undefined;
+    const failure=(description:string)=>new TruckAttemptError(stage?`${description} (${stage})`:description,path);
+    const timer = setTimeout(() => { cleanup(); reject(failure(id===undefined?'Тайм-аут запуска Truck':'Тайм-аут построения Truck')); }, limit);
     const cleanup = () => {
       clearTimeout(timer);
       worker.removeEventListener('message', message);
@@ -257,10 +260,11 @@ function truckClient(meshOps: boolean) {
     const message = (e: MessageEvent<WorkerReply>) => {
       const r = e.data;
       if (r.id !== id) return;
+      if(r.stage){stage=r.stage;if(r.path!==undefined)path=r.path;return;}
       cleanup();
-      if (r.error) reject(Error(r.error)); else resolve(r);
+      if (r.error) reject(failure(r.error)); else resolve(r);
     };
-    const error = (e: ErrorEvent) => { cleanup(); reject(Error(e.message || 'Ошибка воркера Truck')); };
+    const error = (e: ErrorEvent) => { cleanup(); reject(failure(e.message || 'Ошибка воркера Truck')); };
     worker.addEventListener('message', message);
     worker.addEventListener('error', error);
   });
@@ -358,8 +362,7 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean, wanted?: Rea
     async function build(commands: typeof check.commands) {
       try { return await runCommands(commands); }
       catch (error) {
-        if (!commands.some(c=>c.kind==='import') ||
-            String(error).includes('однозначно сопоставить')) throw error;
+        if (!mayTryTrimmed(error)) throw error;
         // Run the explicit-trim importer in a fresh worker if earlier STEP
         // operations trapped. No stale or Reference-engine data is reused.
         try { return await runCommands(commands,true); }
@@ -381,7 +384,7 @@ async function buildTruckStudio(tab: PartStudioTab, cache: boolean, wanted?: Rea
     const ids=new Set(parts.map(p=>p.id));
     return { parts, failures, mates:check.mates.filter(m=>m.owner && ids.has(m.owner)) };
   })();
-  if (cache) nativeCache.set(key, task);
+  if (cache) retainComplete(nativeCache,key,task,result=>result.failures.length===0);
   return { ...await task, cached: false };
 }
 function drawNative(result: ReferenceResult, box?: THREE.Box3) {

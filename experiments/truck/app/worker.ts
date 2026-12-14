@@ -1,3 +1,4 @@
+import { stepImportPath, type ImportPath } from './truckAttempt';
 import { directStepBodyOrder } from './stepBodyOrder';
 import init, { BrepModel, build_prism, display_import_cuts } from './wasm/truck.js';
 import createManifold, { type Manifold } from 'manifold-3d';
@@ -17,10 +18,11 @@ function decodeStep(data:string){
   for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
   return new TextDecoder().decode(bytes);
 }
-function build(commands: Command[], trimmed = false) {
+function build(commands: Command[], trimmed = false, report:(stage:string,path?:ImportPath)=>void) {
   const edited=commands.find(c=>c.kind==='import' && c.cuts?.length);
   if(edited?.kind==='import'){
     if(commands.length!==1)throw Error('Точная обработка STEP требует ровно одного тела');
+    report('построение STEP с вырезами','cuts');
     const mesh=display_import_cuts(decodeStep(edited.data),JSON.stringify(edited.cuts));
     return {parts:[mesh],groups:[{id:edited.id+'.0',count:1}]};
   }
@@ -34,11 +36,15 @@ function build(commands: Command[], trimmed = false) {
       return t.prism;
     });
   });
-  brep = new BrepModel(JSON.stringify(prisms));
+  report('чтение STEP');
   const stepCommands = commands.filter(c => c.kind === 'import').map(c => ({c,step:decodeStep(c.data)}));
-  const exactTrims = trimmed || stepCommands.some(({step})=>/\bITEM_DEFINED_TRANSFORMATION\s*\(/i.test(step));
+  const path = stepImportPath(false,stepCommands.length>0,stepCommands.some(({step})=>/\bITEM_DEFINED_TRANSFORMATION\s*\(/i.test(step)),trimmed);
+  const exactTrims = path==='trimmed';
+  report('построение тел',path);
+  brep = new BrepModel(JSON.stringify(prisms));
   for (const {c,step} of stepCommands) {
     try {
+      report(exactTrims?'импорт STEP с точными обрезками':'импорт STEP');
       const count = exactTrims ? brep.import_trimmed_step(step) : brep.import_step(step);
       if (c.composite || count === 1) groups.push({ id: c.id + '.0', count });
       else {
@@ -48,6 +54,7 @@ function build(commands: Command[], trimmed = false) {
     }
     catch (e) { throw Error(`${c.name}: ${String(e)}`); }
   }
+  report('тесселяция для экрана');
   const flat = brep.display_meshes();
   const count = flat[0];
   if (!Number.isInteger(count) || count < 1 || count > 500) throw Error('Некорректный ответ Truck');
@@ -166,7 +173,7 @@ self.addEventListener('message', async (e: MessageEvent<Request>) => {
     freeBrep();
     const t = performance.now();
     const { parts, groups } = r.meshOps && r.commands.some(c => c.kind === 'boolean' || c.kind === 'transform' || c.kind === 'geometry' && (c.op !== 'new' || c.tools.some(t => t.revolution)))
-      ? { parts: await meshBuild(r.commands), groups: undefined } : build(r.commands, r.trimmed);
+      ? { parts: await meshBuild(r.commands), groups: undefined } : build(r.commands, r.trimmed,(stage,path)=>self.postMessage({id:r.id,stage,path}));
     const ms = performance.now() - t;
     // In the mesh mode never let caller mistake its output for a STEP-ready model.
     if (r.meshOps) freeBrep();
