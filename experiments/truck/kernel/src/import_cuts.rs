@@ -163,6 +163,39 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     detail.split_closed_edges_and_faces(0.0001);
     #[cfg(test)]
     snapshot("After split",&detail);
+    #[cfg(test)]
+    if std::env::var_os("WEBCAD_LOCAL_STEP_INCIDENCE_ONLY").is_some() {
+        use monstertruck_modeling::ParametricCurve;
+        for (shell_index, shell) in detail.boundaries.iter().enumerate() {
+            let mut uses = vec![Vec::new(); shell.edges.len()];
+            for (face_index, face) in shell.faces.iter().enumerate() {
+                let surface = match &face.surface {
+                    StepSurface::ElementarySurface(ElementarySurface::CylindricalSurface(_)) => "cylinder",
+                    _ => "other",
+                };
+                for (wire_index, wire) in face.boundaries.iter().enumerate() {
+                    for (edge_index, edge) in wire.iter().enumerate() {
+                        uses[edge.index].push((face_index, wire_index, edge_index, edge.orientation == face.orientation, surface));
+                    }
+                }
+            }
+            let mut counts = std::collections::BTreeMap::new();
+            for (i, uses) in uses.into_iter().enumerate() {
+                let forward = uses.iter().filter(|use_| use_.3).count();
+                if (uses.len(),forward) == (2,1) { continue; }
+                let count = counts.entry((uses.len(), forward)).or_insert(0_u32);
+                *count += 1;
+                if *count > 128 { continue; }
+                let edge = &shell.edges[i];
+                let (a,b) = edge.vertices;
+                let (t0,t1) = edge.curve.range_tuple();
+                let points = [shell.vertices[a],edge.curve.subs((t0+t1)*0.5),shell.vertices[b]];
+                eprintln!("bad edge shell={shell_index} edge={i} vertices=({a},{b}) points={:?} uses={uses:?}", points.map(|p| [p.x,p.y,p.z]));
+            }
+            eprintln!("bad incidence summary shell={shell_index} classes={counts:?}");
+        }
+        return Err("Stopped after the incidence census by request".into());
+    }
     let mut residual=Vec::new();
     let mut remaining=0usize;
     for (si,shell) in detail.boundaries.iter().enumerate(){
