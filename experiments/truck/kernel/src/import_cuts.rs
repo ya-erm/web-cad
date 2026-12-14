@@ -109,6 +109,157 @@ fn unbridge_cylinders_with_holes(shell:&mut StepCompressedTrimmedShell)->usize {
     removed.len()
 }
 
+#[cfg(test)]
+// Diagnostic: split a full circular rim at a certified clear meridian, before generic healing.
+fn quarter_rim_split(shell: &mut StepCompressedTrimmedShell) -> usize {
+    use monstertruck_modeling::ParametricCurve;
+    use monstertruck_topology::compress::CompressedEdgeUse;
+    use monstertruck_io::step::load::step_geometry::StepParameterCurve;
+    const EPS:f64=1e-7;
+    fn leader(c:&Curve3D)->&Curve3D {
+        match c {Curve3D::SurfaceCurve(c)=>c.leader(),c=>c}
+    }
+    fn rim(c:&Curve3D)->Option<Point3> {
+        let c=leader(c);
+        let Curve3D::Conic(Conic3D::Ellipse(e))=c else{return None;};
+        let m=e.transform();
+        let a=m.transform_vector(Vector3::unit_x());
+        let b=m.transform_vector(Vector3::unit_y());
+        let (lo,hi)=c.range_tuple();
+        ((a.magnitude()-b.magnitude()).abs()<EPS && a.dot(b).abs()<EPS &&
+            (hi-lo-std::f64::consts::TAU).abs()<EPS).then(||m.transform_point(Point3::new(0.,0.,0.)))
+    }
+    fn projections(c:&Curve3D, ends:[Point3;2], origin:Point3, n:Vector3)->Option<(f64,f64)> {
+        let c=leader(c);
+        let val=|p:Point3|(p-origin).dot(n);
+        let [v,w]=ends.map(val);
+        let (mut low,mut high)=(v.min(w),v.max(w));
+        let mut sample=|t:f64| {
+            let v=val(c.subs(t));
+            low=low.min(v);high=high.max(v);
+        };
+        match c {
+            Curve3D::Line(_)=>{},
+            Curve3D::Conic(Conic3D::Ellipse(e))=>{
+                let (lo,hi)=c.range_tuple();
+                if !lo.is_finite() || !hi.is_finite() || hi<=lo || hi-lo>=std::f64::consts::PI {return None;}
+                sample(lo);sample(hi);
+                let m=e.transform();
+                let a=m.transform_vector(Vector3::unit_x()).dot(n);
+                let b=m.transform_vector(Vector3::unit_y()).dot(n);
+                let phase=b.atan2(a);
+                let pi=std::f64::consts::PI;
+                let k=((lo-phase)/pi).ceil();
+                for t in [phase+k*pi,phase+(k+1.)*pi]{
+                    if lo<t && t<hi {sample(t);}
+                }
+            },
+            _=>return None,
+        }
+        (low.is_finite()&&high.is_finite()).then_some((low,high))
+    }
+    fn closest(trim:&StepParameterCurve,target:Point3)->Option<f64> {
+        let (lo,hi)=trim.range_tuple();
+        if !lo.is_finite()||!hi.is_finite()||hi<=lo{return None;}
+        let f=|t:f64|(trim.subs(t)-target).magnitude2();
+        let sample=|i:usize|lo+(hi-lo)*(i as f64)/64.;
+        let j=(0..=64).min_by(|&i,&j|f(sample(i)).total_cmp(&f(sample(j))))?;
+        if j==0||j==64{return None;}
+        let (mut lo,mut hi)=(sample(j-1),sample(j+1));
+        for _ in 0..65 {
+            let a=(2.*lo+hi)/3.;
+            let b=(lo+2.*hi)/3.;
+            if f(a)<=f(b){hi=b;}else{lo=a;}
+        }
+        let t=(lo+hi)*0.5;
+        (f(t)<EPS*EPS).then_some(t)
+    }
+    type PerUse = std::collections::BTreeMap<(usize,usize,usize),f64>;
+    let mut plans=std::collections::BTreeMap::<usize,(f64,Point3,PerUse)>::new();
+    for face in &shell.faces {
+        if !matches!(&face.surface,StepSurface::ElementarySurface(ElementarySurface::CylindricalSurface(_))) ||
+            face.boundaries.len()!=3{continue;}
+        let rims=face.boundaries.iter().filter(|w|w.len()==1).map(|w|w[0].index).collect::<Vec<_>>();
+        let hole=face.boundaries.iter().find(|w|w.len()==4);
+        let ([a,b],Some(hole))=(rims.as_slice(),hole) else{continue;};
+        if a==b || plans.contains_key(a)||plans.contains_key(b){continue;}
+        let [a,b]=[*a,*b];
+        let ec=[&shell.edges[a],&shell.edges[b]];
+        let [Some(c0),Some(c1)]=ec.map(|e|rim(&e.curve)) else{continue;};
+        let centers=[c0,c1];
+        let axis=c1-c0;
+        if axis.magnitude2()<=EPS*EPS{continue;}
+        let old=shell.vertices[ec[0].vertices.0]-c0;
+        let old1=shell.vertices[ec[1].vertices.0]-c1;
+        if ec.iter().any(|e|e.vertices.0!=e.vertices.1) ||
+            old.magnitude2()<=EPS*EPS || (old-old1).magnitude()>EPS || old.dot(axis).abs()>EPS{continue;}
+        let bounds=|n:Vector3|{
+            hole.iter().map(|edge|{
+                let e=&shell.edges[edge.index];
+                projections(&e.curve,[shell.vertices[e.vertices.0],shell.vertices[e.vertices.1]],c0,n)
+            }).try_fold((f64::INFINITY,f64::NEG_INFINITY), |(lo,hi),b|{
+                let (u,v)=b?;Some((lo.min(u),hi.max(v)))
+            })
+        };
+        // The hole is on the half opposite the existing seam, with positive clearance.
+        if !bounds(old.normalize()).is_some_and(|(_,hi)|hi< -EPS){continue;}
+        let options=|c:&Curve3D,f:f64|{
+            let (t0,t1)=c.range_tuple();let t=t0+f*(t1-t0);(t,c.subs(t))
+        };
+        'choose: for fraction in [0.25,0.75] {
+            let (t0,p0)=options(&ec[0].curve,fraction);
+            let u=p0-c0;
+            if (u.magnitude()-old.magnitude()).abs()>EPS || u.dot(axis).abs()>EPS{continue;}
+            let n=axis.cross(u);
+            if n.magnitude2()<EPS*EPS || !bounds(n.normalize()).is_some_and(|(lo,hi)|lo>EPS||hi< -EPS){continue;}
+            let Some((t1,p1))=[0.25,0.75].into_iter().map(|f|options(&ec[1].curve,f))
+                .find(|(_,p)|((*p-centers[1])-u).magnitude()<EPS) else{continue;};
+            let mut closed_uses=[PerUse::new(),PerUse::new()];
+            for (fi,f) in shell.faces.iter().enumerate(){
+                for (wi,w) in f.boundaries.iter().enumerate(){
+                    for (ei,e) in w.iter().enumerate(){
+                        let side=if e.index==a{0}else if e.index==b{1}else{continue;};
+                        let Some(trim)=e.trim_curve.as_ref() else{continue 'choose;};
+                        let Some(t)=closest(trim,[p0,p1][side]) else{continue 'choose;};
+                        closed_uses[side].insert((fi,wi,ei),t);
+                    }
+                }
+            }
+            if closed_uses.iter().any(|u|u.len()!=2){continue;}
+            let [u0,u1]=closed_uses;
+            plans.insert(a,(t0,p0,u0)); plans.insert(b,(t1,p1,u1));
+            break;
+        }
+    }
+    let mut added=std::collections::BTreeMap::new();
+    for (&i,(t,p,_)) in &plans {
+        let end=shell.edges[i].vertices.1;
+        let split=shell.vertices.len();
+        shell.vertices.push(*p);
+        shell.edges[i].vertices.1=split;
+        let tail=shell.edges[i].curve.cut(*t);
+        added.insert(i,shell.edges.len());
+        shell.edges.push(CompressedEdge{vertices:(split,end),curve:tail});
+    }
+    for (fi,face) in shell.faces.iter_mut().enumerate() {
+        for (wi,wire) in face.boundaries.iter_mut().enumerate(){
+            let mut result=Vec::with_capacity(wire.len());
+            for (ei,original) in std::mem::take(wire).into_iter().enumerate(){
+                let Some(tail)=added.get(&original.index) else {result.push(original);continue;};
+                let mut head=original.trim_curve.expect("validated trim storage");
+                let p=plans[&original.index].2[&(fi,wi,ei)];
+                let second=head.cut(p);
+                let indices=if original.orientation{[original.index,*tail]}else{[*tail,original.index]};
+                for (index,trim) in indices.into_iter().zip([head,second]){
+                    result.push(CompressedEdgeUse{index,orientation:original.orientation,trim_curve:Some(trim)});
+                }
+            }
+            *wire=result;
+        }
+    }
+    added.len()
+}
+
 fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     let table=Table::from_step(source)?;
     if table.manifold_solid_brep.len()!=1{return Err("Expected one STEP seat solid".into());}
@@ -160,6 +311,11 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
     let seam_count=detail.boundaries.iter_mut().map(unbridge_cylinders_with_holes).sum::<usize>();
     #[cfg(test)]
     snapshot("After unbridging",&detail);
+    #[cfg(test)]
+    if std::env::var_os("WEBCAD_LOCAL_QUARTER_RIMS").is_some() {
+        let n=detail.boundaries.iter_mut().map(quarter_rim_split).sum::<usize>();
+        eprintln!("Certified quarter-rim splits: {n}");
+    }
     detail.split_closed_edges_and_faces(0.0001);
     #[cfg(test)]
     snapshot("After split",&detail);
@@ -264,6 +420,29 @@ fn heal_trimmed_step(source:&str)->Result<Solid,ErrBox>{
                         };
                         for shell in shape.boundaries(){shell.check_solid_boundary()?;}
                         let source=shape.erase_trims();
+                        for (si,s) in source.compress().boundaries.iter().enumerate(){
+                            let mut n=0usize;
+                            for (i,e) in s.edges.iter().enumerate(){
+                                if let Err(error)=Curve::try_from(&e.curve) {
+                                    n+=1;
+                                    if n<=30 {
+                                        let (a,b)=e.vertices;
+                                        let (t0,t1)=e.curve.range_tuple();
+                                        let name=match &e.curve {
+                                            Curve3D::Line(_)=>"Line",Curve3D::Polyline(_)=>"Polyline",Curve3D::Conic(_)=>"Conic",
+                                            Curve3D::BsplineCurve(_)=>"BSpline",Curve3D::ParameterCurve(_)=>"ParameterCurve",
+                                            Curve3D::SurfaceCurve(_)=>"SurfaceCurve",Curve3D::IntersectionCurve(_)=>"Intersection",
+                                            Curve3D::NurbsCurve(_)=>"Nurbs",
+                                        };
+                                        let pts=[s.vertices[a],e.curve.subs((t0+t1)*0.5),s.vertices[b]];
+                                        eprintln!("Exact edge mapping refused shell={si} edge={i} kind={name} points={:?}: {error}",pts.map(|p|[p.x,p.y,p.z]));
+                                    }
+                                }
+                            }
+                            eprintln!("Exact edge mapping refused count shell={si}: {n}");
+                            let surfaces=s.faces.iter().enumerate().filter_map(|(i,f)|Surface::try_from(&f.surface).err().map(|e|(i,e.to_string()))).collect::<Vec<_>>();
+                            eprintln!("Exact surface mapping refused shell={si}: {surfaces:?}");
+                        }
                         let shells=source.boundaries().iter().map(|shell|shell.try_mapped(
                             |p|Some(*p),|c|Curve::try_from(c).ok(),|s|Surface::try_from(s).ok()
                         ).ok_or("Could not map exact test input")).collect::<Result<Vec<_>,_>>()?;
