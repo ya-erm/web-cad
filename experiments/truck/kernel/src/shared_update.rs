@@ -73,6 +73,23 @@ fn cylinder_witness(triangle:[Position;3], c:Cylinder)->(f64,Witness) {
 }
 fn cylinder_error(triangle:[Position;3], c:Cylinder)->f64 {cylinder_witness(triangle,c).0}
 
+/// The Jacobian of (angle, height) projection has the sign of the
+/// triangle normal dotted with the point's radial vector. The radial vector
+/// is affine on the triangle, so the three strict signs certify the interior.
+fn cylinder_projection_sign(points:[Position;3], c:Cylinder)->Option<f64> {
+    let [a,b,d]=points;
+    let n=cross(diff(b,a),diff(d,a));
+    let nlen=len(n);
+    if !nlen.is_finite() || nlen<=1e-14 {return None;}
+    let signed=points.map(|p|{
+        let r=radial(p,c);
+        dot(n,r)/(nlen*len(r))
+    });
+    let positive=signed.into_iter().all(|v|v.is_finite()&&v>1e-8);
+    let negative=signed.into_iter().all(|v|v.is_finite()&&v< -1e-8);
+    if positive {Some(1.)} else if negative {Some(-1.)} else {None}
+}
+
 /// Flip an interior diagonal on an unwrapped cylindrical patch. The caller
 /// must supply the two face-local triangles with opposite shared traversal.
 /// The four original rim edges keep their directed orientation and vertices.
@@ -109,10 +126,14 @@ fn certified_cylinder_flip(
         (a-x)*(d-y)-(b-y)*(c-x)
     }).collect::<Vec<_>>();
     if !(signs.iter().all(|&x|x>1e-12)||signs.iter().all(|&x|x< -1e-12)){return None;}
+    let emitted=|tri:[usize;3]|tri.map(|i|to_pos(i).unwrap());
+    // Establish the intended local sign from both original triangles.
+    let baseline=cylinder_projection_sign(emitted(tri_a),c)?;
+    if cylinder_projection_sign(emitted(tri_b),c)!=Some(baseline) {return None;}
     let replacement=[[u,a,v],[u,v,b]];
     for tri in replacement {
-        let [a,b,c0]=tri.map(|i|to_pos(i).unwrap());
-        if len(cross(diff(b,a),diff(c0,a)))<=1e-14 || cylinder_error([a,b,c0],c)>tol {return None;}
+        let q=emitted(tri);
+        if cylinder_projection_sign(q,c)!=Some(baseline) || cylinder_error(q,c)>tol {return None;}
     }
     Some(replacement)
 }
@@ -164,6 +185,81 @@ pub(super) fn flip_failing_cylinder_neighbors(
         if !applied{return Err(format!("No certified convex flip after {} interior diagonal changes",flipped.len()/2));}
     }
     Err("Cylinder preview exceeded flip budget".into())
+}
+
+/// Conforming preview-only refinement of an interior cylinder chord.
+/// Adds one exact support midpoint to *both* incident triangles, never
+/// an authored edge. Validate every generated triangle, even those not
+/// incident to any moved shared rim vertex.
+pub(super) fn refine_cylinder_neighbors(
+    original:&[Position], triangles:&[[usize;3]], edits:&[(usize,Position)],
+    c:Cylinder,tol:f64,authored:&BTreeMap<(usize,usize),usize>,
+)->Result<(Vec<Position>,Vec<[usize;3]>),String> {
+    let mut orig=original.to_vec();
+    let mut points=original.to_vec();
+    let changed:BTreeSet<_>=edits.iter().map(|(i,_)|*i).collect();
+    for &(id,p) in edits {*points.get_mut(id).ok_or("Unknown cylinder edit vertex")?=p;}
+    let pack=|v:Position|v.map(|x|f64::from(x as f32));
+    let mut tris=triangles.to_vec();
+    let mut generated=BTreeSet::new();
+    let mut expected=BTreeMap::new();
+    let key=|a:usize,b:usize|(a.min(b),a.max(b));
+    for split_count in 0..=96 {
+        let mut worst:Option<(f64,(usize,usize))>=None;
+        for (i,&tri) in tris.iter().enumerate() {
+            if tri.iter().any(|&v|v>=points.len()){return Err("Unknown cylinder triangle vertex".into());}
+            if !generated.contains(&i) && !tri.iter().any(|v|changed.contains(v)){continue;}
+            let after=tri.map(|v|pack(points[v]));
+            let old=tri.map(|v|pack(orig[v]));
+            let sign=expected.get(&i).copied().or_else(||cylinder_projection_sign(old,c));
+            if sign.is_none() || cylinder_projection_sign(after,c)!=sign {
+                return Err(format!("Projected cylinder triangle {i} folds"));
+            }
+            let (error,witness)=cylinder_witness(after,c);
+            if error>tol {
+                let Witness::Segment(a,b)=witness else {return Err(format!("Fixed cylinder vertex or axis: T{i}"));};
+                let k=key(tri[a],tri[b]);
+                if authored.contains_key(&k){return Err("Cylinder refinement would change authored rim".into());}
+                if worst.is_none_or(|(e,_)|error>e){worst=Some((error,k));}
+            }
+        }
+        let Some((_,(a,b)))=worst else {return Ok((orig,tris));};
+        if split_count==96 {break;}
+        let sharing=tris.iter().enumerate().filter(|(_,tri)|tri.contains(&a)&&tri.contains(&b))
+            .map(|(i,_)|i).collect::<Vec<_>>();
+        let &[i,j]=sharing.as_slice() else {return Err(format!("Cylinder edge {a}..{b} not a free interior diagonal"));};
+        let orient=|tri:[usize;3]|{
+            (0..3).find_map(|k|{
+                let (u,v)=(tri[k],tri[(k+1)%3]);
+                (key(u,v)==key(a,b)).then_some((u,v,tri[(k+2)%3]))
+            })
+        };
+        let (u,v,w)=orient(tris[i]).ok_or("First cylinder triangle missing diagonal")?;
+        let (v2,u2,x)=orient(tris[j]).ok_or("Second cylinder triangle missing diagonal")?;
+        if (u,v)!=(u2,v2)||w==x{return Err("Invalid directed cylinder edge".into());}
+        let (sa,sb)=(cylinder_projection_sign(tris[i].map(|v|pack(points[v])),c),
+                     cylinder_projection_sign(tris[j].map(|v|pack(points[v])),c));
+        if sa.is_none()||sa!=sb{return Err("Cylinder edge adjoins a folded triangle".into());}
+        let plan=|a:Position,b:Position|->Option<Position>{
+            let ax=radial(a,c);let bx=radial(b,c);
+            let na=len(ax);let nb=len(bx);
+            if !(na>0.&&nb>0.)||dot(ax,bx)<=0. {return None;}
+            let toward=std::array::from_fn(|i|ax[i]/na+bx[i]/nb);
+            let d=len(toward);
+            let h=(dot(diff(a,c.center),c.axis)+dot(diff(b,c.center),c.axis))*0.5;
+            (d>0.).then(||std::array::from_fn(|i|c.center[i]+c.axis[i]*h+c.radius*toward[i]/d))
+        };
+        let m=points.len();
+        let mid=plan(points[a],points[b]).ok_or("Cylinder diagonal is not a short arc")?;
+        // The new point's target is held fixed thereafter. Subsequent
+        // orientation validation compares against the same staged midpoint.
+        points.push(mid); orig.push(mid);
+        tris[i]=[u,m,w];tris[j]=[v,m,x];
+        generated.extend([i,j,tris.len(),tris.len()+1]);
+        for k in [i,j,tris.len(),tris.len()+1] {expected.insert(k,sa.unwrap());}
+        tris.extend([[m,v,w],[m,u,x]]);
+    }
+    Err("Cylinder interior refinement exceeded local budget".into())
 }
 
 /// Only a unique existing *boundary* vertex is eligible. Interior, ambiguous,
@@ -290,6 +386,17 @@ pub(super) fn plan_indexed(
 mod tests {
     use super::*;
     #[test]
+    fn small_radial_error_is_not_a_certificate_against_a_projected_fold() {
+        let c=Cylinder{center:[0.;3],axis:[0.,0.,1.],radius:4.};
+        let p=|theta:f64,height:f64,r:f64|[r*theta.cos(),r*theta.sin(),height].map(|x|f64::from(x as f32));
+        let mesh=[p(-0.02,0.,4.),p(0.,1.,4.0002),p(0.02,2.00001,4.)];
+        assert!(cylinder_error(mesh,c)<0.004);
+        assert!(cylinder_projection_sign(mesh,c).is_none());
+        let ordinary=[p(-0.02,0.,4.),p(0.02,0.,4.),p(0.02,1.,4.)];
+        assert_eq!(cylinder_projection_sign(ordinary,c),Some(1.));
+        assert_eq!(cylinder_projection_sign([ordinary[1],ordinary[0],ordinary[2]],c),Some(-1.));
+    }
+    #[test]
     fn distinguishes_failing_interior_and_fixed_chords() {
         let c=Cylinder{center:[0.;3],axis:[0.,0.,1.],radius:4.};
         let p=|theta:f64,z:f64|[4.*theta.cos(),4.*theta.sin(),z];
@@ -300,6 +407,10 @@ mod tests {
         let edits=[(0,f[0])];
         let flip=flip_failing_cylinder_neighbors(&f,&old_tris,&edits,c,0.004,&BTreeMap::new()).unwrap();
         assert_eq!(flip,[[1,2,3],[1,3,0]]);
+        let (refined, split)=refine_cylinder_neighbors(&f,&old_tris,&edits,c,0.004,&BTreeMap::new()).unwrap();
+        assert_eq!(&refined[..4],&f);
+        assert!(refined.len()>4 && split.len()>2);
+        assert!(split.iter().all(|tri|cylinder_error(tri.map(|i|refined[i]),c)<=0.004));
         let mut locked=BTreeMap::new();locked.insert((0,2),42);
         assert!(flip_failing_cylinder_neighbors(&f,&old_tris,&edits,c,0.004,&locked).is_err());
         assert!(cylinder_error([f[0],f[1],f[3]],c)<0.004 &&
