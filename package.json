@@ -1,7 +1,7 @@
 {
   "name": "webcad",
   "private": true,
-  "version": "0.61.55",
+  "version": "0.61.56",
   "type": "module",
   "scripts": {
     "dev": "vite",

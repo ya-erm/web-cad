@@ -139,7 +139,9 @@ pub(super) fn patches<'a>(
         }
         if !edits.is_empty() {
             let edits=edits.into_iter().collect::<Vec<_>>();
-            let verified=shared_update::plan_indexed(&plan.points,&plan.tris,&edits,support,0.004,0.0025)
+            let authored=plan.uses.iter().flat_map(|u|u.ids.windows(2).map(move |w|
+                ((w[0].min(w[1]),w[0].max(w[1])),u.id))).collect();
+            let verified=shared_update::plan_indexed(&plan.points,&plan.tris,&edits,support,0.004,0.0025,&authored)
                 .map_err(|why|format!("Adjacent preview face {fi}: {why}"))?;
             for (i,p) in verified {plan.points[i]=p;}
         }
