@@ -10,6 +10,7 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** The sites allowed to embed the viewer (exact origins). */
 export const PARENT_ORIGINS: readonly string[] = [
   'https://filament.ya-erm.ru',
+  'https://workshop.ya-erm.ru',
   'https://ya-components.vercel.app',
   'https://components-yaerms-projects.vercel.app',
   'https://components-git-main-yaerms-projects.vercel.app',
