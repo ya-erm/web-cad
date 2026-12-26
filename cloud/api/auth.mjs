@@ -7,6 +7,8 @@ import { SESSION_LIFETIME_MS, OAUTH_ATTEMPT_LIFETIME_MS } from './auth-policy.mj
 export const APP_ORIGIN = 'https://cad.ya-erm.ru';
 export const SESSION_COOKIE = '__Host-webcad_session';
 export const ATTEMPT_COOKIE = '__Host-webcad_oauth';
+const SSO_COOKIE = '__Host-webcad_sso';
+const SIGNED_OUT = '__Host-webcad_signed_out';
 export const AUTH_ROUTES = new Map([
   ['/auth/yandex/start', 'GET'], ['/auth/yandex/callback', 'GET'],
   ['/auth/pocket-id/start', 'GET'], ['/auth/pocket-id/callback', 'GET'],
@@ -80,10 +82,18 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
     if ((isPocket || linking) && !enabled) return respond(503, { error: 'provider_unavailable' });
     if (linking && !sessionHash) return respond(401, { error: 'session_required' });
     if (path === '/auth/session' && !sessionToken) return respond(200, { user: null, ...features });
-    const clearAttempt = setCookie(ATTEMPT_COOKIE, '', 0);
     const state = param(event, 'state');
-    const binding = cookie(event, ATTEMPT_COOKIE);
-    if (callback && (!/^[A-Za-z0-9_-]{43}$/.test(state) || !binding)) {
+    const silent = isPocket && (callback ? state.startsWith('sso.') : path.endsWith('/start') && param(event, 'sso') === '1');
+    const attemptName = silent ? SSO_COOKIE : ATTEMPT_COOKIE;
+    const clearAttempt = setCookie(attemptName, '', 0);
+    const binding = cookie(event, attemptName);
+    const signedOut = header(event, 'cookie').split(';').some(item => item.trim() === SIGNED_OUT + '=1');
+    // The hidden frame never navigates to the app, creates accounts or replaces a session.
+    if (silent) {
+      headers['Content-Security-Policy'] = 'default-src \'none\'; frame-ancestors ' + APP_ORIGIN;
+      if (signedOut || sessionToken) return respond(200, {}, [clearAttempt]);
+    }
+    if (callback && (!/^[A-Za-z0-9_-]{43}$/.test(silent ? state.slice(4) : state) || !binding)) {
       return respond(400, { error: 'invalid_oauth_attempt' }, [clearAttempt]);
     }
     const token = context.token?.access_token;
@@ -105,7 +115,7 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
       }
       if (path === '/auth/logout') {
         if (sessionToken) await db.logout(hashSecret(sessionToken));
-        return respond(200, { user: null }, [setCookie(SESSION_COOKIE, '', 0)]);
+        return respond(200, { user: null }, [setCookie(SESSION_COOKIE, '', 0), setCookie(SIGNED_OUT, '1', 365 * 86400), setCookie(SSO_COOKIE, '', 0)]);
       }
       const client = isPocket
         ? pocket({ clientId: process.env.POCKET_ID_CLIENT_ID ?? '', clientSecret: process.env.POCKET_ID_CLIENT_SECRET ?? '' })
@@ -119,35 +129,44 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
         if (creating && sessionHash && await db.session(sessionHash, at)) return respond(409, { error: 'already_signed_in' });
         const attempt = createLoginAttempt();
         const flow = linking ? name + ':link' : creating ? name + ':create' : name;
-        await db.saveAttempt({ stateHash: attempt.stateHash, flow,
+        const requestState = silent ? 'sso.' + attempt.state : attempt.state;
+        await db.saveAttempt({ stateHash: hashSecret(requestState), flow,
           bindingHash: linking ? attempt.bindingHash + ':' + sessionHash : attempt.bindingHash,
           verifier: attempt.verifier, expiresAt: at + OAUTH_ATTEMPT_LIFETIME_MS }, at);
-        const url = client.authorizeUrl(attempt.state, attempt.challenge, attempt.verifier);
-        const cookies = [setCookie(ATTEMPT_COOKIE, attempt.browserBinding, OAUTH_ATTEMPT_LIFETIME_MS / 1000)];
+        const target = new URL(client.authorizeUrl(requestState, attempt.challenge, attempt.verifier));
+        if (silent) target.searchParams.set('prompt', 'none');
+        if (isPocket && (linking || creating)) target.searchParams.set('prompt', 'login');
+        const url = target.href;
+        const cookies = [setCookie(attemptName, attempt.browserBinding, OAUTH_ATTEMPT_LIFETIME_MS / 1000)];
         if (method === 'POST') return respond(200, { url }, cookies);
         return { ...respond(302, {}, cookies), headers: { ...headers, Location: url } };
       }
       const attempt = await db.consumeAttempt(hashSecret(state), hashSecret(/** @type {string} */ (binding)), at, name, sessionHash);
+      if (silent && (!attempt || attempt.flow !== 'pocket-id' || param(event, 'error'))) return respond(200, {}, [clearAttempt]);
       if (!attempt) return redirect('expired', [clearAttempt]);
       if (param(event, 'error')) return redirect('denied', [clearAttempt]);
       if (isPocket && (event.queryStringParameters?.iss !== undefined || event.multiValueQueryStringParameters?.iss)
-        && param(event, 'iss') !== ISSUER) return redirect('failed', [clearAttempt]);
+        && param(event, 'iss') !== ISSUER) return silent ? respond(200, {}, [clearAttempt]) : redirect('failed', [clearAttempt]);
       const code = param(event, 'code');
       if (!code || code.length > 4096) return respond(400, { error: 'invalid_oauth_code' }, [clearAttempt]);
       const profile = await client.profileFromCode(code, attempt.verifier, signal);
-      if (profile.provider !== name) return redirect('failed', [clearAttempt]);
+      if (profile.provider !== name) return silent ? respond(200, {}, [clearAttempt]) : redirect('failed', [clearAttempt]);
       if (attempt.flow === name + ':link') {
         if (!sessionHash) return redirect('expired', [clearAttempt]);
         return redirect(await db.link(profile, sessionHash, now()), [clearAttempt]);
       }
       const secret = randomBytes(32).toString('base64url');
       const user = await db.login(profile, hashSecret(secret), now(), !isPocket || attempt.flow === 'pocket-id:create');
+      if (silent) return respond(200, {}, user ? [clearAttempt, setCookie(SESSION_COOKIE, secret, SESSION_LIFETIME_MS / 1000)] : [clearAttempt]);
       if (!user) return redirect('unlinked', [clearAttempt]);
       // Replace and revoke an existing browser session only after the new login succeeds.
       if (sessionToken) await db.logout(hashSecret(sessionToken));
-      return redirect('success', [clearAttempt, setCookie(SESSION_COOKIE, secret, SESSION_LIFETIME_MS / 1000)]);
+      const cookies = [clearAttempt, setCookie(SESSION_COOKIE, secret, SESSION_LIFETIME_MS / 1000)];
+      if (signedOut) cookies.push(setCookie(SIGNED_OUT, '', 0));
+      return redirect('success', cookies);
     } catch {
       // Do not log errors: OAuth/SDK errors can carry callback codes and credentials.
+      if (silent) return respond(200, {}, [clearAttempt]);
       if (callback && isPocket) return redirect('failed', [clearAttempt]);
       return respond(503, { error: 'authentication_unavailable' }, callback ? [clearAttempt] : []);
     } finally {

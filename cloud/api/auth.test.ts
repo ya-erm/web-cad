@@ -161,7 +161,7 @@ describe('additional sign-in methods', () => {
     expect(db.saveAttempt).not.toHaveBeenCalled();
     const result = await handle(link, ctx);
     expect(result.statusCode).toBe(200);
-    expect(JSON.parse(result.body).url).toBe('https://id.ya-erm.ru/authorize');
+    expect(JSON.parse(result.body).url).toBe('https://id.ya-erm.ru/authorize?prompt=login');
     const binding = result.multiValueHeaders['Set-Cookie']![0].split(';')[0].split('=')[1];
     expect(db.saveAttempt.mock.calls[0][0]).toMatchObject({ flow: 'pocket-id:link', bindingHash: hashSecret(binding) + ':' + hashSecret(token) });
     expect(JSON.parse((await handle({ path: '/auth/session', httpMethod: 'GET', headers }, ctx)).body).methods).toEqual(['yandex']);
@@ -195,5 +195,30 @@ describe('additional sign-in methods', () => {
     db.consumeAttempt.mockResolvedValue({ verifier: 'test', flow: 'pocket-id:create' });
     expect((await handle(anonymous, ctx)).headers.Location).toBe(APP_ORIGIN + '/?auth=success');
     expect(db.login.mock.calls[1][3]).toBe(true);
+  });
+  it('uses a separate silent flow, without signup, replacing a session or opening the application', async () => {
+    const { db, handle } = setup();
+    const start = { path: '/auth/pocket-id/start', httpMethod: 'GET', queryStringParameters:{ sso:'1' } };
+    const r = await handle(start, ctx);
+    expect(new URL(r.headers.Location).searchParams.get('prompt')).toBe('none');
+    expect(r.multiValueHeaders['Set-Cookie']![0]).toMatch(/^__Host-webcad_sso=/);
+    const call = { ...cb, headers:{ Cookie:'__Host-webcad_sso=' + binding }, queryStringParameters:{state:'sso.' + state, code:'test'} };
+    db.consumeAttempt.mockResolvedValue({ verifier:'test', flow:'pocket-id' });
+    db.login.mockResolvedValueOnce(null);
+    const unknown = await handle(call, ctx);
+    expect(unknown.headers.Location).toBeUndefined();
+    expect(unknown.multiValueHeaders['Set-Cookie']).toHaveLength(1);
+    expect(db.login.mock.calls[0][3]).toBe(false);
+    const success = await handle(call, ctx);
+    expect(success.multiValueHeaders['Set-Cookie']![1]).toContain(SESSION_COOKIE);
+    expect(success.headers.Location).toBeUndefined();
+    const logout = await handle({ path:'/auth/logout', httpMethod:'POST', headers }, ctx);
+    const off = logout.multiValueHeaders['Set-Cookie']![1].split(';')[0];
+    for (const Cookie of [off, headers.Cookie]) {
+      expect((await handle({ ...start, headers:{Cookie} }, ctx)).headers.Location).toBeUndefined();
+      expect((await handle({ ...call, headers:{Cookie:Cookie+'; '+call.headers.Cookie} }, ctx)).headers.Location).toBeUndefined();
+    }
+    expect(db.login).toHaveBeenCalledTimes(2);
+    expect(db.saveAttempt).toHaveBeenCalledOnce();
   });
 });

@@ -7,6 +7,7 @@ import { ApiTokensDialog } from './ApiTokensDialog';
 import { CloudSyncIndicator } from './CloudSyncIndicator';
 
 const API = 'https://api.cad.ya-erm.ru';
+let ssoChecked = false;
 type User = { id: string; displayName: string; email: string | null; avatarUrl: string | null };
 
 export function AccountButton() {
@@ -29,6 +30,7 @@ export function AccountButton() {
   useEffect(() => {
     const url = new URL(location.href);
     const result = url.searchParams.get('auth');
+    if (result) ssoChecked = true;
     if (result) setAuthResult(result);
     if (result === 'denied') setError('Sign-in was cancelled.');
     if (result === 'expired') setError('Sign-in expired. Try again.');
@@ -40,6 +42,13 @@ export function AccountButton() {
     }
     const controller = new AbortController();
     let pending = false;
+    let frame: HTMLIFrameElement | undefined;
+    let timeout: number | undefined;
+    const stopCheck = () => {
+      window.clearTimeout(timeout);
+      frame?.remove();
+      frame = undefined;
+    };
     const refresh = async () => {
       if (pending || document.hidden || signingOut.current) return;
       pending = true;
@@ -70,6 +79,20 @@ export function AccountButton() {
         useCloudSync.getState().setAccount(result.user?.id ?? null);
         if (previousId && previousId !== result.user?.id) window.dispatchEvent(new Event('webcad:account-changed'));
         setStatus('ready');
+        if (!ssoChecked && result.user === null && !previousId && result.pocketId === true &&
+          window.self === window.top && location.origin === 'https://cad.ya-erm.ru') {
+          ssoChecked = true;
+          frame = document.createElement('iframe');
+          frame.hidden = true;
+          frame.referrerPolicy = 'no-referrer';
+          frame.src = API + '/auth/pocket-id/start?sso=1';
+          frame.onload = () => {
+            stopCheck();
+            if (!controller.signal.aborted && requestEpoch.current === epoch) void refresh();
+          };
+          timeout = window.setTimeout(stopCheck, 15000);
+          document.body.append(frame);
+        }
       } catch {
         if (!controller.signal.aborted && epoch === requestEpoch.current) setStatus('unavailable');
       } finally {
@@ -87,6 +110,7 @@ export function AccountButton() {
     const timer = window.setInterval(onRefresh, 60 * 60 * 1000);
     return () => {
       controller.abort();
+      stopCheck();
       window.clearInterval(timer);
       window.removeEventListener('focus', onRefresh);
       window.removeEventListener('online', onRefresh);
@@ -146,6 +170,7 @@ export function AccountButton() {
     }
   };
   const signOut = async () => {
+    ssoChecked = true;
     const previous = currentUser.current;
     signingOut.current = true;
     setTokensFor(null);

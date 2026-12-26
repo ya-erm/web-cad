@@ -42,6 +42,8 @@ Drag the right edge of the folder sidebar with a mouse or touch to change its wi
 
 ## Account {#account}
 
+WebCAD automatically signs you in when you open the site with a linked [Pocket ID](https://id.ya-erm.ru) session in the same browser. Guest and local editing remain available. After **Sign out**, select **Sign in** to start a new session. Other apps stay signed in.
+
 Select **Sign in** in the top bar of Documents or the editor and choose Yandex or [Pocket ID](https://id.ya-erm.ru).
 
 **Already using Yandex?** Sign in with Yandex first. Open your avatar menu → **Sign-in methods** → **Link Pocket ID**
