@@ -35,6 +35,8 @@ describe('embed address', () => {
   });
 
   it('takes only the listed origins exactly (localhost only on the development server)', () => {
+    expect(allowedParentOrigin('https://filament.ya-erm.ru', false)).toBe(true);
+    expect(allowedParentOrigin('https://filament.ya-erm.ru.example.com', false)).toBe(false);
     for (const o of PARENT_ORIGINS) expect(allowedParentOrigin(o, false)).toBe(true);
     for (const o of [
       'https://ya-components.vercel.app/',

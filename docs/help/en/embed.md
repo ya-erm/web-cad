@@ -1,5 +1,7 @@
 # Embedded viewer
 
+In the [3D printing workshop](https://filament.ya-erm.ru/#cad), this viewer shows the selected model version alongside the project chat.
+
 The embedded viewer shows a 3D model inside another website: the site opens WebCAD in a frame on its page (an iframe) and passes the file to it. This is how attachments open on the components site. The model can only be viewed there: no editing, no saving and no document list.
 
 ## Which files open {#formats}
