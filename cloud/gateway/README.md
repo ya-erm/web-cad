@@ -3,6 +3,9 @@
 Публичный шлюз `webcad-api` перед приватной Cloud Function `webcad-api`.
 Публикует `GET /health`, вход через Яндекс (`/auth/yandex/start`,
 `/auth/yandex/callback`), `GET /auth/session`, `POST /auth/logout` и OPTIONS.
+Для Pocket ID используются GET `/auth/pocket-id/start` и `/auth/pocket-id/callback`,
+POST `/auth/pocket-id/create`, `/auth/pocket-id/link` и `/auth/yandex/link` и соответствующие OPTIONS.
+Привязка требует [браузерную сессию WebCAD](../api/AUTH.md#pocket-id-и-привязка).
 `/cloud/list` и POST `/cloud/folder`, `/cloud/prepare`, `/cloud/commit`,
 `/cloud/open`, `/cloud/document` опубликованы с тегом `cloud-v1` и требуют
 пользовательскую сессию либо персональный токен агента. Маршруты `/auth/tokens` (GET/POST/OPTIONS) и `/auth/tokens/revoke` (POST/OPTIONS) управляют токенами только через обычную сессию. `/ready` и `/documents` отсутствуют.

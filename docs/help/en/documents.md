@@ -42,8 +42,16 @@ Drag the right edge of the folder sidebar with a mouse or touch to change its wi
 
 ## Account {#account}
 
-**Sign in with Yandex** in the top bar of the Documents page and editor opens
-Yandex ID. After you grant access, WebCAD shows your avatar, or the first
+Select **Sign in** in the top bar of Documents or the editor and choose Yandex or [Pocket ID](https://id.ya-erm.ru).
+
+**Already using Yandex?** Sign in with Yandex first. Open your avatar menu → **Sign-in methods** → **Link Pocket ID**
+and authenticate on id.ya-erm.ru. Both check marks mean either method opens the same documents and API tokens.
+If you started with Pocket ID, choose **Link Yandex ID** instead.
+
+When Pocket ID is unlinked, you can return to Yandex or choose **Create a new account with Pocket ID**.
+The new account starts empty. Matching email addresses never merge accounts. A method already in use cannot be moved to another account.
+
+WebCAD shows your avatar, or the first
 letter of your name while the image loads or when no avatar is available. A round
 placeholder appears while the account is being checked. Your name and email appear
 in the account menu, opened by clicking your avatar. **Sign out** ends the current session in this browser.
@@ -54,8 +62,8 @@ If the account service is unavailable or you are offline, editing still works;
 **Retry sign-in** checks the account service again.
 
 A session lasts 180 days and renews when you use the app, at most once per day.
-After 180 days of inactivity you need to sign in again. Cancelling on the Yandex
-page returns to WebCAD with a “Sign-in was cancelled” message.
+After 180 days of inactivity you need to sign in again. Cancelling at the provider
+returns to WebCAD with a “Sign-in was cancelled” message.
 
 The account menu → **API tokens…** issues time-limited access for an agent without a browser: read only or read/write. The value is shown once; tokens can be revoked. See [Agent API](agent-api#cloud).
 

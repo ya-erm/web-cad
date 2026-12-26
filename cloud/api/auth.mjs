@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createAuthStore } from './auth-store.mjs';
+import { createPocketClient, ISSUER } from './pocket-id.mjs';
 import { createLoginAttempt, createYandexClient, hashSecret } from './yandex.mjs';
 import { SESSION_LIFETIME_MS, OAUTH_ATTEMPT_LIFETIME_MS } from './auth-policy.mjs';
 
@@ -8,6 +9,8 @@ export const SESSION_COOKIE = '__Host-webcad_session';
 export const ATTEMPT_COOKIE = '__Host-webcad_oauth';
 export const AUTH_ROUTES = new Map([
   ['/auth/yandex/start', 'GET'], ['/auth/yandex/callback', 'GET'],
+  ['/auth/pocket-id/start', 'GET'], ['/auth/pocket-id/callback', 'GET'],
+  ['/auth/pocket-id/create', 'POST'], ['/auth/pocket-id/link', 'POST'], ['/auth/yandex/link', 'POST'],
   ['/auth/session', 'GET'], ['/auth/logout', 'POST'],
 ]);
 /** @typedef {{httpMethod?: string, path?: string, headers?: Record<string,string>, multiValueHeaders?: Record<string,string[]>,
@@ -35,8 +38,8 @@ function param(event, key) {
 /** @param {string} name @param {string} value @param {number} maxAge */
 const setCookie = (name, value, maxAge) => `${name}=${value}; Path=/; Max-Age=${Math.max(0, Math.floor(maxAge))}; HttpOnly; Secure; SameSite=Lax`;
 
-/** @param {{store?: typeof createAuthStore, provider?: typeof createYandexClient, now?: () => number}} dependencies */
-export function createAuthHandler({ store = createAuthStore, provider = createYandexClient, now = Date.now } = {}) {
+/** @param {{store?: typeof createAuthStore, provider?: typeof createYandexClient, pocket?: typeof createPocketClient, now?: () => number}} dependencies */
+export function createAuthHandler({ store = createAuthStore, provider = createYandexClient, pocket = createPocketClient, now = Date.now } = {}) {
   /** @param {AuthEvent} event @param {{token?:{access_token?:string}}} context */
   return async (event, context) => {
     const path = event.path ?? '';
@@ -59,7 +62,7 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
     if (method === 'OPTIONS') {
       if (origin !== APP_ORIGIN || paramHeaderMethod(event) !== expected) return respond(403, { error: 'origin_not_allowed' });
       return { ...respond(204, {}), headers: { ...headers, 'Access-Control-Allow-Methods': expected,
-        'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' }, body: '' };
+        'Access-Control-Allow-Headers': 'Content-Type, X-WebCAD-User', 'Access-Control-Max-Age': '600' }, body: '' };
     }
     if (method !== expected) return { ...respond(405, { error: 'method_not_allowed' }), headers: { ...headers, Allow: expected } };
     if (origin && origin !== APP_ORIGIN) return respond(403, { error: 'origin_not_allowed' });
@@ -67,11 +70,20 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
     if (method === 'POST' && origin !== APP_ORIGIN) return respond(403, { error: 'origin_not_allowed' });
 
     const sessionToken = cookie(event, SESSION_COOKIE);
-    if (path === '/auth/session' && !sessionToken) return respond(200, { user: null });
+    const sessionHash = sessionToken ? hashSecret(sessionToken) : null;
+    const enabled = !!(process.env.POCKET_ID_CLIENT_ID && process.env.POCKET_ID_CLIENT_SECRET);
+    const features = enabled ? { pocketId: true } : {};
+    const isPocket = path.startsWith('/auth/pocket-id/');
+    const name = isPocket ? 'pocket-id' : 'yandex';
+    const linking = path.endsWith('/link');
+    const callback = path.endsWith('/callback');
+    if ((isPocket || linking) && !enabled) return respond(503, { error: 'provider_unavailable' });
+    if (linking && !sessionHash) return respond(401, { error: 'session_required' });
+    if (path === '/auth/session' && !sessionToken) return respond(200, { user: null, ...features });
     const clearAttempt = setCookie(ATTEMPT_COOKIE, '', 0);
     const state = param(event, 'state');
     const binding = cookie(event, ATTEMPT_COOKIE);
-    if (path === '/auth/yandex/callback' && (!/^[A-Za-z0-9_-]{43}$/.test(state) || !binding)) {
+    if (callback && (!/^[A-Za-z0-9_-]{43}$/.test(state) || !binding)) {
       return respond(400, { error: 'invalid_oauth_attempt' }, [clearAttempt]);
     }
     const token = context.token?.access_token;
@@ -86,36 +98,58 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
       const at = now();
       if (path === '/auth/session') {
         const current = await db.session(hashSecret(/** @type {string} */ (sessionToken)), at);
-        if (!current) return respond(200, { user: null }, [setCookie(SESSION_COOKIE, '', 0)]);
+        if (!current) return respond(200, { user: null, ...features }, [setCookie(SESSION_COOKIE, '', 0)]);
         const cookies = current.renewed ? [setCookie(SESSION_COOKIE, /** @type {string} */ (sessionToken), (current.expiresAt - at) / 1000)] : [];
-        return respond(200, { user: current.user }, cookies);
+        const methods = enabled ? await db.methods(current.user.id) : undefined;
+        return respond(200, { user: current.user, ...features, methods }, cookies);
       }
       if (path === '/auth/logout') {
         if (sessionToken) await db.logout(hashSecret(sessionToken));
         return respond(200, { user: null }, [setCookie(SESSION_COOKIE, '', 0)]);
       }
-      const client = provider({ clientId: process.env.YANDEX_CLIENT_ID ?? '', clientSecret: process.env.YANDEX_CLIENT_SECRET ?? '' });
-      if (path === '/auth/yandex/start') {
+      const client = isPocket
+        ? pocket({ clientId: process.env.POCKET_ID_CLIENT_ID ?? '', clientSecret: process.env.POCKET_ID_CLIENT_SECRET ?? '' })
+        : provider({ clientId: process.env.YANDEX_CLIENT_ID ?? '', clientSecret: process.env.YANDEX_CLIENT_SECRET ?? '' });
+      if (!callback) {
+        if (linking && sessionHash) {
+          const current = await db.session(sessionHash, at);
+          if (!current || current.user.id !== header(event, 'x-webcad-user')) return respond(401, { error: 'session_changed' });
+        }
+        const creating = path.endsWith('/create');
+        if (creating && sessionHash && await db.session(sessionHash, at)) return respond(409, { error: 'already_signed_in' });
         const attempt = createLoginAttempt();
-        await db.saveAttempt({ stateHash: attempt.stateHash, bindingHash: attempt.bindingHash,
+        const flow = linking ? name + ':link' : creating ? name + ':create' : name;
+        await db.saveAttempt({ stateHash: attempt.stateHash, flow,
+          bindingHash: linking ? attempt.bindingHash + ':' + sessionHash : attempt.bindingHash,
           verifier: attempt.verifier, expiresAt: at + OAUTH_ATTEMPT_LIFETIME_MS }, at);
-        return { ...respond(302, {}, [setCookie(ATTEMPT_COOKIE, attempt.browserBinding, OAUTH_ATTEMPT_LIFETIME_MS / 1000)]),
-          headers: { ...headers, Location: client.authorizeUrl(attempt.state, attempt.challenge) } };
+        const url = client.authorizeUrl(attempt.state, attempt.challenge, attempt.verifier);
+        const cookies = [setCookie(ATTEMPT_COOKIE, attempt.browserBinding, OAUTH_ATTEMPT_LIFETIME_MS / 1000)];
+        if (method === 'POST') return respond(200, { url }, cookies);
+        return { ...respond(302, {}, cookies), headers: { ...headers, Location: url } };
       }
-      const verifier = await db.consumeAttempt(hashSecret(state), hashSecret(/** @type {string} */ (binding)), at);
-      if (!verifier) return respond(400, { error: 'invalid_oauth_attempt' }, [clearAttempt]);
+      const attempt = await db.consumeAttempt(hashSecret(state), hashSecret(/** @type {string} */ (binding)), at, name, sessionHash);
+      if (!attempt) return redirect('expired', [clearAttempt]);
       if (param(event, 'error')) return redirect('denied', [clearAttempt]);
+      if (isPocket && (event.queryStringParameters?.iss !== undefined || event.multiValueQueryStringParameters?.iss)
+        && param(event, 'iss') !== ISSUER) return redirect('failed', [clearAttempt]);
       const code = param(event, 'code');
       if (!code || code.length > 4096) return respond(400, { error: 'invalid_oauth_code' }, [clearAttempt]);
-      const profile = await client.profileFromCode(code, verifier, signal);
+      const profile = await client.profileFromCode(code, attempt.verifier, signal);
+      if (profile.provider !== name) return redirect('failed', [clearAttempt]);
+      if (attempt.flow === name + ':link') {
+        if (!sessionHash) return redirect('expired', [clearAttempt]);
+        return redirect(await db.link(profile, sessionHash, now()), [clearAttempt]);
+      }
       const secret = randomBytes(32).toString('base64url');
-      await db.login(profile, hashSecret(secret), now());
+      const user = await db.login(profile, hashSecret(secret), now(), !isPocket || attempt.flow === 'pocket-id:create');
+      if (!user) return redirect('unlinked', [clearAttempt]);
       // Replace and revoke an existing browser session only after the new login succeeds.
       if (sessionToken) await db.logout(hashSecret(sessionToken));
       return redirect('success', [clearAttempt, setCookie(SESSION_COOKIE, secret, SESSION_LIFETIME_MS / 1000)]);
     } catch {
       // Do not log errors: OAuth/SDK errors can carry callback codes and credentials.
-      return respond(503, { error: 'authentication_unavailable' }, path === '/auth/yandex/callback' ? [clearAttempt] : []);
+      if (callback && isPocket) return redirect('failed', [clearAttempt]);
+      return respond(503, { error: 'authentication_unavailable' }, callback ? [clearAttempt] : []);
     } finally {
       try { await db?.close(); } catch { /* Cleanup must not replace the response or leak SDK errors. */ }
     }

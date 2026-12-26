@@ -1,6 +1,6 @@
 # WebCAD Cloud API
 
-Серверный пакет для Yandex Cloud Functions. Вход через Яндекс, сессии и выход
+Серверный пакет для Yandex Cloud Functions. Вход через Яндекс и Pocket ID, привязка, сессии и выход
 подключены к интерфейсу. Локальные документы поддерживают ручную загрузку и фоновую синхронизацию с облачной библиотекой; детали — [storage](../storage/README.md).
 
 Публичный адрес: `https://api.cad.ya-erm.ru`. Функция приватная; запросы
@@ -42,6 +42,7 @@ IAM-токен из `context.token.access_token` на каждом вызове.
 | `S3_BUCKET` | `webcad-documents` |
 | `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` | Обычные переменные окружения функции для подписи S3 |
 | `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET` | Обычные переменные окружения функции, без значений в исходниках |
+| `POCKET_ID_CLIENT_ID`, `POCKET_ID_CLIENT_SECRET` | Клиент [Pocket ID](AUTH.md#pocket-id-и-привязка), только на сервере |
 
 Строка подключения SDK содержит путь БД непосредственно после хоста,
 а не в параметре `?database=`, который выводит YC CLI.

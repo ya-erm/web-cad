@@ -82,6 +82,156 @@
         }
       }
     },
+    "/auth/pocket-id/start": {
+      "get": {
+        "operationId": "pocketStart",
+        "responses": {
+          "default": {
+            "description": "Authentication response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "pocketStartOptions",
+        "responses": {
+          "204": {
+            "description": "CORS response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
+    "/auth/pocket-id/callback": {
+      "get": {
+        "operationId": "pocketCallback",
+        "responses": {
+          "default": {
+            "description": "Authentication response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "pocketCallbackOptions",
+        "responses": {
+          "204": {
+            "description": "CORS response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
+    "/auth/pocket-id/link": {
+      "post": {
+        "operationId": "pocketLink",
+        "responses": {
+          "default": {
+            "description": "Authentication response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "pocketLinkOptions",
+        "responses": {
+          "204": {
+            "description": "CORS response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
+    "/auth/pocket-id/create": {
+      "post": {
+        "operationId": "pocketCreate",
+        "responses": {
+          "default": {
+            "description": "Authentication response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "pocketCreateOptions",
+        "responses": {
+          "204": {
+            "description": "CORS response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
+    "/auth/yandex/link": {
+      "post": {
+        "operationId": "yandexLink",
+        "responses": {
+          "default": {
+            "description": "Authentication response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "yandexLinkOptions",
+        "responses": {
+          "204": {
+            "description": "CORS response"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "cloud-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
     "/auth/session": {
       "get": {
         "operationId": "session",

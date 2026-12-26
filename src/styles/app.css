@@ -4515,6 +4515,8 @@ body.panel-resizing-y * {
 .account-placeholder .account-avatar { color: #8c98a8; }
 .account-name { padding: 10px 12px 4px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .account-dropdown { min-width: 240px; max-width: min(320px, 85vw); }
+.account-dropdown .dropdown-item { white-space: normal; }
+.account-menu > summary.btn { padding: 0 10px; }
 .account-email { overflow-wrap: anywhere; text-transform: none; letter-spacing: normal; }
 .account-error { font-size: 11px; max-width: 180px; color: #ba3a2d; }
 @media (max-width: 760px) {

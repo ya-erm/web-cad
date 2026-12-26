@@ -12,7 +12,9 @@ const user = { id: 'user-id', displayName: 'User', email: null, avatarUrl: null 
 function setup() {
   const db = {
     saveAttempt: vi.fn<AuthStore['saveAttempt']>().mockResolvedValue(),
-    consumeAttempt: vi.fn<AuthStore['consumeAttempt']>().mockResolvedValue('verifier'),
+    consumeAttempt: vi.fn<AuthStore['consumeAttempt']>().mockResolvedValue({ verifier: 'verifier', flow: 'yandex' }),
+    methods: vi.fn<AuthStore['methods']>().mockResolvedValue(['yandex']),
+    link: vi.fn<AuthStore['link']>().mockResolvedValue('linked'),
     login: vi.fn<AuthStore['login']>().mockResolvedValue(user),
     session: vi.fn<AuthStore['session']>().mockResolvedValue(null),
     logout: vi.fn<AuthStore['logout']>().mockResolvedValue(), close: vi.fn<AuthStore['close']>().mockResolvedValue(),
@@ -20,13 +22,17 @@ function setup() {
   const store = vi.fn(async () => db);
   const client = { authorizeUrl: vi.fn(() => 'https://oauth.yandex.ru/authorize?response_type=code'), profileFromCode: vi.fn(async () => profile) };
   const provider = vi.fn(() => client);
-  return { db, store, client, handle: createAuthHandler({ store, provider, now: () => 1000000 }) };
+  const pocket = { authorizeUrl: vi.fn(() => 'https://id.ya-erm.ru/authorize'),
+    profileFromCode: vi.fn(async () => ({ ...profile, provider: 'pocket-id' })) };
+  return { db, store, client, pocket, handle: createAuthHandler({ store, provider, pocket: () => pocket, now: () => 1000000 }) };
 }
 const ctx = { token: { access_token: 'IAM-TOKEN-SECRET' } };
 const callback = (extra = {}) => ({ httpMethod: 'GET', path: '/auth/yandex/callback',
   headers: { Cookie: `${ATTEMPT_COOKIE}=${binding}` }, queryStringParameters: { state, code: 'oauth-code', ...extra } });
 
 beforeEach(() => {
+  vi.stubEnv('POCKET_ID_CLIENT_ID', '');
+  vi.stubEnv('POCKET_ID_CLIENT_SECRET', '');
   vi.stubEnv('YDB_CONNECTION_STRING', 'grpcs://db.test/database');
   vi.stubEnv('YANDEX_CLIENT_ID', 'id');
   vi.stubEnv('YANDEX_CLIENT_SECRET', 'client-secret');
@@ -82,7 +88,7 @@ describe('authentication routes', () => {
     const { handle, db, client } = setup();
     db.consumeAttempt.mockResolvedValue(null);
     const r = await handle(callback(), ctx);
-    expect(r.statusCode).toBe(400);
+    expect(r.headers.Location).toBe(APP_ORIGIN + '/?auth=expired');
     expect(client.profileFromCode).not.toHaveBeenCalled();
     expect(db.login).not.toHaveBeenCalled();
   });
@@ -91,7 +97,7 @@ describe('authentication routes', () => {
     const r = await handle(callback({ error: 'access_denied' }), ctx);
     expect(r.statusCode).toBe(303);
     expect(r.headers.Location).toBe(`${APP_ORIGIN}/?auth=denied`);
-    expect(db.consumeAttempt).toHaveBeenCalledWith(hashSecret(state), hashSecret(binding), 1000000);
+    expect(db.consumeAttempt).toHaveBeenCalledWith(hashSecret(state), hashSecret(binding), 1000000, 'yandex', null);
     expect(client.profileFromCode).not.toHaveBeenCalled();
   });
   it('creates an independent random session without placing secrets in the redirect URL', async () => {
@@ -104,7 +110,7 @@ describe('authentication routes', () => {
     const session = cookies.find(s => s.startsWith(SESSION_COOKIE + '='))!;
     const secret = session.split(';')[0].split('=')[1];
     expect(session).toContain(`Max-Age=${SESSION_LIFETIME_MS / 1000}`);
-    expect(db.login).toHaveBeenCalledWith(profile, hashSecret(secret), 1000000);
+    expect(db.login).toHaveBeenCalledWith(profile, hashSecret(secret), 1000000, true);
     expect(JSON.stringify(db.login.mock.calls)).not.toContain(secret);
     expect(r.headers.Location).not.toMatch(/oauth-code|IAM-TOKEN|evil/);
   });
@@ -133,5 +139,61 @@ describe('authentication routes', () => {
     expect(r.body).not.toMatch(/client-secret|oauth-code|IAM-TOKEN/);
     expect(db.close).toHaveBeenCalledOnce();
     expect(db.login).not.toHaveBeenCalled();
+  });
+});
+
+describe('additional sign-in methods', () => {
+  beforeEach(() => {
+    vi.stubEnv('POCKET_ID_CLIENT_ID', 'client');
+    vi.stubEnv('POCKET_ID_CLIENT_SECRET', 'secret');
+  });
+  const headers = { Origin: APP_ORIGIN, 'X-WebCAD-User': user.id, Cookie: SESSION_COOKIE + '=' + token };
+  const link = { path: '/auth/pocket-id/link', httpMethod: 'POST', headers };
+  const cb = { ...callback(), path: '/auth/pocket-id/callback',
+    headers: { Cookie: callback().headers.Cookie + '; ' + headers.Cookie } };
+  it('requires an explicit request by the active account and binds the original session', async () => {
+    const { handle, db } = setup();
+    db.session.mockResolvedValue({ user, expiresAt: 2000000, renewed: false });
+    expect((await handle({ ...link, httpMethod: 'GET' }, ctx)).statusCode).toBe(405);
+    expect((await handle({ ...link, headers: { ...headers, Origin: 'https://other.ya-erm.ru' } }, ctx)).statusCode).toBe(403);
+    expect((await handle({ ...link, headers: { ...headers, Cookie: '' } }, ctx)).statusCode).toBe(401);
+    expect((await handle({ ...link, headers: { ...headers, 'X-WebCAD-User': 'other' } }, ctx)).statusCode).toBe(401);
+    expect(db.saveAttempt).not.toHaveBeenCalled();
+    const result = await handle(link, ctx);
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body).url).toBe('https://id.ya-erm.ru/authorize');
+    const binding = result.multiValueHeaders['Set-Cookie']![0].split(';')[0].split('=')[1];
+    expect(db.saveAttempt.mock.calls[0][0]).toMatchObject({ flow: 'pocket-id:link', bindingHash: hashSecret(binding) + ':' + hashSecret(token) });
+    expect(JSON.parse((await handle({ path: '/auth/session', httpMethod: 'GET', headers }, ctx)).body).methods).toEqual(['yandex']);
+  });
+  it.each(['linked', 'conflict', 'expired'] as const)('keeps the current account for %s', async outcome => {
+    const { handle, db } = setup();
+    db.consumeAttempt.mockResolvedValue({ verifier: 'test', flow: 'pocket-id:link' });
+    db.link.mockResolvedValue(outcome);
+    const r = await handle(cb, ctx);
+    expect(db.consumeAttempt).toHaveBeenCalledWith(hashSecret(state), hashSecret(binding), 1000000, 'pocket-id', hashSecret(token));
+    expect(db.link).toHaveBeenCalledWith(expect.objectContaining({ provider: 'pocket-id' }), hashSecret(token), 1000000);
+    expect(r.headers.Location).toBe(APP_ORIGIN + '/?auth=' + outcome);
+    expect(r.multiValueHeaders['Set-Cookie']!.join()).not.toContain(SESSION_COOKIE);
+    expect(db.login).not.toHaveBeenCalled();
+    expect(db.logout).not.toHaveBeenCalled();
+  });
+  it('supports linking Yandex to an existing Pocket ID account', async () => {
+    const { handle, db } = setup();
+    db.consumeAttempt.mockResolvedValue({ verifier: 'test', flow: 'yandex:link' });
+    await handle({ ...cb, path: '/auth/yandex/callback' }, ctx);
+    expect(db.link).toHaveBeenCalledWith(profile, hashSecret(token), 1000000);
+    expect(db.login).not.toHaveBeenCalled();
+  });
+  it('requires a separate creation decision for an unknown Pocket ID', async () => {
+    const { handle, db } = setup();
+    db.login.mockResolvedValueOnce(null);
+    db.consumeAttempt.mockResolvedValue({ verifier: 'test', flow: 'pocket-id' });
+    const anonymous = { ...cb, headers: callback().headers };
+    expect((await handle(anonymous, ctx)).headers.Location).toBe(APP_ORIGIN + '/?auth=unlinked');
+    expect(db.login.mock.calls[0][3]).toBe(false);
+    db.consumeAttempt.mockResolvedValue({ verifier: 'test', flow: 'pocket-id:create' });
+    expect((await handle(anonymous, ctx)).headers.Location).toBe(APP_ORIGIN + '/?auth=success');
+    expect(db.login.mock.calls[1][3]).toBe(true);
   });
 });

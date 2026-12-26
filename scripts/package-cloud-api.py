@@ -19,7 +19,7 @@ if not (source / 'node_modules' / 'esbuild').is_dir():
     raise SystemExit('Run npm ci --ignore-scripts --prefix cloud/api (including devDependencies) first')
 application = ('index.js', 'index.mjs', 'probes.mjs', 'auth.mjs', 'cloud.mjs', 'cloud-store.mjs',
                'cloud-storage.mjs', 'auth-store.mjs', 'auth-policy.mjs', 'yandex.mjs',
-               'newapi-token.mjs', 'newapi-token-store.mjs')
+               'newapi-token.mjs', 'newapi-token-store.mjs', 'pocket-id.mjs')
 output.parent.mkdir(parents=True, exist_ok=True)
 with TemporaryDirectory(prefix='cloud-api-package-', dir=output.parent) as work:
     staging = Path(work)

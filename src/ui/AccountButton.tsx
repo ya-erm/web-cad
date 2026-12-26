@@ -15,6 +15,9 @@ export function AccountButton() {
   const accountId = useCloudSync((state) => state.accountId);
   const [tokensFor, setTokensFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pocketId, setPocketId] = useState(false);
+  const [methods, setMethods] = useState<string[]>([]);
+  const [authResult, setAuthResult] = useState('');
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [loadedAvatar, setLoadedAvatar] = useState<string | null>(null);
@@ -25,7 +28,12 @@ export function AccountButton() {
 
   useEffect(() => {
     const url = new URL(location.href);
-    if (url.searchParams.get('auth') === 'denied') setError('Sign-in was cancelled.');
+    const result = url.searchParams.get('auth');
+    if (result) setAuthResult(result);
+    if (result === 'denied') setError('Sign-in was cancelled.');
+    if (result === 'expired') setError('Sign-in expired. Try again.');
+    if (result === 'failed') setError('Could not sign in. Try again.');
+    if (result === 'conflict') setError('This sign-in method is already linked to an account.');
     if (url.searchParams.has('auth')) {
       url.searchParams.delete('auth');
       history.replaceState(history.state, '', url);
@@ -57,6 +65,8 @@ export function AccountButton() {
         const previousId = currentUser.current?.id;
         currentUser.current = result.user;
         setUser(result.user);
+        setPocketId(result.pocketId === true);
+        setMethods(Array.isArray(result.methods) ? result.methods : []);
         useCloudSync.getState().setAccount(result.user?.id ?? null);
         if (previousId && previousId !== result.user?.id) window.dispatchEvent(new Event('webcad:account-changed'));
         setStatus('ready');
@@ -100,16 +110,39 @@ export function AccountButton() {
     };
   }, []);
 
-  const signIn = async () => {
+  useEffect(() => {
+    if (status === 'ready' && menu.current && ['linked', 'unlinked', 'conflict'].includes(authResult)) {
+      menu.current.open = true;
+    }
+  }, [authResult, status]);
+
+  const signIn = async (provider: 'pocket-id' | 'yandex', action: 'start' | 'link' | 'create' = 'start') => {
     setBusy(true);
     setError('');
     try {
       await useDoc.getState().flushSave();
       if (useDoc.getState().saveError) throw new Error('Save failed');
-      location.assign(`${API}/auth/yandex/start`);
     } catch {
       setError('Save your changes before signing in.');
       setBusy(false);
+      return;
+    }
+    const endpoint = `${API}/auth/${provider}/${action}`;
+    if (action === 'start') return location.assign(endpoint);
+    try {
+      const response = await fetch(endpoint, {
+        credentials: 'include', method: 'POST', cache: 'no-store', redirect: 'error',
+        headers: user ? { 'X-WebCAD-User': user.id } : {}, signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error();
+      const target = new URL((await response.json()).url);
+      if (target.origin !== (provider === 'yandex' ? 'https://oauth.yandex.ru' : 'https://id.ya-erm.ru')) throw new Error();
+      location.assign(target.href);
+    } catch {
+      setError('Could not sign in. Try again.');
+      if (menu.current) menu.current.open = false;
+      setBusy(false);
+      setRetry(n => n + 1);
     }
   };
   const signOut = async () => {
@@ -130,6 +163,8 @@ export function AccountButton() {
       if (!response.ok) throw new Error('Sign-out failed');
       currentUser.current = null;
       setUser(null);
+      setMethods([]);
+      setAuthResult('');
       window.dispatchEvent(new Event('webcad:account-changed'));
       setStatus('ready');
       if (menu.current) menu.current.open = false;
@@ -177,6 +212,20 @@ export function AccountButton() {
             <div className="account-name">{user.displayName}</div>
             {user.email && <div className="dropdown-label account-email">{user.email}</div>}
             <div className="dropdown-note">{t('Autosave on this device.')}</div>
+            {pocketId && methods.length > 0 && (
+              <>
+                <div className="dropdown-sep" />
+                <div className="dropdown-label">{t('Sign-in methods')}</div>
+                {(['yandex', 'pocket-id'] as const).map(id => methods.includes(id) ? (
+                  <div key={id} className="dropdown-note">✓ {id === 'yandex' ? t('Yandex ID') : 'Pocket ID'}</div>
+                ) : (
+                  <button key={id} className="dropdown-item" disabled={busy || status !== 'ready'} onClick={() => void signIn(id, 'link')}>
+                    <Icon name="lock" size={14} />{t(id === 'yandex' ? 'Link Yandex ID' : 'Link Pocket ID')}
+                  </button>
+                ))}
+                <div className="dropdown-sep" />
+              </>
+            )}
             {status === 'unavailable' && <div className="dropdown-note">{t('Account unavailable. You can keep working offline.')}</div>}
             <button className="dropdown-item" disabled={busy || accountId !== user.id} onClick={() => {
               if (menu.current) menu.current.open = false;
@@ -201,8 +250,23 @@ export function AccountButton() {
         >
           {t('Retry sign-in')}
         </button>
+      ) : pocketId ? (
+        <details className="account-menu" ref={menu}>
+          <summary className="btn small"><Icon name="account" size={16} />{t('Sign in')}</summary>
+          <div className="dropdown account-dropdown">
+            {authResult === 'unlinked' && (
+              <div className="dropdown-note" role="status">{t('Pocket ID is not linked. To keep your documents, sign in with Yandex and link Pocket ID in your profile.')}</div>
+            )}
+            <button className="dropdown-item" disabled={busy} onClick={() => void signIn('yandex')}>{t('Sign in with Yandex')}</button>
+            {authResult === 'unlinked' ? (
+              <button className="dropdown-item" disabled={busy} onClick={() => void signIn('pocket-id', 'create')}>{t('Create a new account with Pocket ID')}</button>
+            ) : (
+              <button className="dropdown-item" disabled={busy} onClick={() => void signIn('pocket-id')}>{t('Sign in with Pocket ID')}</button>
+            )}
+          </div>
+        </details>
       ) : (
-        <button className="btn small" disabled={busy} onClick={() => void signIn()}>
+        <button className="btn small" disabled={busy} onClick={() => void signIn('yandex')}>
           <Icon name="account" size={16} />
           {t('Sign in with Yandex')}
         </button>

@@ -11,7 +11,8 @@
     "@aws-sdk/s3-request-presigner": "3.1172.0",
     "@ydbjs/auth": "6.3.1",
     "@ydbjs/core": "6.3.1",
-    "@ydbjs/query": "6.3.0"
+    "@ydbjs/query": "6.3.0",
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

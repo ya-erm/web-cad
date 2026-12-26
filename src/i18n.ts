@@ -240,6 +240,18 @@ const RU: Record<string, string> = {
   "The project is too large to open.": "Проект превышает допустимый размер открытия.",
 
   'Sign in with Yandex': 'Войти через Яндекс',
+  'Sign in': 'Войти',
+  'Sign in with Pocket ID': 'Войти через Pocket ID',
+  'Sign-in methods': 'Способы входа',
+  'Yandex ID': 'Яндекс ID',
+  'Link Yandex ID': 'Привязать Яндекс ID',
+  'Link Pocket ID': 'Привязать Pocket ID',
+  'Sign-in expired. Try again.': 'Время входа истекло. Попробуйте ещё раз.',
+  'Could not sign in. Try again.': 'Не удалось войти. Попробуйте ещё раз.',
+  'This sign-in method is already linked to an account.': 'Этот способ входа уже привязан к аккаунту.',
+  'Pocket ID is not linked. To keep your documents, sign in with Yandex and link Pocket ID in your profile.':
+    'Pocket ID ещё не привязан. Чтобы сохранить доступ к документам, войдите через Яндекс и привяжите Pocket ID в профиле.',
+  'Create a new account with Pocket ID': 'Создать новый аккаунт с Pocket ID',
   'Sign out': 'Выйти',
   'Checking account…': 'Проверка аккаунта…',
   'Retry sign-in': 'Повторить подключение',
