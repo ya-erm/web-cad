@@ -42,15 +42,15 @@ Drag the right edge of the folder sidebar with a mouse or touch to change its wi
 
 ## Account {#account}
 
-WebCAD automatically signs you in when you open the site with a linked [Pocket ID](https://id.ya-erm.ru) session in the same browser. Guest and local editing remain available. After **Sign out**, select **Sign in** to start a new session. Other apps stay signed in.
+WebCAD automatically signs you in when you open the site with a linked [id.ya-erm.ru](https://id.ya-erm.ru) session in the same browser. Guest and local editing remain available. After **Sign out**, select **Sign in** to start a new session. Other apps stay signed in.
 
-Select **Sign in** in the top bar of Documents or the editor and choose Yandex or [Pocket ID](https://id.ya-erm.ru).
+Select **Sign in** in the top bar of Documents or the editor and choose Yandex or [id.ya-erm.ru](https://id.ya-erm.ru).
 
-**Already using Yandex?** Sign in with Yandex first. Open your avatar menu → **Sign-in methods** → **Link Pocket ID**
+**Already using Yandex?** Sign in with Yandex first. Open your avatar menu → **Sign-in methods** → **Link id.ya-erm.ru**
 and authenticate on id.ya-erm.ru. Both check marks mean either method opens the same documents and API tokens.
-If you started with Pocket ID, choose **Link Yandex ID** instead.
+If you started with id.ya-erm.ru, choose **Link Yandex ID** instead.
 
-When Pocket ID is unlinked, you can return to Yandex or choose **Create a new account with Pocket ID**.
+When id.ya-erm.ru is unlinked, you can return to Yandex or choose **Create an account with id.ya-erm.ru**.
 The new account starts empty. Matching email addresses never merge accounts. A method already in use cannot be moved to another account.
 
 WebCAD shows your avatar, or the first

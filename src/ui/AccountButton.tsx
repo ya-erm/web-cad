@@ -242,10 +242,10 @@ export function AccountButton() {
                 <div className="dropdown-sep" />
                 <div className="dropdown-label">{t('Sign-in methods')}</div>
                 {(['yandex', 'pocket-id'] as const).map(id => methods.includes(id) ? (
-                  <div key={id} className="dropdown-note">✓ {id === 'yandex' ? t('Yandex ID') : 'Pocket ID'}</div>
+                  <div key={id} className="dropdown-note">✓ {id === 'yandex' ? t('Yandex ID') : 'id.ya-erm.ru'}</div>
                 ) : (
                   <button key={id} className="dropdown-item" disabled={busy || status !== 'ready'} onClick={() => void signIn(id, 'link')}>
-                    <Icon name="lock" size={14} />{t(id === 'yandex' ? 'Link Yandex ID' : 'Link Pocket ID')}
+                    <Icon name="lock" size={14} />{t(id === 'yandex' ? 'Link Yandex ID' : 'Link id.ya-erm.ru')}
                   </button>
                 ))}
                 <div className="dropdown-sep" />
@@ -280,13 +280,13 @@ export function AccountButton() {
           <summary className="btn small"><Icon name="account" size={16} />{t('Sign in')}</summary>
           <div className="dropdown account-dropdown">
             {authResult === 'unlinked' && (
-              <div className="dropdown-note" role="status">{t('Pocket ID is not linked. To keep your documents, sign in with Yandex and link Pocket ID in your profile.')}</div>
+              <div className="dropdown-note" role="status">{t('id.ya-erm.ru is not linked. To keep your documents, sign in with Yandex and link id.ya-erm.ru in your profile.')}</div>
             )}
             <button className="dropdown-item" disabled={busy} onClick={() => void signIn('yandex')}>{t('Sign in with Yandex')}</button>
             {authResult === 'unlinked' ? (
-              <button className="dropdown-item" disabled={busy} onClick={() => void signIn('pocket-id', 'create')}>{t('Create a new account with Pocket ID')}</button>
+              <button className="dropdown-item" disabled={busy} onClick={() => void signIn('pocket-id', 'create')}>{t('Create an account with id.ya-erm.ru')}</button>
             ) : (
-              <button className="dropdown-item" disabled={busy} onClick={() => void signIn('pocket-id')}>{t('Sign in with Pocket ID')}</button>
+              <button className="dropdown-item" disabled={busy} onClick={() => void signIn('pocket-id')}>{t('Sign in with id.ya-erm.ru')}</button>
             )}
           </div>
         </details>

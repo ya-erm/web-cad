@@ -241,17 +241,17 @@ const RU: Record<string, string> = {
 
   'Sign in with Yandex': 'Войти через Яндекс',
   'Sign in': 'Войти',
-  'Sign in with Pocket ID': 'Войти через Pocket ID',
+  'Sign in with id.ya-erm.ru': 'Войти через id.ya-erm.ru',
   'Sign-in methods': 'Способы входа',
   'Yandex ID': 'Яндекс ID',
   'Link Yandex ID': 'Привязать Яндекс ID',
-  'Link Pocket ID': 'Привязать Pocket ID',
+  'Link id.ya-erm.ru': 'Привязать id.ya-erm.ru',
   'Sign-in expired. Try again.': 'Время входа истекло. Попробуйте ещё раз.',
   'Could not sign in. Try again.': 'Не удалось войти. Попробуйте ещё раз.',
   'This sign-in method is already linked to an account.': 'Этот способ входа уже привязан к аккаунту.',
-  'Pocket ID is not linked. To keep your documents, sign in with Yandex and link Pocket ID in your profile.':
-    'Pocket ID ещё не привязан. Чтобы сохранить доступ к документам, войдите через Яндекс и привяжите Pocket ID в профиле.',
-  'Create a new account with Pocket ID': 'Создать новый аккаунт с Pocket ID',
+  'id.ya-erm.ru is not linked. To keep your documents, sign in with Yandex and link id.ya-erm.ru in your profile.':
+    'Аккаунт id.ya-erm.ru ещё не привязан. Чтобы сохранить доступ к документам, войдите через Яндекс и привяжите id.ya-erm.ru в профиле.',
+  'Create an account with id.ya-erm.ru': 'Создать аккаунт через id.ya-erm.ru',
   'Sign out': 'Выйти',
   'Checking account…': 'Проверка аккаунта…',
   'Retry sign-in': 'Повторить подключение',
