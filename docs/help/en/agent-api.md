@@ -4,6 +4,8 @@ The Agent API lets you create and modify WebCAD models programmatically, with de
 
 ## Features {#features}
 
+- To delete a document tab, pass `[{"op":"deleteTab","name":"Part Studio 1"}]` to `run`. For duplicate names, use `id` instead of `name`. See `(await webcad.state()).tabs` for tabs and their dependencies. The last tab and tabs referenced by others cannot be deleted. Deleting the active tab opens the first remaining tab. Ctrl+Z restores the deleted tab.
+
 - [Transform](transform) supports translation and rotation (`mode: "free"`), planar face alignment (`mode: "align"` with optional `offset: [x, y]` along the stationary face) and copying (`copy: true`).
 
 - Operations: variables, sketches from shapes (rectangles, circles, lines, arcs, slots, polygons, points), extrude, revolve, fillets, chamfers, shells, holes (including [ISO standard](hole#standard) tapped ones), patterns (along a [curve](curve-pattern) too), mirror, [ribs](rib), [face edits](move-face), Boolean operations, planes, mate connectors, section view, and any other features with "raw" parameters.

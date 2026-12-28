@@ -24,6 +24,8 @@ Ctrl+Z undoes a group of modeling operations. In an open sketch you can change d
 
 Deletion, document creation, version and library actions and direct editor calls require confirmation. Check the command list. File, version and cloud actions run in order and some cannot be undone with Ctrl+Z.
 
+You can ask to delete a Part Studio, assembly or drawing tab. The assistant shows the tab name and asks for confirmation before deleting it. The last tab and tabs used by other tabs cannot be deleted.
+
 ## Preview and revisions
 
 New and modified parts keep their colors in the thumbnail. Unchanged parts appear light gray. Under **Operations** or **Parts**, hover over a row or focus it with Tab. A corresponding body in the preview lights up in orange. A red silhouette shows the previous position of a removed part. Pause over the row to see its parameters.

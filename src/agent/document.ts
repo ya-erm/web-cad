@@ -9,10 +9,11 @@ import { AgentError, runOps, type AgentKernel } from './runner';
 import { isAssemblyOp, runAssemblyOps } from './assembly';
 import { isDrawingOp, runDrawingOps, type DrawingHost } from './drawing';
 import type { AgentOp, AssemblyOp, DrawingOp, RunReport } from './types';
+import { removeTab, type DeleteTabOp } from './tabs';
 
 /** Open the Part Studio with this name, or create it. */
 export type StudioOp = { op: 'studio'; name?: string };
-export type DocumentOp = AgentOp | AssemblyOp | DrawingOp | StudioOp;
+export type DocumentOp = AgentOp | AssemblyOp | DrawingOp | StudioOp | DeleteTabOp;
 
 export interface DocumentHost extends DrawingHost {
   /** The kernel the Part Studio ops build with. */
@@ -20,7 +21,7 @@ export interface DocumentHost extends DrawingHost {
 }
 
 type Kind = 'part' | 'assembly' | 'drawing' | 'tab';
-const kindOf = (op: DocumentOp): Kind => (op.op === 'studio' ? 'tab' : isAssemblyOp(op) ? 'assembly' : isDrawingOp(op) ? 'drawing' : 'part');
+const kindOf = (op: DocumentOp): Kind => (op.op === 'studio' || op.op === 'deleteTab' ? 'tab' : isAssemblyOp(op) ? 'assembly' : isDrawingOp(op) ? 'drawing' : 'part');
 
 /** Whether a list of ops needs the document-level runner (it switches tabs or works on assemblies). */
 export const needsDocument = (ops: DocumentOp[]) => ops.some((op) => kindOf(op) !== 'part');
@@ -32,15 +33,25 @@ export async function runDocumentOps(doc: CadDocument, ops: DocumentOp[], host: 
   const fail = (at: number, report: RunReport) => {
     // the inner runners count ops from 0 within their stretch
     const error = report.error?.replace(/^op #(\d+)/, (_, n) => `op #${Number(n) + at}`);
-    return { doc, report: { ...report, error, added: [], changed: [], removed: [], failed: [], applied: false } };
+    return { doc, report: { ...report, error, added: [], changed: [], removed: [], removedTabs:undefined, failed: [], applied: false } };
   };
   for (let i = 0; i < ops.length; ) {
     const kind = kindOf(ops[i]);
     let j = i + 1;
     while (j < ops.length && kind !== 'tab' && kindOf(ops[j]) === kind) j++;
     const stretch = ops.slice(i, j);
-    if (kind === 'tab') {
-      const op = ops[i] as StudioOp;
+    const step = ops[i];
+    if (step.op === 'deleteTab') {
+      try {
+        const { doc:next, target } = removeTab(d,step);
+        d = next;
+        out.removed.push(target.name);
+        (out.removedTabs ??= []).push({ id:target.id, name:target.name, type:target.type });
+      } catch (e) {
+        return fail(i,{ ...out, ok:false, error:'op #0 (deleteTab): ' + (e instanceof Error ? e.message : String(e)) });
+      }
+    } else if (step.op === 'studio') {
+      const op = step;
       const found = d.tabs.find((t) => t.type === 'partStudio' && (!op.name || t.name === op.name));
       if (found) d = { ...d, activeTab: found.id };
       else {

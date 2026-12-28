@@ -34,6 +34,7 @@ export function addReport(out: RunReport, r: RunReport, at: number) {
   out.added.push(...r.added);
   out.changed.push(...r.changed);
   out.removed.push(...r.removed);
+  if (r.removedTabs) (out.removedTabs ??= []).push(...r.removedTabs);
   out.failed.push(...r.failed);
   if (r.model) out.model = r.model;
   if (r.assembly) out.assembly = r.assembly;

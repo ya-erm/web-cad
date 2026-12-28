@@ -7,6 +7,7 @@ import { useFocus } from './focus';
 import { pipePlan, ports } from './pipes';
 import { LENGTH_FACTOR } from '../core/expr';
 import { getLang } from '../i18n';
+import { documentTabs } from '../agent/tabs';
 
 export interface Focus {
   refs: SelRef[];
@@ -39,7 +40,7 @@ export async function contextOf(doc: CadDocument, ed: EditorState, focus: Focus)
   const common = {
     interfaceLanguage: getLang(),
     document: doc.name, workspace: doc.workspace?.name, units: doc.units, active: tab.name, type: tab.type,
-    tabs: doc.tabs.map(({ id, name, type }) => ({ id, name, type })),
+    tabs: documentTabs(doc),
     selection: { ...focus, refs }, measurements, geometryUnits: 'mm',
     parts: build?.parts.slice(0, 100).map(p => ({
       id: p.id, name: p.name, bbox: p.bbox, ports: tab.type === 'partStudio' ? ports(p).slice(0, 8) : undefined,

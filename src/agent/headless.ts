@@ -23,6 +23,7 @@ import { AgentError, derivedVariant, findDerivedSource, runOps, summarize, query
 import { animateMate, studioSources, summarizeAssembly } from './assembly';
 import { configuredFeatures } from '../core/config';
 import { runDocumentOps, type DocumentHost } from './document';
+import { documentTabs } from './tabs';
 import type { AnimateQuery, AnimateResult, AssemblySummary, DrawingSummary, Edges, Faces, ModelSummary, Parts, RunReport, VersionsSummary } from './types';
 
 let ocReady: Promise<void> | null = null;
@@ -108,7 +109,7 @@ export interface HeadlessSession {
   doc: CadDocument;
   run(ops: AnyOp[]): Promise<RunReport>;
   /** The active Part Studio's model, the active assembly, or the active drawing. */
-  state(): Promise<ModelSummary | { assembly: AssemblySummary } | { drawing: DrawingSummary }>;
+  state(): Promise<(ModelSummary | { assembly: AssemblySummary } | { drawing: DrawingSummary }) & { tabs:ReturnType<typeof documentTabs> }>;
   query(q: { faces?: Faces; edges?: Edges; parts?: Parts }): Promise<unknown>;
   /** The measure panel's values of the matched selections (document units, degrees). */
   measure(q: { faces?: Faces; edges?: Edges; parts?: Parts }): Promise<Record<string, number>>;
@@ -237,12 +238,13 @@ export async function openHeadless(doc: CadDocument, wasmPath: string): Promise<
       return out;
     },
     async state() {
+      const tabs = documentTabs(session.doc);
       const dw = drawingOf(session.doc);
-      if (dw) return { drawing: await summarizeDrawing(session.doc, dw, host.drawingSource(session.doc)) };
+      if (dw) return { tabs, drawing: await summarizeDrawing(session.doc, dw, host.drawingSource(session.doc)) };
       const a = assemblyOf(session.doc);
-      if (!a) return summarize(studioOf(session.doc), session.doc.units, kernelOf(session.doc, studioOf(session.doc)));
+      if (!a) return { tabs, ...await summarize(studioOf(session.doc), session.doc.units, kernelOf(session.doc, studioOf(session.doc))) };
       const src = await assemblySources(a);
-      return { assembly: summarizeAssembly(session.doc, a, src, applySolve(structuredClone(a) as AssemblyTab, src)) };
+      return { tabs, assembly: summarizeAssembly(session.doc, a, src, applySolve(structuredClone(a) as AssemblyTab, src)) };
     },
     query: (q) => queryModel(studioOf(session.doc), session.doc.units, kernelOf(session.doc, studioOf(session.doc)), q),
     measure: (q) => measureModel(studioOf(session.doc), session.doc.units, kernelOf(session.doc, studioOf(session.doc)), q),

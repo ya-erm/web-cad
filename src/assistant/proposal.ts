@@ -112,7 +112,12 @@ export async function prepare(doc: CadDocument, editing: Editing | null, input: 
       } catch { /* WebGL can be unavailable for a second context. */ }
     }
   }
+  const deleted = report.removedTabs?.values();
   for (const step of steps) {
+    if (step.op === 'deleteTab') {
+      preview.operations.push(commandEntry({ ...step,...deleted?.next().value }));
+      continue;
+    }
     if (step.op === 'create' || step.op === 'studio' || isAssemblyOp(step) || isDrawingOp(step) ||
         ['configure','configuration','hide','part'].includes(step.op)) {
       const entry = commandEntry(step);

@@ -168,6 +168,10 @@ export function studioChanges(before: PartStudioTab | undefined, after: PartStud
 
 type Step = Record<string,unknown> & { op:string };
 export function commandEntry(step: Step): Entry {
+  if (step.op === 'deleteTab') {
+    const icon = step.type === 'partStudio' || step.type === 'assembly' || step.type === 'drawing' ? step.type : 'trash';
+    return { icon, name:tr('Удалить вкладку','Delete tab') + ' · ' + String(step.name ?? step.id ?? ''), change:'removed' };
+  }
   const method = step.op === 'api' ? String(step.method) : step.op;
   const labels: Record<string,[IconName,string,string]> = {
     create:['document','Создать документ','Create document'], open:['document','Открыть документ','Open document'],

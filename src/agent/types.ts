@@ -712,6 +712,8 @@ export interface RunReport {
   added: string[];
   changed: string[];
   removed: string[];
+  /** Successfully resolved tab removals in operation order. */
+  removedTabs?: { id:string; name:string; type:'partStudio' | 'assembly' | 'drawing' }[];
   /** Features that the geometry kernel could not build. */
   failed: { feature: string; error: string }[];
   /** Whether the result was written to the document. */

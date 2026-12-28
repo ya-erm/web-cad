@@ -33,6 +33,7 @@ import { useExplode } from '../assembly/explode';
 import { requestRebuild, studioPartMeta } from '../store/rebuild';
 import { configuredFeatures } from '../core/config';
 import { needsDocument, runDocumentOps, type DocumentHost, type DocumentOp } from './document';
+import { documentTabs } from './tabs';
 import type { AgentOp, AnimateQuery, AssemblySummary, DrawingSummary, Edges, Faces, ModelSummary, Parts, RunReport, VersionOp, VersionsSummary } from './types';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -225,12 +226,13 @@ Methods:
   cloudCreateFolder(name,parentId?) create a cloud folder
   documents()                       list documents in this browser
   open(idOrName) / create(name)     open or create a document (shows it in the app)
-  state()                           features (status), variables, parts (bbox, volume), sketch frames — or, on an
+  state()                           tabs (id, name, type, active, usedBy), features, variables, parts, sketch frames — or, on an
                                     assembly tab, its instances (placement, box) and mates (ok or not); on a drawing
                                     tab, its views (places, sizes), dimensions (values), notes, bill of materials
   run(ops, {atomic?})               apply operations as ONE undo step; atomic (default) = nothing changes if a feature fails;
                                     assemblies: {"op":"assembly"}, insert, place, mate, group, relation… ({"op":"studio"} back);
                                     drawings: {"op":"drawing","of":"Part Studio 1"}, view, section, detail, dimension, note, bom;
+                                    delete an unused tab by exact name or id: {"op":"deleteTab","name":"Part Studio 1"};
                                     versions (applied at once, in order): version, branch, workspace, merge
   versions()                        the document's versions, its workspace (branch) and the others
   query({faces|edges|parts})        list matching faces / edges with geometry (to design queries)
@@ -287,19 +289,21 @@ export const webcadApi = {
     return { id, name };
   },
 
-  async state(): Promise<(ModelSummary | { assembly: AssemblySummary } | { drawing: DrawingSummary }) & { document: { id: string; name: string }; tab: string }> {
+  async state(): Promise<(ModelSummary | { assembly: AssemblySummary } | { drawing: DrawingSummary }) & { document: { id: string; name: string }; tab: string; tabs:ReturnType<typeof documentTabs> }> {
     const doc = useDoc.getState().doc;
+    if (!doc) throw new AgentError('No document is open: call open(idOrName) or create(name) first');
+    const info = { document:{ id:doc.id, name:doc.name }, tabs:documentTabs(doc) };
     const dw = drawingOf(doc, true);
     // a drawing tab: its views (places, sizes), dimensions (values), notes, bill of materials
-    if (doc && dw) return { document: { id: doc.id, name: doc.name }, tab: dw.name, drawing: await summarizeDrawing(doc, dw, browserSourceOf(doc)) };
+    if (dw) return { ...info, tab:dw.name, drawing: await summarizeDrawing(doc, dw, browserSourceOf(doc)) };
     const asm = activeAssembly(doc);
-    if (doc && asm) {
+    if (asm) {
       // an assembly tab: its instances, mates and whether they hold
       const src = addSubassemblies(doc.tabs, asm, await studioSources(doc, browserHost));
-      return { document: { id: doc.id, name: doc.name }, tab: asm.name, assembly: summarizeAssembly(doc, asm, src, applySolve(structuredClone(asm), src)) };
+      return { ...info, tab:asm.name, assembly: summarizeAssembly(doc, asm, src, applySolve(structuredClone(asm), src)) };
     }
     const { doc: d, studio } = current();
-    return { document: { id: d.id, name: d.name }, tab: studio.name, ...(await summarize(studio, d.units, agentKernel(studio, d))) };
+    return { ...info, tab:studio.name, ...(await summarize(studio, d.units, agentKernel(studio, d))) };
   },
 
   async run(ops: AnyOp[], opts: { atomic?: boolean } = {}): Promise<RunReport> {
