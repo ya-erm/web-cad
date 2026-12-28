@@ -14,7 +14,6 @@ interface Page {
   messages: Message[];
   more: boolean;
 }
-const blank = (): Page => ({ dialogs: [], thread: crypto.randomUUID(), messages: [], more: false });
 
 // The old browser key is local. On download a conflict can give a cloud document a new local ID.
 export async function migrateHistory(user: string, key: string, scope: Scope, signal: AbortSignal) {
@@ -49,15 +48,16 @@ export async function migrateHistory(user: string, key: string, scope: Scope, si
 }
 
 export function useHistory(user: string, localId: string, workspace: string | undefined, busy: boolean,
-  initialThread?: string, listOnly = false) {
-  const [page, setPage] = useState(blank);
+  initialThread: string | undefined) {
+  const listOnly = initialThread === undefined;
+  const [page, setPage] = useState<Page>({ dialogs: [], thread: initialThread ?? '', messages: [], more: false });
   const [scope, setScope] = useState<Scope>();
   const [loading, setLoading] = useState(true);
   const [warning, warn] = useState('');
   const active = useRef<AbortController | null>(null);
   const storage = 'webcad.ai.' + JSON.stringify([user, localId, workspace]);
 
-  const load = useCallback(async (thread?: string, before?: number, remove?: string) => {
+  const load = useCallback(async (thread = initialThread, before?: number, remove?: string) => {
     active.current?.abort();
     const controller = active.current = new AbortController();
     const { signal } = controller;
@@ -69,10 +69,11 @@ export function useHistory(user: string, localId: string, workspace: string | un
       const data: Page = await historyRequest(user, { ...target, thread, before, action: listOnly ? 'list' : 'read' }, signal);
       signal.throwIfAborted();
       if (!Array.isArray(data.dialogs) || !Array.isArray(data.messages)) throw Error('History unavailable');
+      if (!listOnly && data.thread !== thread) throw Error('Chat unavailable');
       setScope(target);
       warn('');
       setPage(last => ({
-        ...data, thread: data.thread ?? crypto.randomUUID(), job:before ? last.job : data.job,
+        ...data, thread: data.thread ?? '', job:before ? last.job : data.job,
         messages: before && data.thread === last.thread ? [...data.messages, ...last.messages] : data.messages,
       }));
       return true;
@@ -82,7 +83,7 @@ export function useHistory(user: string, localId: string, workspace: string | un
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [localId, user, workspace, storage, listOnly]);
+  }, [localId, user, workspace, storage, listOnly, initialThread]);
   useEffect(() => {
     // All state updates in load follow async storage or network I/O.
     // oxlint-disable-next-line react/set-state-in-effect
@@ -95,8 +96,8 @@ export function useHistory(user: string, localId: string, workspace: string | un
   }
   useEffect(() => {
     const onFocus = () => {
-      if (!busy && !loading && page.messages.length <= 60 && (page.messages.length || warning))
-        void refresh(scope ? page.thread : undefined);
+      if (!busy && !loading && page.messages.length <= 60 && (listOnly || page.messages.length || warning))
+        void refresh();
     };
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onFocus);

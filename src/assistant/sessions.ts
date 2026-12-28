@@ -1,7 +1,6 @@
 export interface Session {
   key: string;
-  initial?: string;
-  thread?: string;
+  thread: string;
   title?: string;
   status?: string;
   draft?: boolean;
@@ -10,9 +9,14 @@ export interface Session {
   unread?: boolean;
 }
 
-export const session = (initial?: string): Session => ({ key: crypto.randomUUID(), initial, thread:initial });
-
 export const keep = (s: Session) => s.status || s.pending || s.draft || s.unread;
+
+// A new chat has an explicit ID even before its first read. Reuse only live
+// sessions so that reopening a finished chat fetches its latest history.
+export function openSession(all: Session[], thread: string = crypto.randomUUID()): Session[] {
+  const target = all.find(s => s.thread === thread && keep(s)) ?? {key:crypto.randomUUID(), thread};
+  return [target, ...all.filter(s => s.thread !== thread && keep(s))];
+}
 
 // A finished request belongs to its original chat even if the panel has been
 // hidden or another session is now in the foreground. Opening it acknowledges it.

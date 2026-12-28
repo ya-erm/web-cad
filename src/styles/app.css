@@ -1162,6 +1162,8 @@ textarea {
   left: 0;
   right: auto;
 }
+.app-settings { max-height:calc(100dvh - 54px - env(safe-area-inset-top, 0px)); overflow-y:auto }
+.app-settings a.dropdown-item { color:inherit; text-decoration:none }
 .dropdown-item {
   display: flex;
   align-items: center;

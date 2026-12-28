@@ -1,15 +1,32 @@
-.ai-spinner {
-  display:inline-block; width:16px; height:16px; border-radius:50%; box-sizing:border-box;
-  border:2px solid currentColor; border-right-color:transparent; animation:ai-turn .8s linear infinite;
+.ai-stars { flex:none }
+.ai-status { display:flex; align-items:baseline; gap:5px; padding:4px 0 }
+.ai-status span { display:inline-flex; gap:3px; color:var(--accent) }
+.ai-status i { width:4px; height:4px; border-radius:50%; background:currentColor }
+@keyframes ai-twinkle {
+  0%,100% { opacity:1; transform:scale(1) }
+  50% { opacity:.48; transform:scale(.78) }
 }
-@keyframes ai-turn { to { transform:rotate(360deg) } }
-@media (prefers-reduced-motion:reduce) { .ai-spinner { animation:none } }
+@keyframes ai-pulse {
+  0%,60%,100% { opacity:.38; transform:translateY(0) }
+  30% { opacity:1; transform:translateY(-4px) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ai-stars.working path { transform-box:fill-box; transform-origin:center; animation:ai-twinkle 1.8s ease-in-out infinite }
+  .ai-stars.working path + path { animation-delay:-.9s }
+  .ai-status i { animation:ai-pulse 1.2s ease-in-out infinite }
+  .ai-status i:nth-child(2) { animation-delay:.15s }
+  .ai-status i:nth-child(3) { animation-delay:.3s }
+}
 .ai-unread {
   display:inline-block; min-width:16px; padding:0 4px; border-radius:10px;
   background:#138453; color:white; font:600 11px/16px system-ui; text-align:center;
 }
-.ai-chats { position:relative }
-.ai-chats .ai-unread { position:absolute; top:-4px; right:-5px; box-shadow:0 0 0 1px white }
+.ai-back { display:inline-flex; align-items:center; gap:3px; border:none; border-radius:5px;
+  background:transparent; color:var(--accent); padding:6px 6px 6px 2px; font:inherit; cursor:pointer }
+.ai-back:hover { background:var(--accent-soft) }
+.ai-back + strong { border-left:1px solid var(--border); padding-left:10px; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.ai-history .ai-new { width:100%; justify-content:center; margin-bottom:12px }
 .ai[hidden] { display:none }
 .ai {
   display:flex;
@@ -25,7 +42,7 @@
   user-select:text;
 }
 .ai > .panel-resizer { left:-4px; right:auto }
-.ai header, .ai-tools, .ai-context, .ai fieldset, .ai-history > div { display:flex; align-items:center; gap:6px }
+.ai header, .ai-tools, .ai-context, .ai fieldset, .ai-dialog { display:flex; align-items:center; gap:6px }
 .ai header { border-bottom:1px solid var(--border); padding:6px 10px }
 .ai header strong { flex:1; font-size:14px; padding-left:4px }
 .ai h3 { margin:5px 0 8px; font-size:15px }
@@ -37,13 +54,13 @@
 .ai-system, .ai [role=status] { color:var(--text-2); font-size:12px }
 .ai [role=alert] { color:var(--danger) }
 .ai-welcome { margin:12px 0 }
-.ai-welcome button, .ai-history > div > button:first-child {
+.ai-welcome button, .ai-dialog > button:first-child {
   background:var(--panel); color:var(--text); padding:9px 12px; border:1px solid var(--border);
   text-align:left; border-radius:6px; margin:4px 0; width:100%; cursor:pointer;
 }
-.ai-welcome button:hover, .ai-history > div > button:first-child:hover { background:var(--hover); border-color:var(--border-strong) }
-.ai-history > div { align-items:stretch; padding:4px 0 }
-.ai-history > div > button:first-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; min-height:38px }
+.ai-welcome button:hover, .ai-dialog > button:first-child:hover { background:var(--hover); border-color:var(--border-strong) }
+.ai-dialog { align-items:stretch; padding:4px 0 }
+.ai-dialog > button:first-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; min-height:38px }
 .ai-history .danger {
   flex:0 0 38px; height:auto; border-radius:6px; color:var(--danger);
   border-color:color-mix(in srgb, var(--danger) 28%, white);
@@ -198,7 +215,6 @@
   .ai-admin fieldset select { flex-basis:100% }
   .ai-admin fieldset label { margin-right:auto }
 }
-.ai header a { color:inherit }
 @media (max-width: 850px) {
   .ai { position:absolute; right:0; top:0; bottom:0; z-index:25; max-width:100%; box-shadow:-4px 0 16px #22385018 }
 }

@@ -2,7 +2,9 @@
 // browser), installing the app. The editor's Settings menu shows them under the document's units; the documents page
 // has them alone.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { access } from '../assistant/client';
+import { tr } from '../assistant/locale';
 import { setRotationMode, setTouchNavigation, useEditor } from '../store/editorStore';
 import { getLang, setLang, t } from '../i18n';
 import { openHelp } from '../help/context';
@@ -12,7 +14,7 @@ import { isIPad } from './inputDevice';
 import { useCloudSync } from '../cloud/syncState';
 
 /** Rotation, Language and App items of a settings dropdown. */
-export function AppSettingsItems() {
+export function AppSettingsItems({admin}: {admin:boolean}) {
   const rotationMode = useEditor((s) => s.rotationMode);
   const touchNavigation = useEditor((s) => s.touchNavigation);
   const install = useInstallState();
@@ -75,6 +77,10 @@ export function AppSettingsItems() {
       ))}
       <div className="dropdown-sep" />
       <div className="dropdown-label">{t('App')}</div>
+      {admin && <a className="dropdown-item" href="#/assistant-admin" target="_blank" rel="noopener">
+        <span className="menu-icon"><Icon name="openInNewTab" size={14}/></span>
+        {tr('Управление ИИ-Ассистентом','Manage AI Assistant')}
+      </a>}
       {install === 'installed' ? (
         <div className="dropdown-item disabled">
           <span className="menu-icon">✓</span>
@@ -124,14 +130,24 @@ export function LangSwitch() {
 /** The Settings button of the documents page. */
 export function AppSettingsButton() {
   const [open, setOpen] = useState(false);
+  const user = useCloudSync(s=>s.accountId);
+  const [admin, setAdmin] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || !user) return;
+    const controller = new AbortController();
+    access(user,controller.signal).then(result=>{
+      if (!controller.signal.aborted) setAdmin(result.admin ? user : null);
+    }).catch(()=>{ if (!controller.signal.aborted) setAdmin(null); });
+    return ()=>controller.abort();
+  },[user,open]);
   return (
     <div className="menu-wrap">
       <button className={'btn small' + (open ? ' active' : '')} onClick={() => setOpen(!open)}>
         <Icon name="gear" size={14} /> {t('Settings')}
       </button>
       {open && (
-        <div className="dropdown" onMouseLeave={() => setOpen(false)}>
-          <AppSettingsItems />
+        <div className="dropdown app-settings" onMouseLeave={() => setOpen(false)}>
+          <AppSettingsItems admin={!!user && admin===user} />
         </div>
       )}
     </div>

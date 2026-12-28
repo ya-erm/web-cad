@@ -64,7 +64,7 @@ function FolderState({ docId }: { docId: string }) {
   );
 }
 
-function TopBar({ onBack, assistant }: { onBack: () => void; assistant: ReactNode }) {
+function TopBar({ onBack, assistant, admin }: { onBack: () => void; assistant: ReactNode; admin: boolean }) {
   const loading = useEditor((s) => !s.build && s.building);
   const doc = useDoc((s) => s.doc)!;
   const saving = useDoc((s) => s.saving);
@@ -125,7 +125,7 @@ function TopBar({ onBack, assistant }: { onBack: () => void; assistant: ReactNod
           <Icon name="gear" size={14} /> {t('Settings')}
         </button>
         {menu === 'doc' && (
-          <div className="dropdown" onMouseLeave={() => setMenu(null)}>
+          <div className="dropdown app-settings" onMouseLeave={() => setMenu(null)}>
             <div className="dropdown-label">{t('Units')}</div>
             {(['mm', 'cm', 'm', 'in', 'ft'] as LengthUnit[]).map((u) => (
               <div
@@ -142,7 +142,7 @@ function TopBar({ onBack, assistant }: { onBack: () => void; assistant: ReactNod
               </div>
             ))}
             <div className="dropdown-sep" />
-            <AppSettingsItems />
+            <AppSettingsItems admin={admin} />
           </div>
         )}
       </div>
@@ -593,13 +593,13 @@ function closePanels() {
 export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpen: (id: string, activeTab: string) => void }) {
   const user = useCloudSync(s => s.accountId);
   const [ai, setAi] = useState<(Access & { user: string }) | null>(null);
-  const [chatOwner, setChatOwner] = useState<string | null>(null);
+  const [panel, setPanel] = useState<{user:string; selected?:string} | null>(null);
   const [activity, setActivity] = useState({ working:false, unread:0, retain:false });
   const { working, unread } = activity;
   const assistantLabel = [t('AI Assistant'), working && tr('Работает','Working'),
     unread && tr('Новые ответы','New replies') + ' · ' + unread].filter(Boolean).join(' · ');
-  const chat = !!user && chatOwner === user;
-  const setChat = (open: boolean) => setChatOwner(open ? user : null);
+  const chat = !!user && panel?.user === user;
+  const setChat = (open: boolean) => setPanel(open && user ? {user} : null);
   useEffect(() => {
     if (!user) return;
     let current: AbortController | undefined;
@@ -618,7 +618,7 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
     return () => {
       current?.abort();
       setAi(null);
-      setChatOwner(null);
+      setPanel(null);
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
     };
@@ -681,13 +681,13 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   };
   return (
     <div className={'editor' + (tab.type === 'drawing' ? ' editor-drawing' : '') + (readOnly ? ' editor-viewing' : '')}>
-      <TopBar onBack={back} assistant={enabled && (
+      <TopBar onBack={back} admin={!!enabled?.admin} assistant={enabled && (
         <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} aria-label={assistantLabel}
           aria-pressed={chat} onClick={() => setChat(!chat)}>
-          {working ? <i className="ai-spinner" aria-hidden="true"/> :
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path d="m8 3 2.1 5.9L16 11l-5.9 2.1L8 19l-2.1-5.9L0 11l5.9-2.1zM16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
-          </svg>}<span>{t('AI Assistant')}</span>
+          <svg className={working ? 'ai-stars working' : 'ai-stars'} width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="m8 3 2.1 5.9L16 11l-5.9 2.1L8 19l-2.1-5.9L0 11l5.9-2.1z"/>
+            <path d="M16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+          </svg><span>{t('AI Assistant')}</span>
           {unread > 0 && <b className="ai-unread" aria-hidden="true">{unread}</b>}
         </button>
       )} />
@@ -773,6 +773,7 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
         )}
         {enabled && (chat || activity.retain) && <ErrorBoundary scope="panel" name="Assistant" onReset={() => setChat(false)}>
           <Assistant key={JSON.stringify([user, doc.id, doc.workspace?.id])} user={enabled.user}
+            selected={panel?.selected} navigate={selected => setPanel({user:enabled.user,selected})}
             access={enabled} doc={doc} open={chat} onActivity={setActivity} close={() => setChat(false)} />
         </ErrorBoundary>}
       </div>

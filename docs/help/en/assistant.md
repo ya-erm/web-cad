@@ -2,6 +2,8 @@
 
 Sign in and open a document. **AI Assistant** appears in the top bar for accounts with access. An internet connection is required. Drag the left edge of the panel to resize it. Double-click the edge to restore the default width.
 
+Click **AI Assistant**. Choose a chat for the current document or click **New chat**.
+
 ## Asking about a model
 
 Select a face, edge, tree feature, sketch dimension, assembly instance or drawing object. Check the context above your message. Use **Pin** to keep a selection while picking more geometry. Click **@** to search for a feature by name or type. Choose it again to remove it from the context.
@@ -36,13 +38,13 @@ Type a change and click **Revise** or press Enter to request another proposal. T
 
 ## Document chats
 
-The plus starts a chat. The clock opens history. You can type a draft, switch chats or hide the panel during a request. History shows which chats are waiting for a response or your review. Closing history returns to the chat.
+Click **‹ Chats** at the top of a chat to return to the list. It shows which chats are waiting for a reply or your review. The cross closes the entire panel. Opening the panel always brings up the list. You can type a draft and switch chats during a request.
 
 Once the server accepts a task you can close the browser. The assistant continues checking the model and saves the answer and proposal in this chat. Click **Stop** to interrupt a running task. Unsent drafts stay in the open editor only.
 
 **Apply immediately** works when the panel is hidden. After closing the editor, return to the original model tab and review the proposal manually. If the model has changed, request a new proposal. After a connection interruption, click **Retry** to resume the same submission or decision.
 
-A spinner on the button means the assistant is working. The green count shows how many chats have unread replies. Open a chat to clear its indicator. If the reply arrived in another chat, look for **New reply** in history.
+While the assistant works, the stars on the button twinkle and three dots move next to the chat status. Both stay still if you prefer reduced motion. The green count shows how many chats have unread replies. Open a chat marked **New reply** to clear its indicator.
 
 Chats and previews are stored separately for each account, document and workspace. Pending proposals retain **Apply** and **Discard**. Archived previews show the result at the time of the proposal and cannot be applied again.
 
@@ -52,6 +54,6 @@ To continue on another device, sign in to the same account and open the same clo
 
 For geometry checks the server receives a snapshot of the entire document, including local models. The snapshot and attached image stay in private cloud storage during processing. Codex receives the message, up to ten recent messages, a model summary, selection, measurements, model query results and attached image. Avoid sending confidential data.
 
-The gear opens administration in a separate tab for the owner. It shows users, documents, times, task outcomes, errors and token usage. Chat contents stay private. Choose **Answers only** or **Answers and edits** and a daily request limit for a registered user, then click **Save**. Access is off by default. Requests count against the connected Codex plan. Queries and corrections may take multiple requests. Counters reset at midnight UTC.
+In the editor or the documents list, choose **Settings → Manage AI Assistant**. Only administrators see this option. The page opens in a new tab. It shows users, documents, times, task outcomes, errors and token usage. Chat contents stay private. Choose **Answers only** or **Answers and edits** and a daily request limit for a registered user, then click **Save**. Access is off by default. Requests count against the connected Codex plan. Queries and corrections may take multiple requests. Counters reset at midnight UTC.
 
 Under **Users and access**, open **Details** below a name to see chat and message counts, applied and discarded proposals, active days, average task duration and the five most recent documents with tasks. The summary covers the user's entire retained history. Chats from before server-side processing contribute messages and saved decisions. Task duration and per-task usage are unavailable for those chats.
