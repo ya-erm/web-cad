@@ -17,9 +17,13 @@ with (root / 'deployment.lock').open('a') as lock:
     if route in original:
         raise SystemExit('Already installed')
     marker = 'vm.ya-erm.ru {\n'
-    if not original.startswith(marker) or '/webcad-ai/' in original:
+    previous = route.replace('8MB', '160KB')
+    if original.count(previous) == 1:
+        new = original.replace(previous, route, 1)
+    elif not original.startswith(marker) or '/webcad-ai/' in original:
         raise SystemExit('Check existing route')
-    new = marker + route + '\n' + original[len(marker):]
+    else:
+        new = marker + route + '\n' + original[len(marker):]
     caddy('validate', new)
     backup = root / ('Caddyfile.before-webcad-' + str(time.time_ns()))
     backup.touch(mode=0o600, exist_ok=False)

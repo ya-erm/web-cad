@@ -1,0 +1,241 @@
+import { createHash } from 'node:crypto';
+
+export async function geometry(input, signal) {
+  const response = await fetch(process.env.GEOMETRY_URL || 'http://geometry:4181/', {
+    method:'POST', body:JSON.stringify(input), redirect:'error',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(90000)]),
+  });
+  if (!response.ok) throw Error('geometry_unavailable');
+  return response.json();
+}
+
+const active = ['queued','running','checking'];
+const scopeOf = (user,c) => JSON.stringify([user,c.document,c.workspace]);
+const idPattern = /^[0-9a-f-]{36}$/;
+const fail = status => { throw Object.assign(Error('job'),{status}); };
+const key = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const summary = 'id,owner,scope,thread,documentName,created,updated,status,iterations,calls,tokens,duration,error,mode';
+const publicJob = row => ({ id:row.id, status:row.status, error:row.error, ...JSON.parse(row.result || '{}') });
+
+export function jobs({history,save,role,charge,generate,render=geometry,legacyBusy}) {
+  const { db,transaction } = history;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT NOT NULL, owner TEXT NOT NULL, scope TEXT NOT NULL, thread TEXT NOT NULL,
+      documentName TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      status TEXT NOT NULL, mode TEXT NOT NULL, iterations INTEGER DEFAULT 0, calls INTEGER DEFAULT 0,
+      tokens INTEGER DEFAULT 0, duration INTEGER DEFAULT 0, error TEXT, fingerprint TEXT,
+      input TEXT, result TEXT, claim TEXT, PRIMARY KEY(owner,id)
+    );
+    CREATE INDEX IF NOT EXISTS job_scope ON jobs(scope,thread,status);
+    CREATE INDEX IF NOT EXISTS job_queue ON jobs(status,created);
+    CREATE TABLE IF NOT EXISTS daily_usage (
+      day TEXT NOT NULL, owner TEXT NOT NULL, requests INTEGER, tokens INTEGER, PRIMARY KEY(day,owner)
+    );
+    UPDATE jobs SET status='queued' WHERE status IN ('running','checking');
+  `);
+  const get = db.prepare('SELECT * FROM jobs WHERE owner=? AND id=?');
+  const byThread = db.prepare("SELECT * FROM jobs WHERE scope=? AND thread=? AND status IN ('queued','running','checking','pending','applying') ORDER BY created DESC LIMIT 1");
+  let running, stopped=false, timer;
+  const tick = () => {
+    if (running || stopped) return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>void work(),100);
+    timer.unref();
+  };
+  const allowed = (user,mode) => role(user)==='edit' || (role(user)==='ask' && mode==='ask');
+  const update = db.prepare('UPDATE jobs SET status=?,updated=?,error=?,input=NULL,result=? WHERE owner=? AND id=?');
+  function finish(job,status,error,result=null) {
+    update.run(status,Date.now(),error,result && JSON.stringify(result),job.owner,job.id);
+  }
+  function stop(job,reason) {
+    if (running?.owner===job.owner && running.id===job.id) running.controller.abort();
+    finish(job,'cancelled',reason);
+  }
+  async function work() {
+    if (running || stopped) return;
+    const job = db.prepare("SELECT * FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").get();
+    if (!job) return;
+    if (legacyBusy()) { timer=setTimeout(()=>void work(),1000);return; }
+    const {owner,id} = job;
+    const controller = new AbortController();
+    running={owner,id,controller};
+    const {signal}=controller;
+    const started=Date.now();
+    const input=JSON.parse(job.input);
+    const {conversation,doc,draft,refs,context,mode,message,image,digest} = input;
+    const dialog=history.open(owner,conversation);
+    const feedback=input.feedback || [];
+    const check=()=>{
+      signal.throwIfAborted();
+      if (!allowed(owner,mode)) throw Error('revoked');
+    };
+    const progress=async status=>{
+      check();
+      db.prepare('UPDATE jobs SET status=?,updated=?,iterations=?,calls=?,tokens=?,duration=?,input=? WHERE owner=? AND id=?')
+        .run(status,Date.now(),job.iterations,job.calls,job.tokens,job.duration+Date.now()-started,JSON.stringify(input),owner,id);
+      await save();
+      check();
+    };
+    try {
+      for (;;) {
+        check();
+        if (!input.generated) {
+          if (job.iterations>=4) throw Error('validation');
+          const usage=charge(owner);
+          if (!usage) throw Error('quota');
+          job.calls++;
+          await progress('running');
+          const output=await generate({context,mode,message,image,feedback,history:input.history,finalAttempt:job.iterations===3},
+            AbortSignal.any([signal,AbortSignal.timeout(180000)]),()=>{});
+          check();
+          usage.tokens+=output.tokens;
+          job.tokens+=output.tokens;
+          job.iterations++;
+          input.generated=output;
+          await progress('checking');
+        }
+        const {answer,ops}=input.generated;
+        const query=ops[0]?.op==='inspect';
+        const edits=mode==='edit' && ops.length>0 && !query;
+        let geometry;
+        if (edits || query) {
+          geometry=await render({doc,draft,refs,ops,language:context.interfaceLanguage},signal);
+          check();
+          if (geometry.error || query) {
+            if (job.iterations>=4) throw Error('validation');
+            feedback.push(geometry.feedback || JSON.stringify({failed:ops,error:geometry.error}).slice(0,16000));
+            input.feedback=feedback;
+            delete input.generated;
+            continue;
+          }
+          if (!geometry.preview) throw Error('geometry_unavailable');
+        }
+        const result={answer,ops:edits ? ops : [],digest,refs,tab:doc.activeTab,preview:geometry?.preview,review:geometry?.review};
+        transaction(()=>{
+          if (!dialog.append('assistant',answer,null,'reply-'+id)) throw Error('deleted');
+          finish(job,edits ? 'pending' : 'answered',null,result);
+        });
+        break;
+      }
+    } catch(e) {
+      if (!signal.aborted) {
+        const error=['validation','quota','revoked','geometry_unavailable'].includes(e.message) ? e.message : 'generation';
+        finish(job,'failed',error);
+        const ru=context.interfaceLanguage==='ru';
+        const note= error==='quota' ? (ru?'Исчерпан лимит запросов.':'Request limit reached.') :
+          (ru?'Не удалось завершить задание. Можно повторить запрос.':'Could not complete the task. You can retry.');
+        dialog.append('system',note,null,'error-'+id);
+      }
+    } finally {
+      if (!stopped) {
+        db.prepare('UPDATE jobs SET duration=? WHERE owner=? AND id=?').run(job.duration+Date.now()-started,owner,id);
+        await save();
+      }
+      running=undefined;
+      tick();
+    }
+  }
+  function submit(user,input) {
+    const {id,conversation:c,doc,message,context,digest,mode,label}=input;
+    if (!idPattern.test(id) || !c?.thread || !Array.isArray(doc?.tabs) || !doc.tabs.length || !context ||
+        (input.feedback!=null && !Array.isArray(input.feedback)) ||
+        typeof message!=='string'|| !message.trim() || message.length>6000 ||
+        !/^[a-f0-9]{64}$/.test(digest) || !['ask','edit'].includes(mode)) fail(400);
+    if (!allowed(user,mode)) fail(403);
+    const dialog=history.open(user,c);
+    const existing=get.get(user,id);
+    const fingerprint=key(input);
+    if (existing) {
+      if (existing.fingerprint!==fingerprint) fail(409);
+      return publicJob(existing);
+    }
+    const scope=scopeOf(user,c);
+    if (byThread.get(scope,c.thread)) fail(409);
+    const now=Date.now();
+    const payload={...input,generated:null,history:dialog.context(),feedback:input.feedback?.slice(0,1) ?? []};
+    transaction(()=>{
+      if (!dialog.append('user',message,label,id)) fail(409);
+      db.prepare('INSERT INTO jobs(id,owner,scope,thread,documentName,created,updated,status,mode,fingerprint,input) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+        .run(id,user,scope,c.thread,String(doc.name).slice(0,200),now,now,'queued',mode,fingerprint,JSON.stringify(payload));
+    });
+    return {id,status:'queued'};
+  }
+  async function handle(user,input) {
+    if (input.action==='submit') {
+      const receipt=submit(user,input);
+      await save();
+      tick();
+      return receipt;
+    }
+    const {id,conversation:c,action,claim}=input;
+    const row=get.get(user,id);
+    if (!row || !c || row.scope!==scopeOf(user,c) || row.thread!==c.thread) fail(404);
+    if (action==='status') return publicJob(row);
+    if (action==='cancel') {
+      if (active.includes(row.status)) { stop(row,'cancelled'); await save(); }
+      return publicJob(get.get(user,id));
+    }
+    if (action==='claim') {
+      if (role(user)!=='edit') fail(403);
+      if (!idPattern.test(claim) || input.digest!==JSON.parse(row.result || '{}').digest ||
+        !(row.status==='pending' || (row.status==='applying' && row.claim===claim))) fail(409);
+      db.prepare("UPDATE jobs SET status='applying',claim=?,updated=? WHERE owner=? AND id=?").run(claim,Date.now(),user,id);
+    } else if (action==='release') {
+      if (row.status!=='applying' || !claim || claim!==row.claim) fail(409);
+      db.prepare("UPDATE jobs SET status='pending',claim=NULL,updated=? WHERE owner=? AND id=?").run(Date.now(),user,id);
+    } else if (action==='resolve') {
+      const {decision,text,preview}=input;
+      if (!['discarded','applied','revised','failed'].includes(decision)) fail(400);
+      if (row.status===decision) return {status:decision};
+      if (row.status==='applying' ? !claim || row.claim!==claim : row.status!=='pending' || decision==='applied') fail(409);
+      if (decision==='applied' && role(user)!=='edit') fail(403);
+      if (preview?.status!==decision) fail(400);
+      const {preview:original}=JSON.parse(row.result);
+      history.open(user,c).history({action:'note',id:'decision-'+id,text,preview:{...original,status:decision,caption:preview.caption}});
+      db.prepare('UPDATE jobs SET status=?,updated=?,result=NULL,claim=NULL WHERE owner=? AND id=?').run(decision,Date.now(),user,id);
+    } else fail(400);
+    await save();
+    return {status:get.get(user,id).status};
+  }
+  tick();
+  return {
+    handle,
+    busy:()=>!!running,
+    close() { stopped=true;clearTimeout(timer);running?.controller.abort(); },
+    revoke(user) {
+      for (const row of db.prepare("SELECT owner,id FROM jobs WHERE owner=? AND status IN ('queued','running','checking')").all(user)) stop(row,'revoked');
+    },
+    history(user,input) {
+      const dialog=history.open(user,input);
+      const scope=scopeOf(user,input);
+      if (input.action==='delete') {
+        const job=byThread.get(scope,input.thread);
+        if (job && (active.includes(job.status) || job.status==='applying')) fail(409);
+        const result=dialog.history(input);
+        db.prepare('DELETE FROM jobs WHERE scope=? AND thread=?').run(scope,input.thread);
+        return result;
+      }
+      const page=dialog.history(input);
+      if (page.dialogs) {
+        const open=db.prepare("SELECT thread,status FROM jobs WHERE scope=? AND status IN ('queued','running','checking','pending','applying')").all(scope);
+        const map=new Map(open.map(j=>[j.thread,j.status]));
+        for (const d of page.dialogs) d.status=map.get(d.id);
+        if (page.thread && !input.before) {
+          const job=byThread.get(scope,page.thread);
+          if (job) page.job=publicJob(job);
+        }
+      }
+      return page;
+    },
+    metrics() {
+      const recent=db.prepare('SELECT '+summary+' FROM jobs ORDER BY created DESC LIMIT 200').all();
+      return {
+        recent:recent.map(({scope,...j})=>({...j,document:JSON.parse(scope)[1],workspace:JSON.parse(scope)[2]})),
+        totals:db.prepare("SELECT owner,COUNT(*) tasks,SUM(iterations) iterations,SUM(calls) calls,SUM(tokens) tokens,MAX(created) last FROM jobs GROUP BY owner").all(),
+        messages:db.prepare("SELECT json_extract(scope,'$[0]') owner,COUNT(*) messages,COUNT(DISTINCT scope) workspaces FROM messages WHERE who IN ('user','assistant') GROUP BY owner").all(),
+        days:db.prepare('SELECT * FROM daily_usage ORDER BY day DESC LIMIT 1000').all(),
+      };
+    },
+  };
+}

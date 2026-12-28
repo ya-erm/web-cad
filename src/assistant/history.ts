@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MAIN_WORKSPACE } from '../core/versions';
 import { loadDocumentSummary } from '../store/persistence';
-import { historyRequest } from './client';
+import { historyRequest, type Job } from './client';
 import { tr } from './locale';
 import type { SavedPreview } from './changes';
 
 export interface Message { seq?: number; who: 'user' | 'assistant' | 'system'; text: string; label?: string; preview?: SavedPreview }
 interface Scope { document: string; workspace: string }
 interface Page {
-  dialogs: { id: string; title: string }[];
+  dialogs: { id: string; title: string; status?:string }[];
+  job?: Job;
   thread: string;
   messages: Message[];
   more: boolean;
@@ -71,7 +72,7 @@ export function useHistory(user: string, localId: string, workspace: string | un
       setScope(target);
       warn('');
       setPage(last => ({
-        ...data, thread: data.thread ?? crypto.randomUUID(),
+        ...data, thread: data.thread ?? crypto.randomUUID(), job:before ? last.job : data.job,
         messages: before && data.thread === last.thread ? [...data.messages, ...last.messages] : data.messages,
       }));
       return true;
@@ -108,14 +109,9 @@ export function useHistory(user: string, localId: string, workspace: string | un
     setPage(p => ({ ...p, messages: [...p.messages, message] }));
   }
   const conversation = scope && { ...scope, thread: page.thread };
-  async function note(text: string, preview?: SavedPreview) {
-    add({ who: 'system', text, preview });
-    try {
-      await historyRequest(user, { ...conversation, action: 'note', id: crypto.randomUUID(), text, preview });
-    } catch { warn(tr('Статус правки не сохранён.', 'Edit status could not be saved.')); }
-  }
   return {
-    ...page, loading, warning, conversation, refresh, add, note,
+    ...page, loading, warning, conversation, refresh, add,
+    clearJob:()=>setPage(p=>({...p,job:undefined})),
     remove: (id: string) => refresh(undefined, undefined, id),
     older: () => refresh(page.thread, page.messages[0]?.seq),
   };

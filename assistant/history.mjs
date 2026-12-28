@@ -112,5 +112,5 @@ export function openHistory(file) {
       },
     };
   }
-  return { open, close: () => db.close() };
+  return { db, open, transaction, close: () => db.close() };
 }

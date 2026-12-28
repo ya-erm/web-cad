@@ -36,18 +36,20 @@ Type a change and click **Revise** or press Enter to request another proposal. T
 
 ## Document chats
 
-The plus in the header starts a chat. The clock opens history. You can type a draft, switch chats or open settings during a request. Requests from different chats in this panel run in order. History shows which chats are waiting for a response or your review. Closing history or settings returns to the chat.
+The plus starts a chat. The clock opens history. You can type a draft, switch chats or hide the panel during a request. History shows which chats are waiting for a response or your review. Closing history returns to the chat.
 
-The X in the chat and the **AI Assistant** button hide the panel. Requests continue and drafts and pending proposals are kept while the same document and workspace stay open in this browser tab. Automatic edits continue in the background if enabled. Reloading the page or switching documents or workspaces interrupts the session.
+Once the server accepts a task you can close the browser. The assistant continues checking the model and saves the answer and proposal in this chat. Click **Stop** to interrupt a running task. Unsent drafts stay in the open editor only.
+
+**Apply immediately** works when the panel is hidden. After closing the editor, return to the original model tab and review the proposal manually. If the model has changed, request a new proposal. After a connection interruption, click **Retry** to resume the same submission or decision.
 
 A spinner on the button means the assistant is working. The green count shows how many chats have unread replies. Open a chat to clear its indicator. If the reply arrived in another chat, look for **New reply** in history.
 
-The server stores chat text and previews of applied, discarded and superseded proposals separately for each account, document and workspace. Archived previews show the proposed result at that time and cannot be applied again. User attachments are excluded.
+Chats and previews are stored separately for each account, document and workspace. Pending proposals retain **Apply** and **Discard**. Archived previews show the result at the time of the proposal and cannot be applied again.
 
 To continue on another device, sign in to the same account and open the same cloud document and workspace. To migrate older conversations, open the assistant in the original browser first. The trash button removes a chat and its previews on all devices.
 
 ## Data and access
 
-Sending a request shares the message, up to ten recent messages, document summary including tab names, active tab parameters, selection, measurements, model query results and attached image with the assistant server and Codex. This applies to local documents too. Avoid sending confidential data. Large models may be summarized partially.
+For geometry checks the server receives a snapshot of the entire document, including local models. The snapshot and attached image stay in private cloud storage during processing. Codex receives the message, up to ten recent messages, a model summary, selection, measurements, model query results and attached image. Avoid sending confidential data.
 
-The owner can use the gear in the chat header to **Manage access**. Choose **Answers only** or **Answers and edits** and a daily request limit for a registered user, then click **Save**. Access is off by default. Requests count against the connected Codex plan. Queries and corrections may take multiple requests. Counters reset at midnight UTC.
+The gear opens administration in a separate tab for the owner. It shows users, documents, times, task outcomes, errors and token usage. Chat contents stay private. Choose **Answers only** or **Answers and edits** and a daily request limit for a registered user, then click **Save**. Access is off by default. Requests count against the connected Codex plan. Queries and corrections may take multiple requests. Counters reset at midnight UTC.

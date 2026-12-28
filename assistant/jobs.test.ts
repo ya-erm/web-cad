@@ -1,0 +1,152 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { it, expect, vi } from 'vitest';
+import { assistantServer } from './server.mjs';
+import { checkpoint } from './cloud.mjs';
+import { jobs } from './jobs.mjs';
+import { openHistory } from './history.mjs';
+
+function storage() {
+  const records=new Map<string,{bytes:Buffer;etag:string}>();
+  return {
+    async get(k:string) {
+      const result=records.get(k);
+      if (!result) throw Error('missing');
+      return result;
+    },
+    async put(k:string,bytes:Buffer,etag?:string) {
+      if (records.get(k)?.etag!==etag) throw Error('conflict');
+      const revision=randomUUID();
+      records.set(k,{bytes,etag:revision});
+      return revision;
+    },
+    async remove(k:string) {records.delete(k);},
+  };
+}
+
+it('resumes checking after loss of the worker without running a completed model call again',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-restart-'));
+  const owner=randomUUID(), id=randomUUID(), conversation={document:'d',workspace:'w',thread:'t'};
+  const store=storage(), file=join(dir,'old');
+  let history=openHistory(file+'.sqlite');
+  let cloud=checkpoint(store,file);
+  let started=false;
+  const generate=vi.fn(async()=>({ops:[{op:'sketch'}],answer:'ok',tokens:4}));
+  const settings={grants:{},usage:{}};
+  const worker=(render:Function)=>jobs({history,save:()=>cloud.save(settings),role:()=>'edit',
+    charge:()=>({tokens:0}),generate,render,legacyBusy:()=>false});
+  let tasks=worker((_,signal)=>new Promise((_,reject)=>{
+    started=true;
+    signal.addEventListener('abort',()=>reject(signal.reason));
+  }));
+  try {
+    await tasks.handle(owner,{action:'submit',id,conversation,doc:{tabs:[{}]},digest:'a'.repeat(64),
+      mode:'edit',message:'go',context:{}});
+    await vi.waitFor(()=>expect(started).toBe(true));
+    tasks.close();
+    history.close();
+    cloud=checkpoint(store,join(dir,'new'));
+    await cloud.restore();
+    history=openHistory(join(dir,'new.sqlite'));
+    tasks=worker(async()=>({preview:{operations:[],parts:[]}}));
+    await vi.waitFor(()=>expect(tasks.history(owner,{...conversation,action:'read'}).job.status).toBe('pending'));
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    tasks.close();
+    history.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it('restores a checked job on a fresh machine, isolates accounts and resolves exactly once',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-jobs-'));
+  const store=storage();
+  const owner=randomUUID(), other=randomUUID(), key=randomUUID()+randomUUID();
+  const config={ASSISTANT_OWNER:owner,ASSISTANT_SECRET:key};
+  const ticket=(purpose:string,id=owner)=>{
+    const data=Buffer.from(JSON.stringify({purpose,id,target:other,nonce:randomUUID(),expires:Date.now()+60000})).toString('base64url');
+    return 'Bearer '+data+'.'+createHmac('sha256',key).update(data).digest('base64url');
+  };
+  const generate=vi.fn(async({feedback})=>({
+    answer:'private answer',tokens:17,ops:feedback.length?[{op:'sketch'}]:[{op:'inspect',method:'state'}],
+  }));
+  const preview={operations:[{name:'profile'}],parts:[]};
+  const render=vi.fn(async({ops})=>ops[0].op==='inspect'?{feedback:'measured'}:{preview});
+  const file=join(dir,'state.json');
+  const cloud=checkpoint(store,file);
+  const activity=join(dir,'codex-activity.jsonl');
+  writeFileSync(activity,'{"status":"completed"}\n');
+  let server=assistantServer(config,file,generate,{cloud,render});
+  const start=async()=>{
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+  };
+  const stop=async()=>{server.close();await once(server,'close');};
+  const post=(path:string,authorization:string,input={})=>fetch('http://127.0.0.1:'+server.address().port+'/'+path,{
+    method:'POST',headers:{Origin:'https://cad.ya-erm.ru',Authorization:authorization},body:JSON.stringify(input),
+  });
+  const session=async(auth=ticket('chat'))=>'Session '+(await (await post('session',auth)).json()).token;
+  const conversation={document:'document',workspace:'main',thread:'thread'};
+  const id=randomUUID(),digest='a'.repeat(64);
+  const input={action:'submit',id,conversation,doc:{tabs:[{}],activeTab:'s',name:'demo'},digest,mode:'edit',
+    message:'private request',context:{interfaceLanguage:'ru'}};
+  const read={...conversation,action:'read'};
+  try {
+    await start();
+    const auth=ticket('chat');
+    let token=await session(auth);
+    expect((await post('session',auth)).status).toBe(401);
+    expect((await post('admin',token)).status).toBe(401);
+    expect((await post('grant',ticket('grant'),{role:'edit',limit:10})).status).toBe(200);
+    const second=await session(ticket('chat',other));
+    // Lose the submit response. Repeating it must not start a second generation.
+    await post('jobs',token,input);
+    expect((await post('jobs',token,input)).status).toBe(200);
+    expect((await post('jobs',token,{...input,message:'different'})).status).toBe(409);
+    expect((await post('jobs',second,{action:'status',conversation,id})).status).toBe(404);
+    expect((await post('grant',ticket('grant'),{role:'off',limit:10})).status).toBe(200);
+    expect((await post('history',second,read)).status).toBe(401);
+    expect((await post('history',await session(ticket('chat',other)),read)).status).toBe(403);
+    await vi.waitFor(async()=>expect((await (await post('history',token,read)).json()).job.status).toBe('pending'));
+    await stop();
+    mkdirSync(join(dir,'new'));
+    const fresh=join(dir,'new/state.json');
+    const copy=checkpoint(store,fresh);
+    const manifest=await copy.restore();
+    expect(readFileSync(join(dir,'new/codex-activity.jsonl'),'utf8')).toEqual(readFileSync(activity,'utf8'));
+    expect(manifest.state.usage[owner]).toEqual({requests:2,tokens:34});
+    expect(manifest.state.grants[other].role).toBe('off');
+    server=assistantServer(config,fresh,generate,{cloud:copy,render});
+    await start();
+    expect((await post('history',token,read)).status).toBe(401);
+    token=await session();
+    const page=async()=> (await post('history',token,read)).json();
+    expect((await page()).job).toMatchObject({id,status:'pending',ops:[{op:'sketch'}],preview,digest,answer:'private answer'});
+    const claim={action:'claim',id,conversation,claim:randomUUID(),digest};
+    expect((await post('jobs',token,{...claim,digest:'wrong'})).status).toBe(409);
+    expect((await post('jobs',token,claim)).status).toBe(200);
+    expect((await post('jobs',token,claim)).status).toBe(200);
+    expect((await post('jobs',token,{...claim,claim:randomUUID()})).status).toBe(409);
+    const resolve={...claim,action:'resolve',decision:'applied',text:'Applied',preview:{status:'applied'}};
+    for(let i=0;i<2;i++) expect((await post('jobs',token,resolve)).status).toBe(200);
+    expect((await post('jobs',token,claim)).status).toBe(409);
+    const result=await page();
+    expect(result.job).toBeUndefined();
+    expect(result.messages.map(m=>m.text)).toEqual(['private request','private answer','Applied']);
+    expect(result.messages[2].preview).toMatchObject(preview);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(render).toHaveBeenCalledTimes(2);
+    const admin=ticket('admin');
+    const stats=await (await post('admin',admin)).json();
+    expect((await post('admin',admin)).status).toBe(401);
+    expect(JSON.stringify(stats)).not.toContain('private');
+    expect(stats.metrics.recent[0]).toMatchObject({id,status:'applied',tokens:34,iterations:2,calls:2});
+    await expect(cloud.save(manifest.state)).rejects.toThrow('conflict');
+  } finally {
+    if(server.listening) await stop();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});

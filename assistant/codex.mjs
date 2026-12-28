@@ -54,7 +54,7 @@ async function run(input, signal, status, attachments) {
   const child = spawn('codex', [
     'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--no-subagents', '--no-read-memories',
     ...['shell_tool', 'unified_exec', 'apps', 'in_app_browser', 'code_mode', 'code_mode_host'].flatMap(f => ['--disable', f]),
-    '--web-search', 'disabled', '--sandbox', 'read-only', '--skip-git-repo-check', '--effort', 'low',
+    '--web-search', 'disabled', '--sandbox', 'read-only', '--skip-git-repo-check', '--effort', 'medium',
     '--output-schema', fileURLToPath(new URL('./answer.json', import.meta.url)), '--json', ...attachments, '-',
   ], { cwd: '/tmp', env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/home/cli', CODEX_HOME: '/home/cli/.codex' },
     stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });

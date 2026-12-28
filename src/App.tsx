@@ -15,6 +15,7 @@ import { startCloudSync } from './cloud/sync';
 
 // Help (#/help/<lang>/<page>) is a separate chunk, loaded only when opened.
 const HelpPage = lazy(() => import('./help/HelpPage'));
+const AdminPage = lazy(() => import('./assistant/Admin'));
 
 function docIdFromHash() {
   const m = /^#\/doc\/([\w-]+)/.exec(location.hash);
@@ -26,6 +27,7 @@ export default function App() {
   const doc = useDoc((s) => s.doc);
   const [missing, setMissing] = useState(false);
   const [help, setHelp] = useState(isHelpHash(location.hash));
+  const [admin, setAdmin] = useState(location.hash === '#/assistant-admin');
   const cloudTab = useRef<{ id: string; tab: string } | null>(null);
 
   useEffect(() => {
@@ -43,6 +45,7 @@ export default function App() {
     const onHash = () => {
       setDocId(docIdFromHash());
       setHelp(isHelpHash(location.hash));
+      setAdmin(location.hash === '#/assistant-admin');
     };
     window.addEventListener('hashchange', onHash);
     return () => {
@@ -77,6 +80,7 @@ export default function App() {
   }, [doc, help]);
 
   void missing;
+  if (admin) return <Suspense fallback={null}><AdminPage /></Suspense>;
   if (help)
     return (
       <Suspense fallback={null}>

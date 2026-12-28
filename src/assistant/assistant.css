@@ -98,11 +98,11 @@
 .ai-context button, .ai-image { border:none; background:var(--accent-soft); color:var(--accent-2); border-radius:5px; padding:3px 6px; cursor:pointer }
 .ai-image { justify-self:start }
 .ai-image img { max-width:100px; max-height:54px; vertical-align:middle }
-.ai select, .ai textarea, .ai input:not([hidden]) {
+.ai select, .ai textarea, .ai input:not([hidden]), .ai-admin select, .ai-admin input {
   border:1px solid var(--border); color:var(--text); padding:6px 9px; border-radius:6px; width:100%; min-width:0;
   background:white; font:inherit; outline-color:var(--accent)
 }
-.ai select {
+.ai select, .ai-admin select {
   appearance:none;
   padding-right:28px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235d6873' stroke-width='1.5'/%3E%3C/svg%3E");
@@ -150,6 +150,33 @@
 .ai-admin fieldset { margin:8px 0; padding:0; border:none; min-width:0; flex-wrap:wrap }
 .ai-admin select { flex:1; min-width:160px }
 .ai-admin input[type=number] { width:64px; flex:none }
+.ai-dashboard { height:100%; overflow:auto; background:#f6f8fb; user-select:text; color:var(--text); font-size:14px }
+.ai-dashboard > header, .ai-admin .ai-heading, .ai-admin .ai-filter, .ai-admin fieldset { display:flex; align-items:center; gap:12px }
+.ai-dashboard > header { padding:10px 24px; background:white; border-bottom:1px solid var(--border) }
+.ai-dashboard > header a { color:var(--accent); text-decoration:none; font-size:16px; font-weight:650 }
+.ai-dashboard > header strong, .ai-admin h2 { flex:1 }
+.ai-dashboard > p, .ai-dashboard .ai-admin { max-width:1140px; margin:auto; padding:24px; line-height:1.45 }
+.ai-admin h2 { font-size:22px; margin:0 }
+.ai-admin h3 { margin:22px 0 10px; font-size:17px }
+.ai-admin small, .ai-admin p, .ai-admin dt { display:block; color:var(--text-2) }
+.ai-admin [role=alert], .ai-admin .ai-state-failed { color:#bb2424 }
+.ai-admin .ai-state-applied, .ai-admin .ai-state-answered { color:#117444 }
+.ai-admin .ai-state-pending { color:#8c5703 }
+.ai-admin .ai-filter { margin-top:18px; flex-wrap:wrap }
+.ai-admin .ai-filter select, .ai-admin input[type=search] { max-width:340px }
+.ai-admin dl { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:20px 0 }
+.ai-admin dl div, .ai-admin .ai-table, .ai-admin details { background:white; border:1px solid var(--border); border-radius:8px; overflow:auto }
+.ai-admin dl div, .ai-admin summary { padding:14px 16px }
+.ai-admin summary { cursor:pointer; font-weight:600 }
+.ai-admin dd { margin:4px 0 0; font-weight:600; font-size:21px; font-variant-numeric:tabular-nums }
+.ai-admin .ai-table, .ai-admin details { max-height:420px }
+.ai-admin table { width:100%; border-collapse:collapse; text-align:left; font-variant-numeric:tabular-nums }
+.ai-admin th, .ai-admin td { padding:10px 12px; border-bottom:1px solid var(--border); white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis }
+.ai-admin th { position:sticky; top:0; background:#eef3fa; font-weight:600 }
+.ai-admin tbody tr:hover { background:#f3f8ff }
+.ai-admin fieldset { max-width:480px }
+.ai-admin form { overflow-wrap:anywhere }
+.ai header a { color:inherit }
 @media (max-width: 850px) {
   .ai { position:absolute; right:0; top:0; bottom:0; z-index:25; max-width:100%; box-shadow:-4px 0 16px #22385018 }
 }

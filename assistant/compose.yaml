@@ -17,11 +17,33 @@ services:
     volumes:
       - ./app:/app:ro
       - ./private/config.json:/run/assistant.json:ro
+      - ./private/storage.json:/run/storage.json:ro
       - ./data:/data
       - /root/.local/bin/codex:/usr/local/bin/codex:ro
       - /root/.codex/auth.json:/home/cli/.codex/auth.json:ro
-    networks: [proxy]
+    networks: [proxy,compute]
+  geometry:
+    image: mcr.microsoft.com/playwright:v1.64.1-noble
+    restart: unless-stopped
+    init: true
+    command: ["node", "/worker/geometry.mjs"]
+    user: pwuser
+    read_only: true
+    cpus: 0.85
+    mem_limit: 1024m
+    pids_limit: 180
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+      - /home/pwuser:rw,nosuid,size=16m
+    volumes:
+      - ./geometry:/worker:ro
+      - ./geometry/site:/site:ro
+    networks: [compute]
 networks:
+  compute:
+    internal: true
   proxy:
     external: true
     name: game-webhooks

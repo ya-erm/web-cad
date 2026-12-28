@@ -4,8 +4,10 @@ export function failure(error: unknown) {
   const reason = error instanceof Error ? error.message : '';
   switch (reason) {
     case '401': case '403': return tr('Проверьте вход и доступ к ассистенту.', 'Check your sign-in and assistant permissions.');
-    case '409': return tr('Codex занят. Повторите запрос чуть позже.', 'Codex is busy. Try again shortly.');
-    case '413': return tr('Слишком много данных. Уберите снимок или сократите выделение.', 'Too much data. Remove the image or reduce the selection.');
+    case '409': return tr('Задание уже изменилось. Проверьте последнее сообщение.', 'Task changed. Check the latest message.');
+    case 'claimed': return tr('Правку уже применяют. Проверьте исходное устройство.', 'Edit in progress. Check the original device.');
+    case 'tab': return tr('Откройте исходную вкладку модели, чтобы применить правку.', 'Open the original model tab to apply this edit.');
+    case '413': return tr('Снимок документа слишком большой для отправки.', 'Document snapshot too large to send.');
     case '429': return tr('Достигнут суточный лимит запросов.', 'Daily request limit reached.');
     case 'stale': return tr('Документ изменился. Отправьте запрос заново.', 'The document changed. Send your request again.');
     case 'conflict': return tr('Не удалось перестроить геометрию или решить ограничения.', 'Geometry or constraint solving failed.');

@@ -1,6 +1,6 @@
     handle_path /webcad-ai/* {
         request_body {
-            max_size 160KB
+            max_size 8MB
         }
         reverse_proxy webcad-assistant:4180 {
             header_up -Cookie

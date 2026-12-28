@@ -606,7 +606,9 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
       const controller = current = new AbortController();
       access(user, controller.signal).then(a => {
         if (!controller.signal.aborted) setAi(a.role === 'off' ? null : { ...a, user });
-      }).catch(() => { if (!controller.signal.aborted) setAi(null); });
+      }).catch(error => {
+        if (!controller.signal.aborted && ['401','403'].includes(error.message)) setAi(null);
+      });
     };
     refresh();
     window.addEventListener('online', refresh);

@@ -10,20 +10,20 @@ import { Icon } from '../ui/icons';
 import { dragPanelWidth } from '../ui/panelDrag';
 import { clampChatWidth, DEFAULT_CHAT_WIDTH, loadChatWidth, saveChatWidth } from '../ui/panelSize';
 import { getEngine } from '../viewport/engineRef';
-import { Admin } from './Admin';
-import { access, chat, type Access } from './client';
+import { jobRequest, type Job, type Access } from './client';
+import { awaitResult, inProgress, jobLabel, modelDigest, receipt, type Conversation } from './tasks';
 import { contextOf, currentFocus, type Focus } from './context';
 import { useFocus } from './focus';
 import { downsample } from './image';
 import { failure, tr } from './locale';
 import { prepare, type Proposal } from './proposal';
-import { inspect } from './api';
 import { PreviewCard } from './PreviewCard';
 import { statusText, type SavedPreview } from './changes';
 import { activityOf, keep, session, updateSession, type Session } from './sessions';
 import './assistant.css';
 
 type Props = { user: string; doc: CadDocument; access: Access };
+type Pending = {job: Job; conversation: Conversation; preview: Proposal['preview']; highlight?: Proposal['highlight']};
 type PanelProps = Props & {
   open: boolean;
   close(): void;
@@ -31,7 +31,7 @@ type PanelProps = Props & {
 };
 
 export default function Assistant({ user, doc, access: rights, open, close, onActivity }: PanelProps) {
-  const [screen, page] = useState<'chat' | 'admin' | 'history'>('chat');
+  const [screen, page] = useState<'chat' | 'history'>('chat');
   const [width, resize] = useState(loadChatWidth);
   // Keep drafts, proposals and active requests mounted when switching chats.
   // The first session is the foreground chat. Inactive, idle chats reload from history.
@@ -65,12 +65,11 @@ export default function Assistant({ user, doc, access: rights, open, close, onAc
           <Icon name="history" size={17}/>
           {unread > 0 && <b className="ai-unread">{unread}</b>}
         </button>
-        {rights.admin && <button className="icon-btn" title={tr('Управление доступом','Manage access')} onClick={() => page('admin')}><Icon name="gear" size={17}/></button>}
+        {rights.admin && <a className="icon-btn" href="#/assistant-admin" target="_blank" rel="noopener" title={tr('Администрирование','Administration')}><Icon name="gear" size={17}/></a>}
       </>}
       <button className="icon-btn" title={screen === 'chat' ? tr('Закрыть ассистента','Close assistant') : tr('Вернуться в чат','Back to chat')}
         onClick={() => screen === 'chat' ? close() : page('chat')}><Icon name="close" size={17}/></button>
     </header>
-    {open && screen === 'admin' && rights.admin && <Admin user={user}/>}
     {open && screen === 'history' && <Dialogs user={user} doc={doc} sessions={sessions} select={switchTo} removed={removed}/>}
     {sessions.map((s,i) => <Chat key={s.key} sessionKey={s.key} initial={s.initial} visible={open && screen === 'chat' && !i}
       user={user} doc={doc} access={rights} announce={announce}/>)}
@@ -93,11 +92,11 @@ function Dialogs({ user,doc,sessions,select,removed }: Owner & {
     {history.warning && <div role="alert">{history.warning}</div>}
     {dialogs.map(d => {
       const session = sessions.find(s => s.thread === d.id);
-      const state = session?.status || [session?.unread && tr('Новый ответ','New reply'),
+      const state = session?.status || jobLabel(d.status) || [session?.unread && tr('Новый ответ','New reply'),
         session?.pending ? tr('Ждёт решения','Awaiting review') : session?.draft && tr('Черновик','Draft')].filter(Boolean).join(' · ');
       return <div key={d.id}>
         <button onClick={() => select(d.id)}>{d.title}{state && <small>{state}</small>}</button>
-        <button disabled={history.loading || !!session?.status} className="icon-btn danger" title={tr('Удалить диалог','Delete chat')} onClick={async () => {
+        <button disabled={history.loading || !!session?.status || inProgress(d.status) || d.status==='applying'} className="icon-btn danger" title={tr('Удалить диалог','Delete chat')} onClick={async () => {
           if (!confirm(tr('Удалить диалог на всех устройствах?', 'Delete this chat on all devices?'))) return;
           if (await history.remove(d.id)) removed(d.id);
         }}><Icon name="trash" size={18}/></button>
@@ -114,7 +113,10 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Pro
   const [image, attach] = useState('');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const [proposal, propose] = useState<(Proposal & { ops: unknown[] }) | null>(null);
+  const [proposal, propose] = useState<Pending | null>(null);
+  const seen = useRef('');
+  const [retry, setRetry] = useState<(() => void) | null>(null);
+  const [stoppable, setStoppable] = useState<{id:string; conversation:Conversation} | null>(null);
   const [pinned, pin] = useState<{ doc: CadDocument; draft?: string; focus: Focus } | null>(null);
   const [manual, setManual] = useState('');
   const current = useRef<AbortController | null>(null);
@@ -137,7 +139,7 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Pro
   const history = useHistory(user, doc.id, doc.workspace?.id, !visible || !!status || !!proposal,initial);
   const { messages, add, thread } = history;
   const title = messages[0]?.text.slice(0,100);
-  const draft = !!text || !!image;
+  const draft = !!text || !!image || !!retry;
   const pending = !!proposal;
   // Read visibility at delivery, not from the closure that started the request.
   const [replies, setReplies] = useState(0);
@@ -177,89 +179,155 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Pro
     if (log.current) log.current.scrollTop = log.current.scrollHeight - (anchor.current ?? 0);
     anchor.current = null;
   }, [messages, proposal, status, error, visible]);
-  function archive(candidate: Proposal, status: SavedPreview['status'], caption?: string) {
+  async function run(task:(signal:AbortSignal)=>Promise<void>) {
+    if (current.current) return;
+    const controller = current.current = new AbortController();
+    setError('');
+    setRetry(null);
+    setStatus(tr('Подключаюсь…','Connecting…'));
+    try { await task(controller.signal); }
+    catch (e) {
+      if (!controller.signal.aborted) {
+        setError(failure(e));
+        if (e instanceof Error && e.message==='409') {
+          seen.current='';
+          propose(null);
+          await history.refresh(thread);
+        }
+        if (e instanceof TypeError || e instanceof DOMException || e instanceof SyntaxError ||
+            (e instanceof Error && /^(408|5\d\d)$/.test(e.message))) setRetry(() => () => void run(task));
+      }
+    } finally {
+      navigating.current = false;
+      current.current = null;
+      setStoppable(null);
+      setStatus('');
+    }
+  }
+
+  async function archive(candidate: Pending, status: SavedPreview['status'], caption?: string) {
+    const {job,conversation} = candidate;
+    const saved = receipt(user,job.id);
     const card = { ...candidate.preview, status, caption };
     const description = [...card.operations,...card.parts].map(e => [e.name,e.value].filter(Boolean).join(' · '));
     const summary = [statusText(status),caption, ...description].filter(Boolean).join('\n').slice(0,6000);
+    setStatus(tr('Сохраняю…','Saving…'));
+    await jobRequest(user,{action:'resolve',id:job.id,conversation,claim:saved.claim,decision:status,text:summary,preview:{status,caption}});
+    saved.clear();
+    history.clearJob();
     propose(null);
-    return history.note(summary,card);
+    add({who:'system',text:summary,preview:card});
   }
-  async function apply(candidate: Proposal) {
-    const controller = current.current = new AbortController();
-    setStatus(tr('Проверяю доступ…','Checking access…'));
+
+  async function rebuild(job:Job) {
+    const model = useDoc.getState().doc;
+    const edit = useEditor.getState().editing;
+    if (!model || !job.ops || await modelDigest(model,edit)!==job.digest) throw Error('stale');
+    if (model.activeTab!==job.tab) throw Error('tab');
+    return prepare(model,edit,job.ops,job.refs ?? []);
+  }
+
+  async function apply(candidate:Pending,signal:AbortSignal,auto=false) {
+    // Two tabs of the same browser can see the same local receipt. Serialize
+    // them as well as taking the server claim shared across devices.
+    if (navigator.locks) return navigator.locks.request('webcad.apply.'+candidate.job.id,{signal},
+      ()=>applyOnce(candidate,signal,auto));
+    return applyOnce(candidate,signal,auto);
+  }
+
+  async function applyOnce(candidate:Pending,signal:AbortSignal,auto:boolean) {
+    const {id,digest} = candidate.job;
+    const conversation = candidate.conversation;
+    const saved = receipt(user,id);
+    if (saved.applied) return archive(candidate,'applied');
+    setStatus(tr('Проверяю построение…','Checking geometry…'));
+    const plan = await rebuild(candidate.job);
+    signal.throwIfAborted();
+    if (auto && plan.review) return;
+    const claim = saved.claim ?? crypto.randomUUID();
+    saved.save(claim);
+    setStatus(jobLabel('applying'));
+    await jobRequest(user,{action:'claim',conversation,id,digest,claim},signal);
+    signal.throwIfAborted();
+    navigating.current = !!plan.navigates;
+    let output;
     try {
-      if ((await access(user, controller.signal)).role !== 'edit') throw Error('403');
-      controller.signal.throwIfAborted();
-      setStatus(tr('Применяю…','Applying…'));
-      navigating.current = !!candidate.navigates;
-      const output = await candidate.apply(controller.signal);
-      await archive(candidate,'applied',output || (candidate.review ? undefined : tr('Ctrl+Z для отмены','Ctrl+Z to undo')));
+      output = await plan.apply(signal);
     } catch (e) {
-      if (!controller.signal.aborted) {
-        setError(failure(e));
-        await archive(candidate,'failed');
-      }
+      await jobRequest(user,{action:'release',conversation,id,claim});
+      saved.clear();
+      throw e;
     }
-    finally { navigating.current = false; propose(null); setStatus(''); current.current = null; }
+    saved.save(claim,true);
+    await useDoc.getState().flushSave();
+    await archive(candidate,'applied',output || (plan.review ? undefined : tr('Ctrl+Z для отмены','Ctrl+Z to undo')));
   }
-  async function send() {
+
+  async function receive(first:Job,conversation:Conversation,signal:AbortSignal,auto=false,restoring=false) {
+    seen.current = first.id;
+    if (inProgress(first.status)) setStoppable({id:first.id,conversation});
+    const job = await awaitResult(user,conversation,first,signal,setStatus);
+    setStoppable(null);
+    signal.throwIfAborted();
+    if (!restoring || inProgress(first.status)) {
+      await history.refresh(conversation.thread);
+      setReplies(n=>n+1);
+    }
+    if (!job.preview || !['pending','applying'].includes(job.status)) return;
+    const candidate = {job,conversation,preview:job.preview};
+    propose(candidate);
+    const saved = receipt(user,job.id);
+    if (saved.applied) return archive(candidate,'applied');
+    if (job.status==='applying' && !saved.claim) throw Error('claimed');
+    if (auto) return apply(candidate,signal,true);
+    setStatus(tr('Проверяю построение…','Checking geometry…'));
+    const plan = await rebuild(job);
+    signal.throwIfAborted();
+    propose({...candidate,preview:{...plan.preview,image:plan.preview.image ?? job.preview.image},highlight:plan.highlight});
+  }
+
+  useEffect(() => {
+    const {job,conversation} = history;
+    if (!job || !conversation || current.current || seen.current===job.id || history.loading) return;
+    const timer = setTimeout(()=>void run(signal=>receive(job,conversation,signal,false,true)),0);
+    return () => clearTimeout(timer);
+  });
+
+  function send() {
     const message = text.trim();
-    if (!message || busy || current.current || building || history.loading || !history.conversation) return;
-    const controller = current.current = new AbortController();
-    const signal = controller.signal;
-    setError('');
-    setStatus(tr('Собираю контекст…','Reading context…'));
+    const {conversation} = history;
+    if (!message || retry || busy || current.current || building || history.loading || !conversation) return;
+    const id = crypto.randomUUID();
     const label = (labels + (image ? tr(' · снимок', ' · image') : '')).slice(0, 4096);
-    setText(''); attach('');
-    try {
-      if (proposal) await archive(proposal,'revised');
-      signal.throwIfAborted();
-      add({ who: 'user', text: message, label });
-      const context = await contextOf(doc, useEditor.getState(), selected);
-      signal.throwIfAborted();
-      const messageId = crypto.randomUUID();
-      const feedback = proposal ? [JSON.stringify({ uncommittedProposal:proposal.ops }).slice(0,24000)] : [];
-      for (let attempt = 0; ; attempt++) {
+    const editor = useEditor.getState();
+    let request:object | undefined;
+    let accepted:Job | undefined;
+    void run(async signal=>{
+      if (!request) {
+        setStatus(tr('Собираю контекст…','Reading context…'));
+        const context = await contextOf(doc,editor,selected);
+        const digest = await modelDigest(doc,editing);
         signal.throwIfAborted();
-        if (useDoc.getState().doc !== doc || useEditor.getState().editing !== editing) throw Error('stale');
-        setStatus(attempt ? tr('Уточняю построение…', 'Refining the plan…') : tr('Подключаюсь…', 'Connecting…'));
-        const result = await chat(user, { context, mode: activeMode === 'ask' ? 'ask' : 'edit', message, messageId,
-          conversation: history.conversation, label, image, feedback, finalAttempt: attempt === 3 },
-          signal, phase => setStatus(phase === 'queued' ? tr('Ожидаю завершения другого запроса…','Waiting for another request…')
-            : tr('Ассистент работает…','Assistant is working…')));
-        signal.throwIfAborted();
-        const query = (result.ops[0] as {op?: string} | undefined)?.op === 'inspect';
-        if (!query) add({ who: 'assistant', text: result.answer });
-        if (!result.ops.length || (!query && activeMode === 'ask')) break;
-        try {
-          if (query) {
-            if (attempt === 3) throw Error(tr('Уточните выбор объектов.', 'Please refine your selection.'));
-            if (useDoc.getState().doc !== doc || useEditor.getState().editing !== editing) throw Error('stale');
-            setStatus(tr('Запрашиваю данные модели…', 'Inspecting the model…'));
-            const data = await inspect(result.ops, signal);
-            feedback.push(JSON.stringify(data).slice(0, 24000));
-            continue;
+        if (proposal) await archive(proposal,'revised');
+        const feedback = proposal ? [JSON.stringify({uncommittedProposal:proposal.job.ops}).slice(0,24000)] : [];
+        request = {action:'submit',id,conversation,doc,digest,message,context,refs:selected.refs,
+          mode:activeMode==='ask'?'ask':'edit',label,image,feedback,draft:editing ? {editing,sketch:editor.sketch ? {} : null} : undefined};
+        seen.current=id;
+        add({who:'user',text:message,label});
+        setText(''); attach('');
+      }
+      if (!accepted) {
+        try { accepted = await jobRequest(user,request,signal); }
+        catch (e) {
+          if (e instanceof Error && /^4(?!08)\d\d$/.test(e.message)) {
+            setText(t=>t||message); attach(i=>i||image);
+            if (e.message!=='409') await history.refresh(conversation.thread);
           }
-          setStatus(tr('Проверяю построение…', 'Checking geometry…'));
-          const candidate = await prepare(doc, editing, result.ops, selected.refs);
-          signal.throwIfAborted();
-          if (activeMode === 'auto' && !candidate.review && !proposal) await apply(candidate);
-          else propose({ ...candidate, ops:result.ops });
-          break;
-        } catch (err) {
-          signal.throwIfAborted();
-          if (err instanceof Error && ['stale','draft'].includes(err.message)) throw err;
-          if (!query) await history.note(tr('Не применено · ', 'Not applied · ') + failure(err));
-          if (attempt === 3) throw err;
-          feedback.push(JSON.stringify({ failed: result.ops, error: String(err).slice(0, 600) }).slice(0, 16000));
+          throw e;
         }
       }
-      setReplies(n => n + 1);
-    } catch (err) {
-      const reason = signal.aborted ? tr('Остановлено', 'Stopped') : failure(err);
-      add({ who: 'system', text: reason });
-      setText(draft => draft || message); attach(draft => draft || image);
-    } finally { setStatus(''); current.current = null; }
+      await receive(accepted,conversation,signal,activeMode==='auto' && !proposal);
+    });
   }
   async function picture(url: string) {
     try { attach(await downsample(url)); setError(''); }
@@ -289,15 +357,12 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Pro
           {m.preview ? <PreviewCard preview={m.preview} caption={m.preview.caption}/> : m.text}
         </article>)}
         {proposal && <PreviewCard preview={proposal.preview} highlight={proposal.highlight}>
-          <button className="btn primary" disabled={busy} onClick={() => void apply(proposal)}>{tr('Применить','Apply')}</button>
-          <button className="btn" disabled={busy} onClick={async () => {
-            setStatus(tr('Сохраняю…','Saving…'));
-            await archive(proposal,'discarded');
-            setStatus('');
-          }}>{tr('Отклонить','Discard')}</button>
+          <button className="btn primary" disabled={busy || !!retry || !canEdit || building || tab.id!==proposal.job.tab}
+            onClick={() => void run(signal=>apply(proposal,signal))}>{tr('Применить','Apply')}</button>
+          <button className="btn" disabled={busy || !!retry} onClick={() => void run(()=>archive(proposal,'discarded'))}>{tr('Отклонить','Discard')}</button>
         </PreviewCard>}
         {busy && <div role="status">{status}</div>}
-        {error && <div role="alert">{error}</div>}
+        {error && <div role="alert">{error} {retry && <button className="btn small" onClick={retry}>{tr('Повторить','Retry')}</button>}</div>}
       </div>
       <footer>
         <div className="ai-context"><span title={labels}>{labels}</span>
@@ -320,12 +385,12 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Pro
             onClick={() => void picture(getEngine()?.snapshot() ?? '')}><Icon name="isoView" size={17}/></button>}
           <ComposerMenus features={tab.type === 'partStudio' ? tab.features : []} manual={picked ? manual : ''} choose={setManual}
             mode={activeMode} setMode={setMode} locked={locked} disabled={busy || !!proposal} focusInput={() => input.current?.focus()} />
-          {busy ? <button className="btn" onClick={() => current.current?.abort()}>{tr('Стоп','Stop')}</button> :
-            proposal ? <button className="btn primary ai-revise" disabled={!text.trim() || building || history.loading || !history.conversation}
+          {busy ? stoppable && <button className="btn" onClick={()=>void jobRequest(user,{action:'cancel',...stoppable}).catch(e=>setError(failure(e)))}>{tr('Стоп','Stop')}</button> :
+            proposal ? <button className="btn primary ai-revise" disabled={!!retry || !text.trim() || building || history.loading || !history.conversation}
               data-tip={tr('Отправить уточнение без применения этого варианта','Request a revision without applying this proposal')}
               onClick={() => void send()}>{tr('Уточнить','Revise')}</button> :
             <button className="btn primary ai-send" title={tr('Отправить','Send')} aria-label={tr('Отправить','Send')}
-              disabled={!text.trim() || building || history.loading || !history.conversation} onClick={() => void send()}>
+              disabled={!!retry || !text.trim() || building || history.loading || !history.conversation} onClick={() => void send()}>
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M10 17V3M4 9l6-6 6 6"/>
               </svg>
