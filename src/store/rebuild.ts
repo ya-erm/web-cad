@@ -302,15 +302,16 @@ export function startRebuildLoop() {
   if (started) return;
   started = true;
   const k = kernel();
-  if (k.isReady) useEditor.setState({ kernelReady: true });
-  k.readyListeners.add(() => useEditor.setState({ kernelReady: true }));
+  useEditor.setState({ kernelReady: k.isReady, kernelLoading: k.loading ?? null });
+  k.loadingListeners.add(kernelLoading => useEditor.setState({ kernelLoading }));
+  k.readyListeners.add(() => useEditor.setState({ kernelReady: true, kernelLoading: null }));
   // the kernel failed or hung and was started anew: the model is built again — unless it keeps failing on it
   const restarts: number[] = [];
   k.restartListeners.add(() => {
     const now = Date.now();
     restarts.push(now);
     while (restarts.length && now - restarts[0] > 60_000) restarts.shift();
-    useEditor.setState({ building: false, kernelReady: false, loadingPreview: null, buildProgress: null });
+    useEditor.setState({ building: false, kernelReady: false, kernelLoading: null, loadingPreview: null, buildProgress: null });
     if (restarts.length >= 3) {
       useEditor.getState().showToast(t('The geometry kernel keeps failing on this model: undo the last change (Ctrl+Z) or reload the page'), 'error');
       return;

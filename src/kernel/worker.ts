@@ -3,15 +3,17 @@
 
 import opencascade from 'replicad-opencascadejs';
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
+import { loadKernel } from './download';
 import { setOC } from 'replicad';
 import { StudioBuilder, assemblyStepOf, errorMessage, placedShape, stepOf, stlOf } from './build';
 import { transferablesOf } from './meshing';
 import { stlMeshes } from './stlMesh';
 import { loadFonts } from '../sketch/text';
 import { fatalKernelError } from './errors';
-import type { WorkerRequest, WorkerResponse } from './protocol';
+import type { KernelLoading, WorkerRequest, WorkerResponse } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
+declare const __KERNEL_BYTES__: number;
 
 const builders = new Map<string, StudioBuilder>();
 const builderFor = (key: string) => {
@@ -20,9 +22,27 @@ const builderFor = (key: string) => {
   return b;
 };
 
+async function startKernel() {
+  const bytes = typeof __KERNEL_BYTES__ === 'number' ? __KERNEL_BYTES__ : undefined;
+  const compile = (res: Response) => typeof WebAssembly.compileStreaming === 'function' &&
+    res.headers.get('Content-Type')?.startsWith('application/wasm')
+    ? WebAssembly.compileStreaming(res)
+    : res.arrayBuffer().then(data => WebAssembly.compile(data));
+  const module = await loadKernel(wasmUrl, bytes, compile,
+    (progress: KernelLoading) => post({ type: 'kernelLoading', progress }), !!bytes && import.meta.env.PROD && self.name !== 'embed');
+  if (!module) throw Error('The geometry kernel did not load');
+  return opencascade({
+    instantiateWasm(imports: WebAssembly.Imports, done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) {
+      const instance = new WebAssembly.Instance(module, imports);
+      done(instance, module);
+      return instance.exports;
+    },
+  } as never);
+}
+
 const ready = (async () => {
   // the fonts of sketch text come with the kernel (without them — no letters, the rest builds)
-  const [oc] = await Promise.all([opencascade({ locateFile: () => wasmUrl }), loadFonts().catch(() => undefined)]);
+  const [oc] = await Promise.all([startKernel(), loadFonts().catch(() => undefined)]);
   setOC(oc);
   self.postMessage({ type: 'ready' } satisfies WorkerResponse);
 })();

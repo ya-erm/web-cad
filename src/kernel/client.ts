@@ -1,6 +1,8 @@
 // UI-thread facade for the geometry worker.
 
+import { embedMode } from '../embed/mode';
 import type {
+  KernelLoading,
   BuildProgress,
   BuildRequest,
   BuildResult,
@@ -49,6 +51,8 @@ export class KernelClient {
   private lastSign = Date.now();
   private watchdog: ReturnType<typeof setInterval> | null = null;
   isReady = false;
+  loading: KernelLoading | null = null;
+  loadingListeners = new Set<(progress: KernelLoading) => void>();
   readyListeners = new Set<() => void>();
   /** The worker was started anew: why (the kernel failed, hung). Its builders are gone — build again. */
   restartListeners = new Set<(reason: string) => void>();
@@ -59,8 +63,9 @@ export class KernelClient {
 
   private start() {
     this.isReady = false;
+    this.loading = null;
     this.readyPromise = new Promise((r) => (this.resolveReady = r));
-    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: embedMode() ? 'embed' : 'geometry' });
     this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) => this.onMessage(ev.data);
     // an error the worker did not catch (its script, the kernel aborting): it cannot be trusted any more
     this.worker.onerror = (ev) => {
@@ -89,7 +94,13 @@ export class KernelClient {
 
   private onMessage(msg: WorkerResponse) {
     this.lastSign = Date.now();
+    if (msg.type === 'kernelLoading') {
+      this.loading = msg.progress;
+      this.loadingListeners.forEach((l) => l(msg.progress));
+      return;
+    }
     if (msg.type === 'ready') {
+      this.loading = null;
       this.isReady = true;
       this.resolveReady();
       this.readyListeners.forEach((l) => l());

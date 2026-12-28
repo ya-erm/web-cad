@@ -5,7 +5,7 @@ import { useEditor } from './editorStore';
 
 const cache = vi.hoisted(() => ({ load: vi.fn(async () => null as BuildResult | null), save: vi.fn(async () => {}) }));
 vi.mock('./buildPreview', () => ({ loadBuildPreview: cache.load, saveBuildPreview: cache.save }));
-const client = vi.hoisted(() => ({ isReady: true, readyListeners: new Set(), restartListeners: new Set(), reset: vi.fn(async () => {}), build: vi.fn() }));
+const client = vi.hoisted(() => ({ isReady: true, loadingListeners: new Set(), readyListeners: new Set(), restartListeners: new Set(), reset: vi.fn(async () => {}), build: vi.fn() }));
 vi.mock('../kernel/client', async (original) => ({ ...await original<object>(), kernel: () => client }));
 const { startRebuildLoop, dropRebuilds } = await import('./rebuild');
 

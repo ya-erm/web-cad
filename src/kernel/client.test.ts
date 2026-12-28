@@ -38,6 +38,22 @@ afterEach(() => vi.useRealTimers());
 const build = (k: InstanceType<typeof KernelClient>) => k.build('ps', { units: { length: 'mm', angle: 'deg' }, features: [], partMeta: {}, upTo: 0 } as never);
 
 describe('kernel client', () => {
+  it('tracks the download, initialization and a fresh start separately from model rebuilds', async () => {
+    const k = new KernelClient();
+    const w = FakeWorker.all[0];
+    const stages = vi.fn();
+    k.loadingListeners.add(stages);
+    w.answer({type:'kernelLoading', progress:36});
+    expect(k.loading).toBe(36);
+    w.answer({type:'kernelLoading', progress:'initializing'});
+    expect(k.isReady).toBe(false);
+    expect(stages.mock.calls).toEqual([[36], ['initializing']]);
+    w.answer({type:'ready'});
+    expect(k.loading).toBeNull();
+    expect(k.isReady).toBe(true);
+    k.dispose();
+  });
+
   it('routes progress to its request and keeps that request pending until the result', async () => {
     const k = new KernelClient();
     const w = FakeWorker.all[0];

@@ -518,6 +518,8 @@ export type WorkerRequest =
   /** Forget every builder (another document opened): their shapes' memory goes back to the kernel. */
   | { type: 'reset'; reqId: number };
 
+export type KernelLoading = number | 'initializing';
+
 export type WorkerResponse =
   | BuildResult
   | ExportResult
@@ -534,4 +536,5 @@ export type WorkerResponse =
   /** `fatal`: the WebAssembly kernel itself failed (out of memory, a trap) — its state cannot be trusted any more. */
   | { type: 'error'; reqId: number; message: string; fatal?: boolean }
   | { type: 'ready' }
+  | { type: 'kernelLoading'; progress: KernelLoading }
   | ({ type: 'progress'; reqId: number } & BuildProgress);

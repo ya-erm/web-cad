@@ -26,6 +26,7 @@ vi.mock('../kernel/client', async (importOriginal) => {
   const client = {
     isReady: true,
     readyListeners: new Set(),
+    loadingListeners: new Set(),
     restartListeners: new Set(),
     ready: async () => undefined,
     reset: async () => builders.clear(),

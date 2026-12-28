@@ -30,7 +30,7 @@
 .ai header strong { flex:1; font-size:14px; padding-left:4px }
 .ai h3 { margin:5px 0 8px; font-size:15px }
 .ai p { margin:0 0 14px; color:var(--text-2) }
-.ai-log, .ai-admin, .ai-history { overflow:auto; flex:1; padding:14px; overscroll-behavior:contain }
+.ai-log, .ai-history { overflow:auto; flex:1; padding:14px; overscroll-behavior:contain }
 .ai-log { scroll-padding-bottom:14px; container-type:size }
 .ai-log article { margin-bottom:15px; white-space:pre-wrap; line-height:1.55 }
 .ai-log .ai-user { margin-left:9%; background:var(--accent-soft); padding:9px 12px; border-radius:12px 12px 2px 12px }

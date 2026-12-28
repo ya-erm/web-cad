@@ -8,6 +8,7 @@ import { SheetView } from './SheetView';
 import { setRotationMode, useEditor } from '../store/editorStore';
 import { startRebuildLoop } from '../store/rebuild';
 import { Viewport } from '../ui/Viewport';
+import { BuildStatus } from '../ui/BuildStatus';
 import { ContextMenu, MeasureRows } from '../ui/Overlays';
 import { measureSelection } from '../store/measureSelection';
 import { measureMesh, overallSize, type Measured } from './meshMeasure';
@@ -265,7 +266,8 @@ export default function EmbedApp() {
           {hint && <ControlsHint onClose={() => setHint(false)} />}
         </div>
         {v.phase === 'shown' && measuring && <MeasureResults />}
-        {v.phase === 'waiting' && <Message title={t(kernelReady ? 'Waiting for the model…' : 'Loading geometry kernel…')} />}
+        {v.phase === 'waiting' && (kernelReady ? <Message title={t('Waiting for the model…')} /> :
+          <div className="embed-message"><div className="loading-card"><BuildStatus /></div></div>)}
         {v.phase === 'error' && <Message icon="warning" title={t('The model could not be opened')} text={v.error} />}
         {v.phase === 'shown' && v.empty && <EmptyNote />}
         {v.phase === 'shown' && v.failedFeatures > 0 && (

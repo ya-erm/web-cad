@@ -672,6 +672,8 @@ const RU: Record<string, string> = {
   'Rebuild': 'Перестроить',
   'Rebuilding…': 'Перестроение…',
   'Loading geometry kernel…': 'Загрузка геометрического ядра…',
+  'Downloading geometry kernel': 'Скачивание геометрического ядра',
+  'Initializing geometry kernel…': 'Инициализация геометрического ядра…',
   'Building the model…': 'Построение модели…',
   'Preparing display…': 'Подготовка отображения…',
   Operation: 'Операция',
