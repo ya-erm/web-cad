@@ -3,75 +3,17 @@
 // upstream edits (dimension changes, added features) as long as the geometry is similar.
 
 import * as R from 'replicad';
-import type { GeomSig, MateInference, PlaneFrame, PlaneRef, SelRef, SkEntity, Vec2, Vec3 } from '../core/types';
+import type { MateInference, PlaneFrame, PlaneRef, SelRef, SkEntity, Vec2, Vec3 } from '../core/types';
 import { frameFromNormal, STD_PLANES, toWorld, v3 } from '../core/math';
 import { arcAngles, entityMap, pointOf, sampleEntity, splineSamples } from '../sketch/curves';
 import type { WorldGeom } from '../sketch/useGeometry';
 import { findRegion, type SketchRegion } from '../sketch/regions';
 import { textOfPart } from '../sketch/text';
 import { gearOfPart } from '../sketch/gear';
-import type { EdgeInfo, FaceInfo } from './protocol';
-import { relativeTo } from './sigs';
+import { bestIndex, edgeScore, faceIndex, HINT_SCORE_LIMIT, MIN_PART_SCALE, positionScore } from './sigs';
 import { bboxDiag, bboxOf, fail, regionToFace } from './geom';
 import { topologyOf } from './meshing';
 import { openComposite, type BuildState, type PartState, type SketchState } from './state';
-
-// ---------------------------------------------------------------------------
-// Signature matching
-// ---------------------------------------------------------------------------
-
-const MIN_PART_SCALE = 1e-3;
-const HINT_SCORE_LIMIT = 1e-4;
-
-function sizeScore(a: number, b: number) {
-  return Math.abs(Math.log((Math.abs(a) + 1e-9) / (Math.abs(b) + 1e-9)));
-}
-
-function dirScore(a?: Vec3, b?: Vec3, unsigned = false) {
-  if (!a || !b) return 0;
-  const d = v3.dot(a, b);
-  return 1 - (unsigned ? Math.abs(d) : d);
-}
-
-/** Geometric part of the score: best of absolute and bbox-relative position match. */
-function positionScore(sig: GeomSig, center: Vec3, scale: number, bbox?: [Vec3, Vec3]) {
-  const abs = v3.dist(sig.center, center) / scale;
-  if (!sig.rel || !bbox) return abs;
-  const rel = relativeTo(bbox, center)!;
-  return Math.min(abs, v3.dist(sig.rel, rel) * 8);
-}
-
-function faceScore(sig: GeomSig, f: FaceInfo, scale: number, bbox: [Vec3, Vec3]) {
-  let s = positionScore(sig, f.center, scale, bbox);
-  if (sig.type !== f.type) s += 5;
-  s += dirScore(sig.normal, f.normal) * 2;
-  if (sig.radius !== undefined && f.radius !== undefined) s += Math.min(Math.abs(sig.radius - f.radius) / scale, 1);
-  s += Math.min(sizeScore(sig.size, f.area) * 0.3, 1);
-  return s;
-}
-
-function edgeScore(sig: GeomSig, e: EdgeInfo, scale: number, bbox?: [Vec3, Vec3]) {
-  let s = positionScore(sig, e.center, scale, bbox);
-  if (sig.type !== e.type) s += 5;
-  s += dirScore(sig.dir, e.dir, true) * 2;
-  if (sig.radius !== undefined && e.radius !== undefined) s += Math.min(Math.abs(sig.radius - e.radius) / scale, 1);
-  s += Math.min(sizeScore(sig.size, e.length) * 0.3, 1);
-  return s;
-}
-
-function bestIndex<T>(length: number, at: (i: number) => T, score: (t: T) => number, hint: number): number {
-  if (hint >= 0 && hint < length && score(at(hint)) < HINT_SCORE_LIMIT) return hint;
-  let best = -1;
-  let bestScore = Infinity;
-  for (let i = 0; i < length; i++) {
-    const s = score(at(i));
-    if (s < bestScore) {
-      bestScore = s;
-      best = i;
-    }
-  }
-  return bestScore < 4 ? best : -1;
-}
 
 // ---------------------------------------------------------------------------
 // Topology references
@@ -91,9 +33,7 @@ export function resolveFace(st: BuildState, ref: SelRef) {
   if (ref.kind !== 'face') fail('Expected a face');
   const part = getPart(st, ref.partId);
   const topo = topologyOf(part.shape);
-  const scale = partScale(part);
-  const bbox = bboxOf(part.shape);
-  const idx = bestIndex(topo.faceInfo.length, (i) => topo.faceInfo[i], (f) => faceScore(ref.sig, f, scale, bbox), ref.index);
+  const idx = faceIndex(ref.sig, ref.index, topo.faceInfo, bboxOf(part.shape));
   if (idx < 0) fail('Referenced face could not be found');
   return { part, face: topo.faces[idx], index: idx, info: topo.faceInfo[idx] };
 }

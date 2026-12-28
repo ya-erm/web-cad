@@ -1005,7 +1005,7 @@ export function FeatureDialog() {
             </label>
             <div className="fd-control">
               <ExprInput
-                value={String(p[row.key] ?? '')}
+                value={String(p[row.key] ?? (row.key === 'faceX' || row.key === 'faceY' ? '0 mm' : ''))}
                 unit={row.unitKey ? (({ length: 'length', angle: 'angle', number: 'number', any: 'number' } as const)[String(p[row.unitKey] ?? 'any') as 'length'] ?? 'number') : row.unit}
                 onChange={(v) => set(row.key, v)}
               />
@@ -1135,10 +1135,12 @@ export function FeatureDialog() {
       </div>
       <div className="fd-body">
         {draft.type === 'transform' && p.mode === 'free' && (
-          <div className="fd-hint">{t('Drag the center to snap, arrows to move or arcs to rotate. Alt+click sets the pivot. Shift disables snapping.')}</div>
+          <div className="fd-hint">{t('Arrows move by 0.1 mm, arcs rotate by 1°. Shift: 1 mm / 15°, no point snap. Alt: 0.01 mm / 0.1°. Drag the center to snap. Alt+click sets the pivot.')}</div>
         )}
         {draft.type === 'transform' && p.mode === 'align' && (
-          <div className="fd-hint">{t('Pick the moving face first, then the stationary face.')}</div>
+          <div className="fd-hint">{t(draft.params.fromFace?.length && draft.params.toFace?.length
+            ? 'Drag the ring to rotate, the blue arrow for the gap, or the red and green arrows to slide. Shift for larger steps, Alt for finer steps.'
+            : 'Pick the moving face first, then the stationary face.')}</div>
         )}
         {rows.map(renderRow)}
         {draft.type === 'transform' && p.mode === 'align' && (

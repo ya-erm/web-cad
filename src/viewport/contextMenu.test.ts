@@ -32,6 +32,21 @@ afterEach(() => {
   useAssembly.setState({ sources: new Map() });
 });
 
+describe('viewport placement commands', () => {
+  it('retains a group on right click and offers merging only for multiple selected parts', () => {
+    useDoc.setState({ doc: newDocument('Parts') });
+    const selection: SelRef[] = [{ kind: 'part', partId: 'a' }, { kind: 'part', partId: 'b' }];
+    useEditor.setState({ selection });
+    expect(viewportMenu('b').map((item) => item.label)).toEqual(expect.arrayContaining(
+      ['Move and rotate', 'Copy part', 'Align faces', 'Merge parts'].map((key) => t(key)),
+    ));
+    expect(useEditor.getState().selection).toEqual(selection);
+    expect(viewportMenu('other').some((item) => item.label === t('Merge parts'))).toBe(false);
+    useDoc.setState({ readOnly: true });
+    expect(viewportMenu('a').some((item) => item.label === t('Copy part'))).toBe(false);
+  });
+});
+
 describe('viewport context menu export', () => {
   it('resolves a flattened instance selected for export', () => {
     const doc = newDocument('Model');

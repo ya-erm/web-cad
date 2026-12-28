@@ -1212,6 +1212,8 @@ class Runner {
           p.mode = 'align';
           p.fromFace = [await this.planeRef({ face: op.fromFace })];
           p.toFace = [await this.planeRef({ face: op.toFace })];
+          p.faceX = this.expr(op.offset?.[0], 'length', '0 mm');
+          p.faceY = this.expr(op.offset?.[1], 'length', '0 mm');
           p.distance = this.expr(op.gap, 'length', '0 mm');
           p.angle = this.expr(op.angle, 'angle', '0 deg');
           p.flip = !!op.flip;

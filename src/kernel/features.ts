@@ -2084,7 +2084,8 @@ function buildTransform(ctx: Ctx, f: FeatureOf<'transform'>): FeatureOutput {
         if (!parts.some((q) => q.id === source.partId)) fail('Pick a face on the moving part');
         if (!p.copy && parts.some((q) => q.id === target.partId)) fail('Pick a face on a stationary part');
         a = resolvePlaneRef(st, source);
-        b = contactFrame(resolvePlaneRef(st, target), len(ctx, p.distance, 'Gap'), ang(ctx, p.angle, 'Angle'), p.flip);
+        b = contactFrame(resolvePlaneRef(st, target), len(ctx, p.distance, 'Gap'), ang(ctx, p.angle, 'Angle'), p.flip,
+          len(ctx, p.faceX ?? '0 mm', 'X offset'), len(ctx, p.faceY ?? '0 mm', 'Y offset'));
       }
       x = (s) => frameToFrame(s, a, b);
       pt = frameToFramePoint(a, b);

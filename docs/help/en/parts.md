@@ -4,7 +4,7 @@ A part is a separate solid body in the Part Studio. Parts are created by feature
 
 ## Parts list {#parts-list}
 
-Double-click a face in the graphics area to select a whole part. Hold `Shift` to add another. The bottom bar offers [moving, copying and aligning](transform) and **Merge parts** for a multi-selection.
+Double-click a face in the graphics area to select a whole part. Hold `Shift` to add another. Right-click a part in the model or in the list to [move, copy or align parts](transform). Select several parts to also see **Merge parts** in the menu.
 
 The **Parts** list is below the feature list. The header shows the number of parts. With many parts, drag the line between the lists up to give them more room (see [Left panel size](interface#left-panel)).
 

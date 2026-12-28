@@ -616,6 +616,9 @@ export interface TransformParams {
   pivot?: Vec3;
   fromFace?: SelRef[];
   toFace?: SelRef[];
+  /** Offsets along the stationary face axes, independent of the twist. */
+  faceX?: string;
+  faceY?: string;
   fromMate: SelRef[];
   toMate: SelRef[];
   parts: SelRef[];

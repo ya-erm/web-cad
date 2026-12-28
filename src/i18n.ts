@@ -895,8 +895,10 @@ const RU: Record<string, string> = {
   'Pick a face on the moving part': 'Выберите грань перемещаемой детали',
   'Pick a face on a stationary part': 'Выберите грань неподвижной детали',
   'Pick the moving face first, then the stationary face.': 'Сначала выберите грань перемещаемой детали, затем неподвижную грань.',
-  'Drag the center to snap, arrows to move or arcs to rotate. Alt+click sets the pivot. Shift disables snapping.':
-    'Тяните за центр для привязки, за стрелки для сдвига, за дуги для поворота. Alt + щелчок переносит центр. Shift отключает привязку.',
+  'Drag the ring to rotate, the blue arrow for the gap, or the red and green arrows to slide. Shift for larger steps, Alt for finer steps.':
+    'Тяните кольцо для поворота, синюю стрелку для зазора, красную и зелёную для сдвига по грани. Shift увеличивает шаг, Alt уменьшает.',
+  'Arrows move by 0.1 mm, arcs rotate by 1°. Shift: 1 mm / 15°, no point snap. Alt: 0.01 mm / 0.1°. Drag the center to snap. Alt+click sets the pivot.':
+    'Стрелки сдвигают на 0,1 мм, дуги поворачивают на 1°. С Shift — 1 мм и 15° без привязки к точкам. С Alt — 0,01 мм и 0,1°. Тяните центр для привязки. Alt + щелчок переносит центр.',
   'Parts copied. Paste in this Part Studio.': 'Детали скопированы. Вставьте их в этой же Part Studio.',
   'Copied parts are no longer available': 'Скопированные детали больше недоступны',
   'Rotate X': 'Поворот X',

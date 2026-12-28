@@ -77,9 +77,13 @@ function inputsOf(): unknown[] | null {
   if (!doc || !studio) return null;
   const ed = useEditor.getState().editing;
   // a change of a Part Studio it derives from rebuilds it too
-  // Free placement transforms the displayed meshes directly. Only rebuild the solids on acceptance.
-  const draft = ed?.draft.type === 'transform' && ed.draft.params.mode === 'free' ? ed.featureId : ed?.draft;
+  const draft = ed && meshPreview(ed.draft) ? ed.featureId : ed?.draft;
   return [studio.id, studio.features, studio.rollback, studio.parts, studio.configuration, studio.configChoice, doc.units, ed?.index, draft, ed?.isNew, ...derivedInputs(doc, studio)];
+}
+
+// Interactive placement transforms the displayed meshes. Rebuild solids only on acceptance.
+function meshPreview(f: Feature) {
+  return f.type === 'transform' && (f.params.mode === 'free' || f.params.mode === 'align');
 }
 
 function sameInputs(a: unknown[], b: unknown[]) {
@@ -239,7 +243,7 @@ async function run() {
   let preview: Feature | undefined;
   if (ed) {
     upTo = ed.index;
-    if (ed.draft.type !== 'sketch' && !(ed.draft.type === 'transform' && ed.draft.params.mode === 'free')) preview = ed.draft;
+    if (ed.draft.type !== 'sketch' && !meshPreview(ed.draft)) preview = ed.draft;
   }
   const mySeq = ++seq;
   const report = beginBuild(doc, studio.name, mySeq);

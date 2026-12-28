@@ -38,7 +38,27 @@ export function triadStep(handle: TriadHandle, value: number, frame: TriadFrame)
 /** Triad layout in its own units (scaled to a constant screen size). */
 export const TRIAD = { arrowFrom: 0.18, arrowTo: 1, ring: 0.62, ball: 0.09 };
 
+/** Round the resulting offset, including a pasted part's initial spacing. Keep stationary axes exact. */
+export function dragDistance(change: number, keys: Pick<PointerEvent, 'shiftKey' | 'altKey'>, start = 0) {
+  if (Math.abs(change) < 1e-10) return 0;
+  const scale = keys.shiftKey ? 1 : keys.altKey ? 100 : 10;
+  return Math.round((start + change) * scale) / scale - start;
+}
+
+/** Keep the raw accumulated angle in the grab so small pointer movements are never lost. */
+export function dragAngle(radians: number, keys: Pick<PointerEvent, 'shiftKey' | 'altKey'>) {
+  const step = (keys.shiftKey ? 15 : keys.altKey ? 0.1 : 1) * Math.PI / 180;
+  return Math.round(radians / step) * step;
+}
+
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** In a standard view an edge-on arc projects onto the arrow shaft. The arc has no usable drag plane there. */
+export function pickHandle(hits: TriadHandle[], axes: TriadFrame['axes'], ray: Vec3): TriadHandle | null {
+  return hits.find((h) => h.kind === 'center') ??
+    hits.find((h) => h.kind !== 'ring' || Math.abs(dot(axes[h.axis], ray)) > 0.05) ?? null;
+}
+
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 

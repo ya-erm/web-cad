@@ -1,18 +1,38 @@
 import { initMotion } from '../core/partMotion';
 import type { SelRef } from '../core/types';
 import { activeStudio, useDoc } from '../store/docStore';
-import { useEditor } from '../store/editorStore';
+import { useEditor, type ContextMenuItem } from '../store/editorStore';
+import { t } from '../i18n';
 
 export function partIds(selection: SelRef[]) {
   return [...new Set(selection.flatMap((r) => r.kind === 'part' ? [r.partId] : []))];
 }
 
-export function startMotion(mode: 'free' | 'align', ids: string[], copy = false) {
+export function placementItems(ids: string[], face?: SelRef): ContextMenuItem[] {
+  if (useDoc.getState().readOnly || useEditor.getState().editing || !ids.length) return [];
+  const items: ContextMenuItem[] = [
+    { label: t('Move and rotate'), shortcut: 'M', icon: 'transform', action: () => startMotion('free', ids) },
+    { label: t('Copy part'), icon: 'copy', action: () => startMotion('free', ids, true) },
+    { label: t('Align faces'), shortcut: 'J', icon: 'mateConnector', action: () => startMotion('align', ids, false, face) },
+  ];
+  if (ids.length > 1) items.push({
+    label: t('Merge parts'), icon: 'boolean',
+    action: () => {
+      const ed = useEditor.getState();
+      ed.setSelection(ids.map((partId) => ({ kind: 'part', partId })));
+      ed.startFeature('boolean');
+      ed.commitEditing();
+    },
+  });
+  return items;
+}
+
+export function startMotion(mode: 'free' | 'align', ids: string[], copy = false, face?: SelRef) {
   const ed = useEditor.getState();
   const { doc, readOnly } = useDoc.getState();
   if (readOnly || !activeStudio(doc) || ed.editing) return;
   const faces = ed.selection.filter((r) => r.kind === 'face' && r.sig.type === 'PLANE');
-  const source = faces.find((r) => 'partId' in r && (!ids.length || ids.includes(r.partId)));
+  const source = face ?? faces.find((r) => 'partId' in r && (!ids.length || ids.includes(r.partId)));
   if (!ids.length && source && 'partId' in source) ids = [source.partId];
   const target = faces.find((r) => 'partId' in r && !ids.includes(r.partId));
   const parts = ids.map((partId) => ({ kind: 'part' as const, partId }));

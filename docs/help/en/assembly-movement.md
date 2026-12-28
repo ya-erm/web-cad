@@ -15,7 +15,7 @@ When you release the button, the new placement is saved; the whole drag is undon
 
 ### Triad manipulator {#triad}
 
-When one instance that can move is selected, a triad manipulator appears at its center, as in Onshape:
+When you select one movable instance, a triad appears at its center. Arrows move in 0.1 mm steps and arcs rotate in 1° steps. Hold `Shift` for 1 mm and 15° or `Alt` for 0.01 mm and 0.1°.
 
 | Handle | Drag to |
 |---|---|

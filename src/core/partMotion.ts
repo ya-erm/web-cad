@@ -9,6 +9,7 @@ export function initMotion(p: TransformParams, mode: 'free' | 'align') {
     p.rx = p.ry = p.rz = '0 deg';
     delete p.pivot;
   } else {
+    p.faceX = p.faceY = '0 mm';
     p.angle = '0 deg';
     p.distance = '0 mm';
     p.flip = false;
@@ -39,8 +40,9 @@ export function freeMotion(p: TransformParams, center: Vec3, ec: EvalContext) {
   return { from, to, delta, angles, rotate };
 }
 
-export function contactFrame(target: PlaneFrame, gap: number, twist: number, flip: boolean): PlaneFrame {
+export function contactFrame(target: PlaneFrame, gap: number, twist: number, flip: boolean, x = 0, y = 0): PlaneFrame {
   const normal = flip ? target.normal : v3.neg(target.normal);
   const xDir = rotateVec(target.xDir, target.normal, twist);
-  return { normal, xDir, yDir: v3.cross(normal, xDir), origin: v3.add(target.origin, v3.scale(target.normal, gap)) };
+  const center = v3.add(target.origin, v3.add(v3.scale(target.xDir, x), v3.scale(target.yDir, y)));
+  return { normal, xDir, yDir: v3.cross(normal, xDir), origin: v3.add(center, v3.scale(target.normal, gap)) };
 }

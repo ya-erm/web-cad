@@ -1,9 +1,33 @@
 // Triad manipulator geometry: dragging along an arrow's axis and about an arc's axis.
 
 import { describe, expect, it } from 'vitest';
-import { angleAbout, closestOnAxis, placedTriad, rayPlane, triadStep, wrapAngle } from './triad';
+import { angleAbout, closestOnAxis, dragAngle, dragDistance, pickHandle, placedTriad, rayPlane, TRIAD_AXES, triadStep, wrapAngle } from './triad';
 
 describe('triad manipulator', () => {
+  it('snaps the total offset and rotation, preserving stationary axes and typed values', () => {
+    const normal = { altKey: false, shiftKey: false };
+    const coarse = { ...normal, shiftKey: true };
+    const fine = { ...normal, altKey: true };
+    expect(25.549 + dragDistance(0.09, normal, 25.549)).toBeCloseTo(25.6);
+    expect(dragDistance(0, coarse, 25.549)).toBe(0);
+    expect(dragDistance(-3.726, coarse)).toBe(-4);
+    expect(dragDistance(-3.726, fine)).toBe(-3.73);
+    const deg = Math.PI / 180;
+    expect(dragAngle(42.27 * deg, normal) / deg).toBeCloseTo(42);
+    expect(dragAngle(-42.27 * deg, coarse) / deg).toBeCloseTo(-45);
+    expect(dragAngle(42.27 * deg, fine) / deg).toBeCloseTo(42.3);
+    expect(triadStep({ kind: 'arrow', axis: 0 }, 0.0123, { o: [0, 0, 0], axes: TRIAD_AXES }).delta[0]).toBe(0.0123);
+  });
+
+  it('selects the arrow through an edge-on arc and keeps face-on arcs and the center usable', () => {
+    const arrow = { kind: 'arrow', axis: 0 } as const;
+    const ring = { kind: 'ring', axis: 1 } as const;
+    expect(pickHandle([ring, arrow], TRIAD_AXES, [0, 0, -1])).toBe(arrow);
+    expect(pickHandle([ring, arrow], TRIAD_AXES, [0, -1, 0])).toBe(ring);
+    expect(pickHandle([ring, arrow, { kind: 'center' }], TRIAD_AXES, [0, 0, -1])?.kind).toBe('center');
+    expect(pickHandle([ring], TRIAD_AXES, [1, 0, 0])).toBeNull();
+  });
+
   it('an arrow follows the point of its axis nearest to the mouse ray', () => {
     // looking down −Y at the X axis: the ray through x = 7 meets the axis at t = 7
     expect(closestOnAxis([7, 50, 3], [0, -1, 0], [0, 0, 0], [1, 0, 0])).toBeCloseTo(7);

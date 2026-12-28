@@ -462,6 +462,8 @@ export const FORMS: Partial<Record<FeatureType, Row[]>> = {
     { kind: 'sel', key: 'toFace', when: (p) => p.mode === 'align' },
     { kind: 'expr', key: 'distance', label: 'Gap', unit: 'length', when: (p) => p.mode === 'align' },
     { kind: 'expr', key: 'angle', label: 'Angle', unit: 'angle', when: (p) => p.mode === 'align' },
+    { kind: 'expr', key: 'faceX', label: 'X offset', unit: 'length', when: (p) => p.mode === 'align' },
+    { kind: 'expr', key: 'faceY', label: 'Y offset', unit: 'length', when: (p) => p.mode === 'align' },
     { kind: 'check', key: 'flip', label: 'Flip normal', when: (p) => p.mode === 'align' },
     { kind: 'sel', key: 'toMate', when: (p) => p.mode === 'mates' },
     { kind: 'sel', key: 'direction', when: (p) => p.mode === 'translateEntity' },

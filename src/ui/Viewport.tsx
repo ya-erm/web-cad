@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Engine } from '../viewport/engine';
 import { getEngine, setEngine } from '../viewport/engineRef';
 import { useEditor, type SectionState } from '../store/editorStore';
-import { activeStudio, useDoc } from '../store/docStore';
-import { partIds, startMotion } from './partPlacement';
+import { useDoc } from '../store/docStore';
 import './placement.css';
 import { ContextTools } from '../assembly/ContextTools';
 import { formatNumber, LENGTH_FACTOR } from '../core/expr';
@@ -114,35 +113,6 @@ function SectionPanel({ s }: { s: SectionState }) {
   );
 }
 
-function PartActions() {
-  const studio = useDoc((s) => !s.readOnly && !!activeStudio(s.doc));
-  const editing = useEditor((s) => !!s.editing);
-  const selection = useEditor((s) => s.selection);
-  const build = useEditor((s) => s.build);
-  if (!studio || editing) return null;
-  const ids = partIds(selection);
-  if (!ids.length || !ids.every((id) => build?.parts.some((p) => p.id === id))) return null;
-  const merge = () => {
-    const ed = useEditor.getState();
-    ed.startFeature('boolean');
-    ed.commitEditing();
-  };
-  return (
-    <div className="part-actions">
-      <button title={t('Move and rotate') + ' (M)'} onClick={() => startMotion('free', ids)}>
-        <Icon name="transform" size={17} />{t('Move')}<kbd>M</kbd>
-      </button>
-      <button title={t('Copy part')} onClick={() => startMotion('free', ids, true)}>
-        <Icon name="copy" size={16} />{t('Copy')}
-      </button>
-      <button title={t('Align faces') + ' (J)'} onClick={() => startMotion('align', ids)}>
-        <Icon name="mateConnector" size={16} />{t('Align faces')}<kbd>J</kbd>
-      </button>
-      {ids.length > 1 && <button onClick={merge}><Icon name="boolean" size={16} />{t('Merge parts')}</button>}
-    </div>
-  );
-}
-
 export function Viewport() {
   const ref = useRef<HTMLDivElement>(null);
   const kernelReady = useEditor((s) => s.kernelReady);
@@ -177,7 +147,6 @@ export function Viewport() {
   return (
     <>
       <div className="viewport" ref={ref} />
-      <PartActions />
       <ContextTools />
       <div className="view-menu">
         <button className="icon-btn" title={`${t('Zoom to fit')} (F)`} onClick={() => view({ kind: 'fit' })}>

@@ -27,6 +27,13 @@ describe('agent API', () => {
     expect(dock.error).toBeUndefined();
     expect(dock.model!.parts[1].bboxMin).toEqual([10, 0, 12]);
     expect(dock.model!.parts[1].bboxMax).toEqual([40, 20, 22]);
+    const slide = await s.run([{
+      op: 'transform', mode: 'align', parts: 'Part 2', gap: 3, angle: 90, offset: [4, -2],
+      fromFace: { part: 'Part 2', normal: '-z' }, toFace: { part: 'Part 1', normal: 'z' },
+    }]);
+    expect(slide.error).toBeUndefined();
+    expect(slide.model!.parts[1].bboxMin).toEqual([19, -7, 13]);
+    expect(slide.model!.parts[1].bboxMax).toEqual([39, 23, 23]);
     const invalid = await s.run([{
       op: 'transform', mode: 'align', parts: 'all',
       fromFace: { part: 'Part 2', normal: 'z' }, toFace: { part: 'Part 1', normal: 'z' },

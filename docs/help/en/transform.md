@@ -6,21 +6,37 @@ Moves, rotates or scales parts — or copies of them.
 
 ## Moving with the mouse {#free}
 
-Double-click a face or select one or more rows in the [Parts list](parts). Click **Move** on the selection bar or press `M`. You can also drag a selected part directly. All changes up to ✓ or `Enter` form a single history step. Press `Esc` to discard the preview.
+Double-click a face or select one or more rows in the [Parts list](parts). Press `M`, choose **Move and rotate** from the part's context menu or drag a selected part directly. The whole part moves with its color, edges and opacity intact. All changes up to ✓ or `Enter` form a single history step. Press `Esc` to discard the preview.
 
 - Drag the center ball or the part itself to move in the screen plane. An orange dot marks a nearby vertex, edge midpoint, circle center or planar face center on another part. The grab point snaps there in 3D. Hold `Shift` to disable snapping.
 - Drag an arrow to translate along its axis or an arc to rotate. Click an arrow or arc to enter a precise distance or angle. The dialog shows the resulting X, Y and Z translations and rotations.
 - The default pivot is the center of the selection's bounding box. `Alt`+click to relocate it, for example to a vertex or hole center. `Alt`+click the ball to reset it. To match two vertices, place the pivot on the first and drag it to the second.
 
+### Drag increments
+
+| While dragging | Translation | Rotation |
+|---|---|---|
+| No modifier | 0.1 mm | 1° |
+| `Shift` | 1 mm | 15° |
+| `Alt` | 0.01 mm | 0.1° |
+
+These increments also apply to copies and face alignment. You can change modifiers during a drag. Geometry snaps and typed values retain their precision.
+
 ## Copying {#copy}
 
-Select parts and press `Ctrl+C`, then `Ctrl+V` in the same Part Studio. On Mac, `Cmd` works too. A copy appears to the right with a 5 mm gap. Position it and click ✓. You can also click **Copy** or start dragging with `Ctrl` or `Cmd` held down. The copy uses the source bodies at this point in the history.
+Select parts and press `Ctrl+C`, then `Ctrl+V` in the same Part Studio. On Mac, `Cmd` works too. A copy appears to the right with a 5 mm gap. Position it and click ✓. You can also choose **Copy part** from the context menu or start dragging with `Ctrl` or `Cmd` held down. The copy uses the source bodies at this point in the history.
 
 ## Align faces {#align}
 
 Press `J`, select a planar face of the moving part, then a planar face of the stationary part. Their centers coincide and their normals face each other. Set the **Gap** or **Angle**, click **Rotate 90°** or check **Flip normal**. To move a group, select the parts before pressing `J`.
 
-Alignment keeps references to the faces. To join the bodies afterwards, select both parts and click **Merge parts**. This creates a separate [Boolean](boolean) feature.
+You can also right-click a planar face and choose **Align faces**. A manipulator appears at the joint when you select the second face.
+
+- Drag the blue ring to turn the part around the stationary face normal. The ring faces the camera so you can grab it even from the side.
+- Drag the blue arrow to change the gap. The red and green arrows control X and Y offsets along the stationary face. Drag the center to slide in both directions in the plane of the face.
+- Click a ring or arrow to enter an increment. The dialog fields set the resulting values.
+
+Alignment keeps references to the faces. To join the bodies afterwards, select both parts and choose **Merge parts** from either part's context menu. This creates a separate [Boolean](boolean) feature.
 
 ## Steps {#steps}
 
