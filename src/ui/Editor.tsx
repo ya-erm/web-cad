@@ -673,11 +673,11 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   return (
     <div className={'editor' + (tab.type === 'drawing' ? ' editor-drawing' : '') + (readOnly ? ' editor-viewing' : '')}>
       <TopBar onBack={back} assistant={enabled && (
-        <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} title={t('Assistant')}
+        <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} aria-label={t('AI Assistant')}
           aria-pressed={chat} onClick={() => setChat(!chat)}>
           <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <path d="m8 3 2.1 5.9L16 11l-5.9 2.1L8 19l-2.1-5.9L0 11l5.9-2.1zM16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
-          </svg><span>{t('Assistant')}</span>
+          </svg><span>{t('AI Assistant')}</span>
         </button>
       )} />
       {/* banners under the top bar (a grid row of their own, empty without them) */}

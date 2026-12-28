@@ -29,7 +29,11 @@ it('requires fresh scoped tickets, limits grants to the owner and enforces role 
     expect(await (await post('access', token)).json()).toEqual({ role: 'edit', admin: true });
     expect((await post('access', token)).status).toBe(401);
     expect((await post('admin', ticket('admin',user))).status).toBe(403);
-    const input = { mode: 'ask', message: 'size?', context: {} };
+    const conversation = { document: 'doc', workspace: 'main', thread: 'thread' };
+    const read = { ...conversation, action: 'read' };
+    const input = { mode: 'ask', message: 'size?', context: {}, conversation };
+    expect((await post('history', ticket('chat',user), read)).status).toBe(403);
+    expect((await post('history', ticket('access'), read)).status).toBe(401);
     expect((await post('chat', ticket('chat',user), input)).status).toBe(403);
     const settings = { role: 'ask', limit: 1 };
     expect((await post('grant', ticket('grant',user), settings)).status).toBe(403);
@@ -38,9 +42,13 @@ it('requires fresh scoped tickets, limits grants to the owner and enforces role 
     expect(await (await post('chat', ticket('chat',user), input)).text()).toContain('"answer":"OK"');
     expect((await post('chat', ticket('chat',user), input)).status).toBe(429);
     expect(generate).toHaveBeenCalledTimes(1);
+    expect((await (await post('history', ticket('chat', user), read)).json()).messages)
+      .toMatchObject([{ who: 'user', text: 'size?' }, { who: 'assistant', text: 'OK' }]);
+    expect((await (await post('history', ticket('chat'), read)).json()).messages).toEqual([]);
     const admin = await (await post('admin', ticket('admin'))).json();
     expect(admin.usage[user]).toEqual({ requests: 1, tokens: 17 });
     expect((await post('grant', ticket('grant'), { ...settings, role: 'off' })).status).toBe(200);
+    expect((await post('history', ticket('chat',user), read)).status).toBe(403);
     expect((await post('chat', ticket('chat',user), input)).status).toBe(403);
   } finally {
     server.close();

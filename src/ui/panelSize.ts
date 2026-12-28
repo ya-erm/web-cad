@@ -51,6 +51,12 @@ function save(key: string, v: number | null) {
 export const loadWidth = () => load(WIDTH_KEY, (v) => v > 0);
 /** null: back to the usual width. */
 export const saveWidth = (w: number | null) => save(WIDTH_KEY, w);
+const CHAT_WIDTH_KEY = 'webcad.assistant.width';
+export const DEFAULT_CHAT_WIDTH = 364;
+export const clampChatWidth = (w: number, windowWidth: number) =>
+  Math.round(Math.min(680, windowWidth <= 850 ? windowWidth : windowWidth * 0.56, Math.max(310, w)));
+export const loadChatWidth = () => load(CHAT_WIDTH_KEY, w => w >= 310 && w <= 680) ?? DEFAULT_CHAT_WIDTH;
+export const saveChatWidth = (w: number | null) => save(CHAT_WIDTH_KEY, w);
 export const loadSplit = (kind: SplitKind) => load(splitKey(kind), (v) => v > 0 && v < 1);
 /** null: back to the usual share. */
 export const saveSplit = (kind: SplitKind, share: number | null) => save(splitKey(kind), share);

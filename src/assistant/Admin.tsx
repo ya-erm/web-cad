@@ -33,8 +33,8 @@ export function Admin({ user }: { user: string }) {
         {u.id !== user && <fieldset disabled={busy}>
           <select aria-label={tr('Доступ','Access')} name="role" defaultValue={settings?.role ?? 'off'}>
             <option value="off">{tr('Выключен', 'Off')}</option>
-            <option value="ask">{tr('Обсуждение', 'Discuss')}</option>
-            <option value="edit">{tr('Правки', 'Edit')}</option>
+            <option value="ask">{tr('Только ответы', 'Answers only')}</option>
+            <option value="edit">{tr('Ответы и правки', 'Answers and edits')}</option>
           </select>
           <input type="number" name="limit" required min={1} max={500} defaultValue={settings?.limit ?? 10} aria-label={tr('Запросов в сутки','Daily requests')} />
           <button className="btn small">{tr('Сохранить','Save')}</button>

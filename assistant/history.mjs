@@ -1,0 +1,87 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { chmodSync } from 'node:fs';
+
+const valid = (s, limit) => typeof s === 'string' && s.length > 0 && s.length <= limit && !s.includes('\0');
+
+export function openHistory(file) {
+  const db = new DatabaseSync(file);
+  chmodSync(file, 0o600);
+  db.exec(`
+    PRAGMA secure_delete = ON;
+    PRAGMA busy_timeout = 3000;
+    CREATE TABLE IF NOT EXISTS messages (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, thread TEXT NOT NULL,
+      uid TEXT NOT NULL, who TEXT NOT NULL, body TEXT NOT NULL, label TEXT,
+      UNIQUE(scope, thread, uid)
+    );
+    CREATE INDEX IF NOT EXISTS timeline ON messages(scope, thread, seq);
+    CREATE TABLE IF NOT EXISTS deleted (scope TEXT, thread TEXT, PRIMARY KEY(scope, thread));
+  `);
+  const removed = db.prepare('SELECT 1 FROM deleted WHERE scope=? AND thread=?');
+  const insert = db.prepare('INSERT INTO messages(scope,thread,uid,who,body,label) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING');
+  const recent = db.prepare(`SELECT seq,who,body AS text,label FROM messages
+    WHERE scope=? AND thread=? AND seq<? ORDER BY seq DESC LIMIT ?`);
+  const list = db.prepare(`SELECT m.thread AS id,substr(m.body,1,100) AS title FROM messages m
+    JOIN (SELECT min(seq) AS first,max(seq) AS last FROM messages WHERE scope=? GROUP BY thread) t
+    ON m.seq=t.first ORDER BY t.last DESC`);
+  function transaction(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      fn();
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  function open(user, { document, workspace, thread }) {
+    if (!valid(document, 256) || !valid(workspace, 256) || (thread != null && !valid(thread, 100))) throw Error('Invalid scope');
+    const scope = JSON.stringify([user,document,workspace]);
+    function append(who, text, label, uid = randomUUID()) {
+      if (!thread || !['user','assistant','system'].includes(who) || !valid(text, 131072) ||
+          (label != null && !valid(label, 4096)) || !valid(uid, 100)) throw Error('Invalid message');
+      if (removed.get(scope, thread)) return false;
+      insert.run(scope, thread, uid, who, text, label ?? null);
+      return true;
+    }
+    return {
+      append,
+      context() {
+        if (!thread || removed.get(scope, thread)) throw Error('Missing thread');
+        return recent.all(scope, thread, Number.MAX_SAFE_INTEGER, 10).reverse()
+          .map(({ who, text, label }) => ({ who, text: text.slice(0,1800), label }));
+      },
+      history(input) {
+        if (input.action === 'read') {
+          const dialogs = list.all(scope);
+          const selected = thread && !removed.get(scope, thread) ? thread : dialogs[0]?.id;
+          const before = input.before ?? Number.MAX_SAFE_INTEGER;
+          if (!Number.isSafeInteger(before) || before < 1) throw Error('Invalid cursor');
+          const rows = selected ? recent.all(scope, selected, before, 61) : [];
+          return { dialogs, thread: selected, messages: rows.slice(0,60).reverse(), more: rows.length > 60 };
+        }
+        if (!thread) throw Error('Missing thread');
+        if (input.action === 'delete') {
+          transaction(() => {
+            db.prepare('DELETE FROM messages WHERE scope=? AND thread=?').run(scope, thread);
+            db.prepare('INSERT OR IGNORE INTO deleted VALUES(?,?)').run(scope, thread);
+          });
+        } else if (input.action === 'import' && thread.startsWith('legacy-') &&
+            Array.isArray(input.messages) && input.messages.length <= 60) {
+          transaction(() => {
+            for (const {who,text,label,id} of input.messages) {
+              if (!valid(id, 100)) throw Error('Missing message id');
+              append(who, text, label, id);
+            }
+          });
+        } else if (input.action === 'note') {
+          if (!append('system', input.text, null, input.id)) throw Error('Deleted thread');
+        } else throw Error('Unsupported action');
+        return { ok:true };
+      },
+    };
+  }
+  return { open, close: () => db.close() };
+}

@@ -7,13 +7,17 @@ import { changeDimensions, validateOps } from './operations';
 const tab = emptyDocument('test').tabs[0] as PartStudioTab;
 describe('assistant operation boundary', () => {
   it.each([
-    { op: 'delete', feature: 'A' }, { op: 'version' }, { op: 'derived', document: 'foreign' },
-    { op: 'feature', type: 'import', params: {} }, { op: 'studio', name: 'other' }, { op: 'note', text: 'a', at: [0, 0] },
-    { op: 'sketch', shapes: [{ type: 'gear', teeth: 9999999 }] },
-    { op: 'set', feature: 'Extrude 1', params: { profiles: [] } },
     { op: 'fillet', edges: 'selected', radius: 1 },
-  ])('refuses $op outside its scope', (op) => {
+    { op: 'set', feature: 'Extrude 1', params: JSON.parse('{"__proto__":{}}') },
+    { op: 'feature', params: { x: Infinity } },
+    { op: '' }, null,
+  ])('rejects invalid input %j', (op) => {
     expect(() => validateOps(tab, [op], [])).toThrow();
+  });
+  it('accepts multi-tab plans and delegates the vocabulary to Agent API', () => {
+    const plan = [{ op: 'studio', name: 'second' }, ...Array.from({length: 21}, (_, i) =>
+      ({ op: 'variable', name: 'v' + i, value: i })), { op: 'assembly' }, { op: 'drawing' }];
+    expect(validateOps(tab, plan, [])).toEqual(plan);
   });
   it('updates driving values without mutating the draft', () => {
     const sk: SketchData = { entities: [], plane: { kind:'std', name:'top' },

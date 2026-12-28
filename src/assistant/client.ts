@@ -9,21 +9,26 @@ interface Settings {
   usage: Record<string, { tokens: number; requests: number }>;
 }
 
-async function request(user: string, action: 'access' | 'chat' | 'admin' | 'grant', data: unknown, signal?: AbortSignal, target?: string) {
+async function request(user: string, action: 'access' | 'chat' | 'history' | 'admin' | 'grant', data: unknown, signal?: AbortSignal, target?: string) {
   const timeout = AbortSignal.timeout(action === 'chat' ? 205000 : 20000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const query = new URLSearchParams({ assistant: action });
+  const query = new URLSearchParams({ assistant: action === 'history' ? 'chat' : action });
   if (target) query.set('target', target);
   const auth = await fetch('https://api.cad.ya-erm.ru/auth/session?' + query, {
     headers: { 'X-WebCAD-User': user }, cache: 'no-store', credentials: 'include', signal: stop, redirect: 'error',
   });
   const { ticket, users } = await auth.json() as { ticket?: string; users?: Users[] };
   if (!auth.ok || !ticket || user !== useCloudSync.getState().accountId) throw Error('403');
-  const body = JSON.stringify(data);
-  if (new TextEncoder().encode(body).length > 159000) throw Error('413');
+  let body: BodyInit = JSON.stringify(data);
+  const size = new TextEncoder().encode(body).length;
+  if (size > 159000) {
+    if (action !== 'chat' || size > 480000) throw Error('413');
+    body = await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    if (body.size > 159000) throw Error('413');
+  }
   const response = await fetch(service + action, {
     method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: stop,
-    headers: { Authorization: 'Bearer ' + ticket, 'Content-Type': 'application/json' }, body,
+    headers: { Authorization: 'Bearer ' + ticket, 'Content-Type': typeof body === 'string' ? 'application/json' : 'application/gzip' }, body,
   });
   if (!response.ok) throw Error(String(response.status));
   return { response, users };
@@ -31,6 +36,9 @@ async function request(user: string, action: 'access' | 'chat' | 'admin' | 'gran
 
 export async function access(user: string, signal?: AbortSignal): Promise<Access> {
   return (await request(user, 'access', {}, signal)).response.json();
+}
+export async function historyRequest(user: string, body: unknown, signal?: AbortSignal) {
+  return (await request(user, 'history', body, signal)).response.json();
 }
 export async function directory(user: string) {
   const { response, users } = await request(user, 'admin', {});

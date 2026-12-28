@@ -3,6 +3,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { codex } from './codex.mjs';
+import { openHistory } from './history.mjs';
+import { gunzipSync } from 'node:zlib';
 
 const origin = 'https://cad.ya-erm.ru';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -28,6 +30,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
     used.set(ticket.nonce, ticket.expires);
     return ticket;
   }
+  const history = openHistory(file + '.sqlite');
   let running;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -38,10 +41,11 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
     res.setHeader('Access-Control-Allow-Methods', 'POST');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (req.method !== 'POST' || !/^\/(access|chat|admin|grant)$/.test(req.url)) return finish(404);
+    if (req.method !== 'POST' || !/^\/(access|chat|history|admin|grant)$/.test(req.url)) return finish(404);
     const purpose = req.url.slice(1);
     try {
-      const ticket = consume(req.headers.authorization, purpose);
+      // Both parts of the conversation use a fresh, one-time chat capability.
+      const ticket = consume(req.headers.authorization, purpose === 'history' ? 'chat' : purpose);
       if (!ticket) return finish(401);
       const { id, target } = ticket;
       const admin = id === owner;
@@ -50,14 +54,18 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       if (purpose === 'access') return finish(200, { role, admin });
       const day = new Date().toISOString().slice(0, 10);
       if (purpose === 'admin') return finish(200, { grants: state.grants, usage: state.day === day ? state.usage : {} });
-      if (purpose === 'chat' && role === 'off') return finish(403);
+      if (role === 'off') return finish(403);
       let size = 0;
       const chunks = [];
       for await (const chunk of req) {
         if ((size += chunk.length) > 160000) return finish(413);
         chunks.push(chunk);
       }
-      const input = JSON.parse(Buffer.concat(chunks).toString());
+      const bytes = Buffer.concat(chunks);
+      const json = purpose === 'chat' && req.headers['content-type'] === 'application/gzip'
+        ? gunzipSync(bytes, { maxOutputLength: 480000 }) : bytes;
+      const input = JSON.parse(json.toString());
+      if (purpose === 'history') return finish(200, history.open(id, input).history(input));
       if (purpose === 'grant') {
         if (!uuid.test(target) || target === owner || !['off','ask','edit'].includes(input.role)
             || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 500) return finish(400);
@@ -74,6 +82,13 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       if (state.day !== day) { state.day = day; state.usage = {}; }
       const usage = state.usage[id] ??= { requests: 0, tokens: 0 };
       if (!admin && usage.requests >= state.grants[id].limit) return finish(429);
+      // Older, cached clients supply their own recent messages until the next reload.
+      const { conversation, label, messageId, ...prompt } = input;
+      const dialog = conversation && history.open(id, conversation);
+      if (dialog) {
+        prompt.history = dialog.context();
+        dialog.append('user', input.message, label, messageId);
+      }
       usage.requests++;
       save();
       const controller = new AbortController();
@@ -85,8 +100,9 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       status('starting');
       const timer = setInterval(() => status('working'), 12000);
       try {
-        const result = await generate(input, AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]), status);
+        const result = await generate(prompt, AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]), status);
         if (controller.signal.aborted) throw Error('cancelled');
+        if (dialog && result.ops[0]?.op !== 'inspect' && !dialog.append('assistant', result.answer)) throw Error('Deleted thread');
         usage.tokens += result.tokens;
         save();
         emit(result);
@@ -99,6 +115,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       }
     } catch { finish(400); }
   });
+  server.once('close', history.close);
   server.requestTimeout = 15000;
   return server;
 }

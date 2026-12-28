@@ -4,6 +4,8 @@ import { activeTab } from '../store/docStore';
 import type { EditorState } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
 import { useFocus } from './focus';
+import { pipePlan, ports } from './pipes';
+import { LENGTH_FACTOR } from '../core/expr';
 
 export interface Focus {
   refs: SelRef[];
@@ -25,8 +27,11 @@ function featureData(f: Feature, detailed: boolean) {
 export async function contextOf(doc: CadDocument, ed: EditorState, focus: Focus) {
   const tab = activeTab(doc)!;
   const build = ed.building || tab.type === 'drawing' ? null : ed.build;
-  const refs = focus.refs.map(r => r.kind === 'face'
-    ? { ...r, sourceFeature: build?.parts.find(p => p.id === r.partId)?.faceFeatures?.[r.index] } : r);
+  const refs = focus.refs.map(r => {
+    if (r.kind !== 'face') return r;
+    const part = build?.parts.find(p => p.id === r.partId);
+    return { ...r, part: part?.name, geometry: part?.faces[r.index], sourceFeature: part?.faceFeatures?.[r.index] };
+  });
   const important = new Set([...focus.features, ...refs.flatMap(r => 'sourceFeature' in r && r.sourceFeature ? [r.sourceFeature] : [])]);
   const measurements = build && focus.refs.length && focus.refs.length <= 16 && !ed.editing
     ? await measureSelection(build, tab.id, focus.refs).catch(() => undefined) : undefined;
@@ -34,7 +39,9 @@ export async function contextOf(doc: CadDocument, ed: EditorState, focus: Focus)
     document: doc.name, workspace: doc.workspace?.name, units: doc.units, active: tab.name, type: tab.type,
     tabs: doc.tabs.map(({ id, name, type }) => ({ id, name, type })),
     selection: { ...focus, refs }, measurements, geometryUnits: 'mm',
-    parts: build?.parts.slice(0, 100).map(({ id, name, bbox }) => ({ id, name, bbox })),
+    parts: build?.parts.slice(0, 100).map(p => ({
+      id: p.id, name: p.name, bbox: p.bbox, ports: tab.type === 'partStudio' ? ports(p).slice(0, 8) : undefined,
+    })),
     draft: ed.editing && featureData(ed.editing.draft, true),
   };
   if (tab.type === 'drawing') {
@@ -44,7 +51,9 @@ export async function contextOf(doc: CadDocument, ed: EditorState, focus: Focus)
   if (tab.type === 'assembly') return { ...common, instances: tab.instances, mates: tab.mates, relations: tab.relations };
   const all = configuredFeatures(tab);
   const features = all.filter((f, i) => important.has(f.id) || i >= all.length - 120 || f.type === 'variable');
+  const pipe = build && pipePlan(build.parts, focus.refs, LENGTH_FACTOR[doc.units.length]);
   return { ...common, rollback: tab.rollback, omitted: all.length - features.length,
+    connectPipe: pipe ? { bend: pipe.bend, straight: pipe.straight, lengthsMm: pipe.lengthsMm } : undefined,
     features: features.map(f => ({ ...featureData(f, important.has(f.id)), status: build?.statuses[f.id] })) };
 }
 
