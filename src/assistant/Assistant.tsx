@@ -125,7 +125,8 @@ function Dialogs({ user,doc,sessions,select,removed }: Owner & {
               <span data-tip={name}>{name}</span>
               {time != null && <time dateTime={new Date(time).toISOString()}>{dateFormat.format(time)}</time>}
             </small>
-            {d.title}{state && <small>{state}</small>}
+            <span className="ai-dialog-title">{d.title}</span>
+            {state && <small>{state}</small>}
           </button>
           <button disabled={history.loading || !!session?.status || inProgress(remote) || remote==='applying'} className="icon-btn danger"
             aria-label={tr('Удалить чат','Delete chat')} data-tip={tr('Удалить чат','Delete chat')} onClick={async () => {
