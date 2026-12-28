@@ -15,6 +15,12 @@ caption: Choose the Part Studio on the left, then a part on the right. Clicking 
 width: 600
 ```
 
+## Copying {#copy}
+
+Select one or more instances and press `Ctrl+C`, then `Ctrl+V` within the same assembly. On Mac, `Cmd` works too. You can also choose **Duplicate** from the model or list context menu. The copies appear nearby and are selected. To place a copy directly, hold `Ctrl` or `Cmd` when you start dragging an instance, the center ball or an arrow. Press `Esc` before releasing the mouse to cancel the drag.
+
+Copies reference the same source parts and configurations. A set of copies keeps its relative placement. Fixes, groups and mates in the current assembly are left on the originals. Picking a part within a subassembly copies the whole subassembly instance.
+
 ## Instances {#instances}
 
 The **Instances** list on the left shows all instances; their names are the part name with a number: "Part 1 <1>", "Part 1 <2>". To give the list more room, drag the line between it and **Mates**, or the panel's right edge — see [Left panel size](interface#left-panel).
@@ -24,7 +30,7 @@ The **Instances** list on the left shows all instances; their names are the part
 - **Hide / Show:** use the eye icon in the row or the list’s context menu. In the graphics area, right-click a face, edge, or vertex and choose **Hide** to hide the picked instance. For a part inside a sub-assembly, this hides the entire sub-assembly instance. To show a hidden instance again, click its eye icon in the **Instances** list.
 - **Edit part:** right-click a part in the list or on its geometry, including inside a sub-assembly. WebCAD opens the source Part Studio, selects the part, and scrolls the **Parts** list to it. If the part only exists in another configuration, choose that configuration above the feature list.
 - **Export part model:** right-click a part in the list or its geometry, including parts inside sub-assemblies. The [export dialog](import-export#export-assembly-part) saves the part in the selected instance's configuration.
-- **Delete:** the trash button in the toolbar, the `Del` key or the menu item.
+- Delete an instance with the trash button, `Del`, `Backspace` or the context menu.
 
 At the top of the list, the **Default geometry** group (collapsed; click its header to open it) holds the assembly's **Origin** and its planes **Top**, **Front**, **Right**. In an assembly the planes are hidden at first — only the origin is shown, so they do not get in the way of the parts; the eye in a row shows or hides it in the graphics area (the origin too). The assembly keeps this choice. The planes and the origin are only references to look at: mates are made between the instances' faces, edges and connectors.
 

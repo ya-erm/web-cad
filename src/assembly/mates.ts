@@ -249,7 +249,7 @@ export function implicitFrame(mesh: PartMesh, ref: { kind: 'face' | 'edge' | 've
 export const worldFrame = (pl: Placement, f: Frame): Frame => ({ R: mul(pl.R, f.R), o: add(mulVec(pl.R, f.o), pl.t) });
 
 /** What the solver needs of a mate; `rigid` — a fixed relation instead of the type's (members of a group). */
-export type MateSpec = Pick<AssemblyMate, 'type' | 'flip' | 'angle' | 'offset' | 'limits'> & { rigid?: Frame };
+export type MateSpec = Pick<AssemblyMate, 'type' | 'flip' | 'angle' | 'offset' | 'offsetX' | 'offsetY' | 'limits'> & { rigid?: Frame };
 
 const clampTo = (v: number, lo?: number, hi?: number) => Math.min(hi ?? Infinity, Math.max(lo ?? -Infinity, v));
 const DEG = Math.PI / 180;
@@ -278,7 +278,7 @@ export function constrainRelative(m: MateSpec, rel: Frame): Frame {
   const off = m.offset ?? 0;
   switch (m.type) {
     case 'fastened':
-      return { R: mul(rotZ(fixedTurn), F), o: [0, 0, off] };
+      return { R: mul(rotZ(fixedTurn), F), o: [m.offsetX ?? 0, m.offsetY ?? 0, off] };
     case 'revolute':
       return { R: mul(rotZ(theta), F), o: [0, 0, off] };
     case 'slider':

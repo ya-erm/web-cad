@@ -375,6 +375,8 @@ export async function runAssemblyOps(doc: CadDocument, ops: AssemblyOp[], host: 
           flip: op.flip ?? nearestFlip(src, a, ea, eb, op.type),
           ...(op.angle ? { angle: op.angle } : {}),
           ...(op.offset !== undefined ? { offset: len(op.offset, 'offset') } : {}),
+          ...(op.type === 'fastened' && op.offsetX !== undefined ? { offsetX: len(op.offsetX, 'offsetX') } : {}),
+          ...(op.type === 'fastened' && op.offsetY !== undefined ? { offsetY: len(op.offsetY, 'offsetY') } : {}),
           ...(limits ? { limits } : {}),
         };
         a.mates = [...(a.mates ?? []), mate];

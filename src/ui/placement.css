@@ -1,7 +1,14 @@
-.feature-dialog .fd-control select.transform-mode {
+.feature-dialog .fd-control select.transform-mode,
+.mate-dialog .fd-control select {
   appearance: none;
   padding: 0 24px 0 8px;
   background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='none' stroke='%232b3138' stroke-width='1.5' d='M.7.8 5 5 9.3.8'/%3E%3C/svg%3E") no-repeat right 8px center;
+}
+.mate-dialog .mate-actions {
+  flex-wrap: wrap;
+}
+.mate-dialog .mate-actions .btn {
+  white-space: nowrap;
 }
 .context-tools {
   top: 10px;

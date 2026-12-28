@@ -15,8 +15,8 @@ import type { BuildResult, PartMesh, SketchResult, ThreadResult } from '../kerne
 import { edgeSig, faceSig, vertexSig } from '../kernel/sigs';
 import { useEditor, refKey, sameRef, type EditorState } from '../store/editorStore';
 import { activeAssembly, activeStudio, activeTab, hiddenIn, setInstanceHidden, useDoc } from '../store/docStore';
-import { assemblyDragEnd, assemblyDragMove, assemblyDragStart, dragInstance } from '../assembly/drag';
-import { assemblyPartMenuItems, mateDialogOpen, selectedInstances, selectedUnits } from '../assembly/AssemblyUI';
+import { assemblyDragEnd, assemblyDragMove, assemblyDragStart, cancelAssemblyDrag, dragInstance } from '../assembly/drag';
+import { applyMateStep, assemblyPartMenuItems, mateDialogOpen, mateHandles, selectedInstances, selectedUnits, startMate, type MateHandles } from '../assembly/AssemblyUI';
 import { angleAbout, closestOnAxis, dragAngle, dragDistance, pickHandle, placedTriad, rayPlane, TRIAD, TRIAD_AXES, triadStep, wrapAngle, type TriadFrame, type TriadHandle } from '../assembly/triad';
 import { useDragPreview } from '../assembly/drag';
 import { animationOpen } from '../assembly/AnimateUI';
@@ -28,7 +28,7 @@ import { embedMode } from '../embed/mode';
 /** Instances are not dragged and have no triad while the mate dialog, an animation or an exploded view is open. */
 const assemblyHandsOff = () => mateDialogOpen() || animationOpen() || explodeActive();
 import { parseInstanceConnector, placementOf } from '../assembly/compose';
-import { connectorFrame } from '../assembly/mates';
+import { connectorFrame, matedGroup } from '../assembly/mates';
 import { useAssembly } from '../assembly/sources';
 import { activeContext, startContext, useContextEdit } from '../assembly/context';
 import { makeEvalContext } from '../core/features';
@@ -210,6 +210,7 @@ const handleKey = (h: TriadHandle) => (h.kind === 'center' ? 'center' : `${h.kin
 type TriadGrab = {
   handle: TriadHandle; id: string; frame: TriadFrame; started: boolean; t0?: number; prev?: Vec3; angle: number; explode?: string[];
   motion?: StudioMotion; snaps?: SnapGrid; anchor?: Vec3;
+  mate?: MateHandles;
 };
 
 /**
@@ -387,13 +388,13 @@ export class Engine {
     moved: boolean;
     pivot?: THREE.Vector3;
     /** An assembly instance grabbed with the left button (dragged once the mouse moves). */
-    part?: { id: string; anchor: THREE.Vector3; started: boolean };
+    part?: { id: string; anchor: THREE.Vector3; started: boolean; snaps?: SnapGrid };
     triad?: TriadGrab;
     studioDrag?: { ids: string[]; anchor: Vec3 };
   } | null = null;
   /** Triad manipulator of the selected assembly instance (at its centre), with the hovered handle. */
   /** `explode` — the instances an exploded view step made with this triad moves (the triad then drags steps). */
-  private triad: { id: string; frame: TriadFrame; hover: string | null; explode?: string[] } | null = null;
+  private triad: { id: string; frame: TriadFrame; hover: string | null; explode?: string[]; mate?: MateHandles } | null = null;
   private triadGroup = new THREE.Group();
   private motion?: StudioMotion;
   private moving = new THREE.Group();
@@ -1375,6 +1376,13 @@ export class Engine {
       return;
     }
     const asm = activeAssembly(useDoc.getState().doc);
+    const mate = asm && !this.viewOnly && mateHandles();
+    if (mate) {
+      if (!this.triad?.mate) this.closeTriadInput();
+      this.triad = { id: asm.id, frame: mate.frame, mate, hover: this.triad?.hover ?? null };
+      this.drawTriad();
+      return;
+    }
     if (asm && explodeActive()) {
       // exploded view: a triad at the centre of the selected instances drags the next explode step
       const sel = selectedInstances(useEditor.getState().selection).filter((id) => asm.instances.some((i) => i.id === id));
@@ -1402,8 +1410,10 @@ export class Engine {
     // (the viewer moves nothing: no triad)
     const ids = asm && !assemblyHandsOff() && !this.viewOnly ? selectedUnits(asm, useEditor.getState().selection) : [];
     // while an instance is dragged, it is where the drag put it
-    const tab = useDragPreview.getState().tab ?? asm;
-    const inst = ids.length === 1 && tab ? findInstance(tab, useAssembly.getState().sources, ids[0]) : undefined;
+    const drag = useDragPreview.getState();
+    const tab = drag.tab ?? asm;
+    const id = drag.copyId ?? (ids.length === 1 ? ids[0] : undefined);
+    const inst = id && tab ? findInstance(tab, useAssembly.getState().sources, id) : undefined;
     const box = inst && !inst.fixed && !inst.hidden ? this.instanceBox(inst.id) : undefined;
     if (!inst || !box) {
       this.closeTriadInput();
@@ -1429,7 +1439,7 @@ export class Engine {
     this.clearGroup(this.triadGroup);
     if (!this.triad) return;
     const { o, axes } = this.triad.frame;
-    const g = moveTriadObject(this.triad.hover, this.motion?.twist);
+    const g = moveTriadObject(this.triad.hover, this.motion?.twist ?? this.triad.mate?.twist);
     g.position.set(...o);
     g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(...(axes.map((a) => new THREE.Vector3(...a)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3])));
     g.scale.setScalar(this.cam.pixelSize * TRIAD_PX);
@@ -1440,12 +1450,13 @@ export class Engine {
   private placeHandles() {
     for (const g of this.triadGroup.children) {
       g.scale.setScalar(this.cam.pixelSize * TRIAD_PX);
-      if (!this.motion?.target) continue;
+      const twist = this.motion?.twist ?? this.triad?.mate?.twist;
+      if (twist === undefined || !this.triad) continue;
       const dial = g.getObjectByName('twist');
       if (!dial) continue;
       dial.quaternion.copy(g.quaternion).invert().multiply(this.cam.camera.quaternion);
-      const sign = v3.dot(this.cam.viewDir.toArray(), this.motion.target.normal) > 0 ? -1 : 1;
-      dial.rotateZ(Math.PI / 4 + sign * this.motion.twist);
+      const sign = v3.dot(this.cam.viewDir.toArray(), this.triad.frame.axes[2]) > 0 ? -1 : 1;
+      dial.rotateZ(Math.PI / 4 + sign * twist);
     }
   }
 
@@ -1454,7 +1465,7 @@ export class Engine {
    * moves onto that mate connector and takes its axes; on the centre ball — back to the instance centre.
    */
   private moveTriadTo(x: number, y: number): boolean {
-    if (!this.triad || this.motion?.target) return false;
+    if (!this.triad || this.motion?.target || this.triad.mate) return false;
     if (this.pickTriad(x, y)?.kind === 'center') {
       if (this.motion) {
         setStudioPivot(this.motion);
@@ -1537,6 +1548,7 @@ export class Engine {
       }
       this.closeTriadInput();
       const s = triadStep(handle, v, frame);
+      if (this.triad?.mate) return applyMateStep(this.triad.mate, s.delta, s.angle);
       if (this.motion && this.motion.id === id) {
         applyStudioStep(this.motion, s.delta, s.angle, s.axis);
         return;
@@ -1571,7 +1583,7 @@ export class Engine {
     const rc = new THREE.Raycaster();
     rc.setFromCamera(new THREE.Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1), this.cam.camera);
     const hits = rc.intersectObjects(this.triadGroup.children, true).flatMap((h) => h.object.userData.handle ?? []);
-    if (this.motion?.target) return hits.find((h) => h.kind === 'center') ?? hits.find((h) => h.kind === 'arrow') ?? hits[0] ?? null;
+    if (this.motion?.target || this.triad.mate) return hits.find((h) => h.kind === 'center') ?? hits.find((h) => h.kind === 'arrow') ?? hits[0] ?? null;
     return pickHandle(hits, this.triad.frame.axes, rc.ray.direction.toArray());
   }
 
@@ -1582,17 +1594,44 @@ export class Engine {
     const { p, d } = this.mouseRay(x, y);
     const grab: TriadGrab = { handle, id: this.triad.id, frame: this.triad.frame, started: false, angle: 0, explode: this.triad.explode };
     grab.motion = this.motion;
+    grab.mate = this.triad.mate;
     if (handle.kind === 'arrow') grab.t0 = closestOnAxis(p, d, c, axes[handle.axis]) ?? undefined;
     if (handle.kind === 'ring') {
-      const hit = rayPlane(p, d, c, grab.motion?.target ? this.cam.viewDir.toArray() : axes[handle.axis]);
+      const hit = rayPlane(p, d, c, grab.motion?.target || grab.mate ? this.cam.viewDir.toArray() : axes[handle.axis]);
       if (hit) grab.prev = [hit[0] - c[0], hit[1] - c[1], hit[2] - c[2]];
     }
     return grab;
   }
 
-  /** Drag with a triad handle: along the arrow's axis, about the arc's axis, or freely in the view plane. */
+  cancelInstanceDrag() {
+    if (!cancelAssemblyDrag()) return false;
+    this.down = null;
+    this.snapMarker.visible = false;
+    this.applyCursor(this.cursorWanted);
+    return true;
+  }
+
+  private moveInstance(grab: { id: string; snaps?: SnapGrid }, anchor: Vec3, delta: Vec3, x: number, y: number, keys: PointerEvent, copy: boolean) {
+    const asm = activeAssembly(useDoc.getState().doc);
+    if (!asm) return;
+    if (!keys.shiftKey && !grab.snaps) {
+      const moving = copy ? new Set<string>() : matedGroup(asm, topInstance(grab.id));
+      const parts = [...this.parts.values()].map((p) => p.data).filter((p) => !moving.has(topInstance(p.id)));
+      grab.snaps = new SnapGrid(parts, this.cam.camera, this.width, this.height);
+    }
+    const target = !keys.shiftKey && grab.snaps?.nearest(x, y);
+    const move = target ? v3.sub(target, anchor) : delta.map((v) => dragDistance(v, keys)) as Vec3;
+    assemblyDragMove(move, 0, this.cam.viewDir.toArray(), anchor);
+    if (target) {
+      this.snapMarker.position.set(...target);
+      this.snapMarker.visible = true;
+    }
+  }
+
+  /** Drag along an axis, about an arc, or in the view or contact plane. */
   private dragTriad(tr: TriadGrab, x: number, y: number, x0: number, y0: number, keys: PointerEvent): boolean {
-    if (!tr.started) tr.started = tr.explode || tr.motion ? true : assemblyDragStart(tr.id);
+    const copy = !!this.down?.ctrl && tr.handle.kind !== 'ring';
+    if (!tr.started) tr.started = tr.explode || tr.motion || tr.mate ? true : assemblyDragStart(tr.id, copy);
     if (!tr.started) return false;
     const { o: c, axes } = tr.frame;
     const { p, d } = this.mouseRay(x, y);
@@ -1605,37 +1644,46 @@ export class Engine {
       axis = axes[h.axis];
       const t = closestOnAxis(p, d, c, axis);
       if (t === null || tr.t0 === undefined) return true;
-      const s = dragDistance(t - tr.t0, keys, tr.motion?.delta[h.axis]);
+      const s = dragDistance(t - tr.t0, keys, (tr.motion ?? tr.mate)?.delta[h.axis]);
       delta = [axis[0] * s, axis[1] * s, axis[2] * s];
     } else if (h.kind === 'ring') {
       axis = axes[h.axis];
       const view = this.cam.viewDir.toArray();
-      const plane = tr.motion?.target ? (v3.dot(view, axis) > 0 ? view : v3.neg(view)) : axis;
+      const plane = tr.motion?.target || tr.mate ? (v3.dot(view, axis) > 0 ? view : v3.neg(view)) : axis;
       const hit = rayPlane(p, d, c, plane);
       if (!hit) return true;
       const u: Vec3 = [hit[0] - c[0], hit[1] - c[1], hit[2] - c[2]];
       if (tr.prev) tr.angle += wrapAngle(angleAbout(plane, tr.prev, u));
       tr.prev = u;
-      const base = tr.motion ? ringStart(tr.motion, h.axis) ?? 0 : 0;
+      const base = tr.motion ? ringStart(tr.motion, h.axis) ?? 0 : tr.mate?.twist ?? 0;
       angle = dragAngle(base + tr.angle, keys) - base;
     } else {
       const v = this.cam.camera.getWorldDirection(new THREE.Vector3());
       axis = [v.x, v.y, v.z];
       delta = this.viewPlaneDelta(x0, y0, x, y, new THREE.Vector3(...(tr.anchor ?? c)));
     }
-    if (tr.motion) {
-      const m = tr.motion;
-      if (this.motion?.id !== m.id) return false;
-      this.snapMarker.visible = false;
-      if (h.kind === 'center' && m.target) {
-        const { xDir, yDir, normal } = m.target;
+    if (tr.motion?.target || tr.mate) {
+      if (h.kind === 'center') {
+        const [xDir, yDir, normal] = axes;
+        const start = (tr.motion ?? tr.mate)!.delta;
         const ray = this.mouseRay(x0, y0);
         const a = rayPlane(ray.p, ray.d, c, normal);
         const b = rayPlane(p, d, c, normal);
         if (a && b && Math.abs(v3.dot(d, normal)) > 0.05) delta = v3.sub(b, a);
-        delta = v3.add(v3.scale(xDir, dragDistance(v3.dot(delta, xDir), keys, m.delta[0])),
-          v3.scale(yDir, dragDistance(v3.dot(delta, yDir), keys, m.delta[1])));
-      } else if (h.kind === 'center' && !keys.shiftKey) {
+        delta = v3.add(v3.scale(xDir, dragDistance(v3.dot(delta, xDir), keys, start[0])),
+          v3.scale(yDir, dragDistance(v3.dot(delta, yDir), keys, start[1])));
+      }
+      if (tr.mate) {
+        if (!mateHandles()) return false;
+        applyMateStep(tr.mate, delta, angle);
+        return true;
+      }
+    }
+    if (tr.motion) {
+      const m = tr.motion;
+      if (this.motion?.id !== m.id) return false;
+      this.snapMarker.visible = false;
+      if (!m.target && h.kind === 'center' && !keys.shiftKey) {
         tr.snaps ??= new SnapGrid([...this.parts.values()].filter((p) => !m.ids.has(p.data.id) || m.params.copy || this.down?.ctrl)
           .map((p) => p.data), this.cam.camera, this.width, this.height);
         const target = tr.snaps.nearest(x, y);
@@ -1660,6 +1708,8 @@ export class Engine {
           ? { instances: tr.explode, dir: axis, distance: 0, angle: (angle * 180) / Math.PI, pivot: c }
           : { instances: tr.explode, dir: dist > 1e-9 ? (delta.map((v) => v / dist) as Vec3) : axis, distance: dist },
       );
+    } else if (h.kind === 'center') {
+      this.moveInstance(tr, c, delta, x, y, keys, copy);
     } else assemblyDragMove(delta, angle, axis, c);
     return true;
   }
@@ -2136,7 +2186,10 @@ export class Engine {
       }
     });
     // the browser took a finger over (a gesture of its own): it ends without a tap
-    const onCancel = (e: PointerEvent) => this.viewUp(e, true);
+    const onCancel = (e: PointerEvent) => {
+      if (this.down?.pointerId === e.pointerId && this.cancelInstanceDrag()) return;
+      this.viewUp(e, true);
+    };
     window.addEventListener('pointercancel', onCancel);
     el.addEventListener('lostpointercapture', onCancel);
     this.unsub.push(() => {
@@ -2338,7 +2391,7 @@ export class Engine {
         if (d.triad && this.dragTriad(d.triad, x, y, d.x, d.y, e)) this.applyCursor('grabbing');
         else d.triad = undefined;
       } else if (d.button === 0 && d.part) {
-        if (!d.part.started) d.part.started = assemblyDragStart(d.part.id);
+        if (!d.part.started) d.part.started = assemblyDragStart(d.part.id, d.ctrl);
         if (!d.part.started) {
           d.part = undefined;
           return;
@@ -2347,8 +2400,8 @@ export class Engine {
         const a = d.part.anchor;
         const axis = this.cam.camera.getWorldDirection(new THREE.Vector3());
         // Shift: turn about the view direction through the grab point; otherwise move in the view plane
-        if (e.shiftKey) assemblyDragMove([0, 0, 0], (x - d.x) * 0.01, [axis.x, axis.y, axis.z], [a.x, a.y, a.z]);
-        else assemblyDragMove(this.viewPlaneDelta(d.x, d.y, x, y, a), 0, [axis.x, axis.y, axis.z], [a.x, a.y, a.z]);
+        if (e.shiftKey && !d.ctrl) assemblyDragMove([0, 0, 0], dragAngle((x - d.x) * 0.01, { shiftKey: false, altKey: e.altKey }), axis.toArray(), a.toArray());
+        else this.moveInstance(d.part, a.toArray(), this.viewPlaneDelta(d.x, d.y, x, y, a), x, y, e, d.ctrl);
       }
       return;
     }
@@ -2527,10 +2580,13 @@ export class Engine {
     if (d.moved && d.button !== 0) this.applyCursor(this.cursorWanted);
     const { x, y } = this.localPos(e);
     if (d.part?.started || d.triad) {
-      if (d.triad?.motion && d.triad.started) {
-        this.snapMarker.visible = false;
-        this.requestRender();
-      } else if (d.triad?.explode) {
+      this.snapMarker.visible = false;
+      this.requestRender();
+      if ((d.triad?.motion || d.triad?.mate) && d.triad.started) {
+        this.applyCursor(this.cursorWanted);
+        return;
+      }
+      if (d.triad?.explode) {
         // exploded view: the dragged step joins the view
         if (d.triad.started) explodeCommit();
       } else if (d.part?.started || d.triad?.started) assemblyDragEnd();
@@ -2671,11 +2727,17 @@ export class Engine {
     }
     if (ref) {
       const selected = partIds(ed.selection);
-      const onSelection = 'partId' in ref && selected.includes(ref.partId) && !!activeStudio(useDoc.getState().doc);
+      const onSelection = 'partId' in ref && (selected.includes(ref.partId) ||
+        (!!activeAssembly(useDoc.getState().doc) && selectedInstances(ed.selection).includes(topInstance(ref.partId))));
       if (!onSelection && !ed.selection.some((r) => sameRef(r, ref))) ed.setSelection([ref]);
       const planar = (ref.kind === 'face' && ref.sig.type === 'PLANE') || ref.kind === 'plane';
       if (planar) {
         if (activeAssembly(useDoc.getState().doc)) {
+          if (ref.kind === 'face') items.push({
+            label: t('Align faces'), icon: 'mateConnector',
+            disabled: ed.building || useDoc.getState().readOnly || assemblyHandsOff(),
+            action: () => startMate(undefined, ref),
+          });
           if (ref.kind === 'face') items.push({
             label: t('Create part here'), icon: 'sketch',
             disabled: ed.building || useDoc.getState().readOnly || assemblyHandsOff(),

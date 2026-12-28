@@ -10,6 +10,14 @@ A mate ties two instances together through their **mate connectors** and leaves 
 4. If needed, click **Flip primary axis** or **Rotate 90°**.
 5. Click ✓ (`Enter`); `Esc` cancels.
 
+### Aligning with the mouse {#align}
+
+Right-click a planar face on the moving instance, choose **Align faces**, then pick the stationary face. This creates a **Fastened** mate with opposing normals. If the first instance is fixed it stays in place. You can pick the faces directly without creating explicit connectors.
+
+When creating or editing a fastened mate, drag the ring to turn the second connector around the first connector's Z axis. The blue arrow adjusts the gap. The red and green arrows adjust X and Y offsets. Drag the center to slide along both axes. Change the [increments](assembly-movement#triad) with `Shift` and `Alt`. Click a handle to enter an increment or use the dialog fields to set the resulting values. Press `Enter` to accept or `Esc` to cancel. Double-click the mate in the list to reopen the manipulator.
+
+### Choosing connectors
+
 A connector can be:
 
 - an **explicit mate connector** of the part — a [mate connector](mate-connector) created in the Part Studio and [owned](mate-connector#owner) by this part; such connectors show on the instances as an axis triad;
@@ -17,7 +25,7 @@ A connector can be:
 
 | Type | Free motion of the second instance |
 |---|---|
-| **Fastened** | None — the connectors coincide. |
+| **Fastened** | None. The specified offsets and rotation stay fixed. |
 | **Revolute** | Rotation about the connector's Z axis. |
 | **Slider** | Translation along Z. |
 | **Cylindrical** | Rotation about Z and translation along it. |

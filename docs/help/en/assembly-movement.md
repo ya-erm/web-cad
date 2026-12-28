@@ -11,7 +11,9 @@ As in Onshape, an instance can be dragged right in the graphics area: press the 
 - If no fixed instance holds its mated group, the whole group moves with it.
 - A fixed instance does not move — a message says so.
 
-When you release the button, the new placement is saved; the whole drag is undone with one `Ctrl+Z`. The [position panel](assembly-instances#position) shows the coordinates and angles as they change. Dragging is off while the mate dialog is open: clicks then pick connectors.
+When dragging an instance or the center ball, an orange dot marks a nearby vertex, edge midpoint, circle center or planar face center on another instance. The grabbed point snaps there as far as existing constraints allow. Hold `Shift` while dragging the center ball to disable point snapping. Use a [mate](assembly-mates#align) for a persistent connection.
+
+Release the mouse to save or press `Esc` to cancel. One `Ctrl+Z` undoes the entire drag. The [position panel](assembly-instances#position) shows the coordinates and angles as they change. Hold `Ctrl` or `Cmd` at the start of a drag to [create a copy](assembly-instances#copy).
 
 ### Triad manipulator {#triad}
 

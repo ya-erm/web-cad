@@ -1,6 +1,6 @@
 // Assembly tab UI (Onshape-like): Insert, the Instances list, and the placement of the selected instance.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { ConfigurationFields } from '../ui/ConfigurationFields';
 import type { AssemblyInstance, AssemblyTab, CadDocument, PartStudioTab, SelRef, Vec3 } from '../core/types';
@@ -12,11 +12,15 @@ import { LENGTH_FACTOR, formatNumber } from '../core/expr';
 import { Icon } from '../ui/icons';
 import { t, tIn } from '../i18n';
 import { buildStudioParts, useAssembly } from './sources';
-import { composeAssembly, insertPosition, instanceName, parseInstanceConnector, sourceMesh } from './compose';
+import { composeAssembly, insertPosition, instanceName, parseInstanceConnector, placementOf, sourceMesh } from './compose';
+import { copyIds, pasteInstances } from './copy';
+import { placedTriad, type TriadFrame } from './triad';
+import { v3 } from '../core/math';
 import {
   animatableMotions,
   applySolve,
   applySolveLed,
+  connectorFrame,
   editPlacement,
   FACE_MATES,
   groupName,
@@ -31,8 +35,8 @@ import {
 } from './mates';
 import { useDragPreview } from './drag';
 import { containsAssembly, findInstance, topInstance, unitOf } from './expand';
-import { relationTypeLabel, startRelation } from './RelationUI';
-import { startAnimation } from './AnimateUI';
+import { relationDialogOpen, relationTypeLabel, startRelation } from './RelationUI';
+import { animationOpen, startAnimation } from './AnimateUI';
 import { toggleBom, useBomOpen } from './BomExplodeUI';
 import { explodeActive, useExplode } from './explode';
 import type { AssemblyGroup, AssemblyMate, AssemblyMateType, MateEnd, MateLimits, MateRelation } from '../core/types';
@@ -41,12 +45,28 @@ import { startContext } from './context';
 
 const useInsert = create<{ open: boolean }>(() => ({ open: false }));
 
+export function instanceEditBlocked() {
+  return useDoc.getState().readOnly || useEditor.getState().building || !!useDragPreview.getState().tab ||
+    useInsert.getState().open || mateDialogOpen() || animationOpen() || relationDialogOpen() || explodeActive();
+}
+
+function duplicateMenu(instanceId: string): ContextMenuItem {
+  const asm = activeAssembly(useDoc.getState().doc);
+  const ids = asm ? copyIds(asm, useEditor.getState().selection, instanceId) : [];
+  return {
+    label: t('Duplicate'), icon: 'copy',
+    disabled: !ids.length || instanceEditBlocked(),
+    action: () => pasteInstances(ids),
+  };
+}
+
 export function assemblyPartMenuItems(instanceId: string, exportDisabled = false): ContextMenuItem[] {
   const { doc, update } = useDoc.getState();
   const asm = activeAssembly(doc);
   const instance = asm && findInstance(asm, useAssembly.getState().sources, instanceId);
   const studio = instance && !instance.assemblyId ? studioById(doc, instance.studioId) : null;
   return [
+    duplicateMenu(instanceId),
     {
       label: t('Edit part'),
       icon: 'edit',
@@ -401,6 +421,7 @@ export function InstanceList() {
           { label: inst.hidden ? t('Show') : t('Hide'), icon: inst.hidden ? 'eye' : 'eyeOff', action: () => setInstanceHidden(inst.id, !inst.hidden) },
           ...(inst.assemblyId
             ? [
+                duplicateMenu(inst.id),
                 {
                   label: t('Open sub-assembly'), icon: 'assembly',
                   action: () => useDoc.getState().update((d) => void (d.activeTab = inst.studioId), { view: true }),
@@ -800,10 +821,43 @@ interface MateDraft {
   flipSet?: boolean;
   angle: number;
   offset?: number;
+  offsetX?: number;
+  offsetY?: number;
   limits?: MateLimits;
 }
 
-const useMate = create<{ draft: MateDraft | null }>(() => ({ draft: null }));
+export interface MateHandles {
+  frame: TriadFrame;
+  twist: number;
+  delta: Vec3;
+}
+
+const useMate = create<{ draft: MateDraft | null; handles?: MateHandles }>(() => ({ draft: null }));
+
+export function mateHandles() {
+  const { draft, handles } = useMate.getState();
+  return draft?.type === 'fastened' && draft.a && draft.b ? handles : undefined;
+}
+
+function handlesFor(tab: AssemblyTab, mate: AssemblyMate | null): MateHandles | undefined {
+  if (mate?.type !== 'fastened') return;
+  const sources = useAssembly.getState().sources;
+  const first = findInstance(tab, sources, mate.a.instance);
+  const local = first && connectorFrame(sources, first, mate.a.connector);
+  if (!first || !local) return;
+  const frame = placedTriad(placementOf(first), local);
+  const delta: Vec3 = [mate.offsetX ?? 0, mate.offsetY ?? 0, mate.offset ?? 0];
+  frame.axes.forEach((axis, i) => { frame.o = v3.add(frame.o, v3.scale(axis, delta[i])); });
+  return { frame, delta, twist: (mate.angle ?? 0) * Math.PI / 180 };
+}
+
+export function applyMateStep(start: MateHandles, delta: Vec3, angle: number) {
+  const { draft } = useMate.getState();
+  if (draft?.type !== 'fastened') return;
+  const clean = (v: number) => Number(v.toFixed(9));
+  const [offsetX, offsetY, offset] = start.frame.axes.map((axis, i) => clean(start.delta[i] + v3.dot(axis, delta)));
+  useMate.setState({ draft: { ...draft, offsetX, offsetY, offset, angle: clean((start.twist + angle) * 180 / Math.PI) } });
+}
 
 /** Close the mate and insert dialogs (nothing added). */
 export function closeMateInsertDialogs() {
@@ -831,12 +885,16 @@ export function mateDialogKey(e: KeyboardEvent): boolean {
 }
 
 /** Open the mate dialog: a new mate, or an existing one to edit. */
-export function startMate(m?: AssemblyMate) {
+export function startMate(m?: AssemblyMate, face?: SelRef) {
+  const end = face && endOf(face);
+  const asm = activeAssembly(useDoc.getState().doc);
+  const fixed = asm && end && findInstance(asm, useAssembly.getState().sources, end.instance)?.fixed;
   useEditor.getState().setSelection([]);
   useMate.setState({
+    handles: undefined,
     draft: m
-      ? { editing: m.id, name: m.name, type: m.type, a: m.a, b: m.b, a2: m.a2, b2: m.b2, flip: m.flip, flipSet: true, angle: m.angle ?? 0, offset: m.offset, limits: m.limits }
-      : { type: 'fastened', flip: true, angle: 0 },
+      ? { editing: m.id, name: m.name, type: m.type, a: m.a, b: m.b, a2: m.a2, b2: m.b2, flip: m.flip, flipSet: true, angle: m.angle ?? 0, offset: m.offset, offsetX: m.offsetX, offsetY: m.offsetY, limits: m.limits }
+      : { type: 'fastened', flip: true, angle: 0, ...(end ? { [fixed ? 'a' : 'b']: end, flipSet: true } : {}) },
   });
 }
 
@@ -872,6 +930,8 @@ function withDraft(asm: AssemblyTab, d: MateDraft): { tab: AssemblyTab; mate: As
     flip: d.flipSet ? d.flip : nearestFlip(sources, tab, d.a, d.b, d.type),
     ...(d.angle ? { angle: d.angle } : {}),
     ...(d.offset && MATE_OFFSET.includes(d.type) ? { offset: d.offset } : {}),
+    ...(d.type === 'fastened' && d.offsetX ? { offsetX: d.offsetX } : {}),
+    ...(d.type === 'fastened' && d.offsetY ? { offsetY: d.offsetY } : {}),
   };
   // only the limits the mate type has
   const z = MATE_Z_LIMITS.includes(d.type);
@@ -940,20 +1000,21 @@ export function MateDialog() {
       useMate.setState({ draft: { ...d, [key]: e } });
     });
   }, [draft !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const preview = useMemo(() => draft && asm ? withDraft(asm, draft) : null, [asm, draft, sources]);
   // keep the picked connectors selected (highlighted) and preview the solved assembly
   useEffect(() => {
-    if (!draft || !asm) return;
+    if (!draft || !preview) return;
     const refs = [draft.a, draft.a2, draft.b, draft.b2].filter((x): x is MateEnd => !!x).map((e) => refOfEnd(e, (i, f) => `${i}|${f}`));
-    useEditor.setState({ selection: refs });
-    if (draft.a && draft.b) useEditor.setState({ build: composeAssembly(withDraft(asm, draft).tab, sources).build });
-  }, [draft, asm, sources]);
-  if (!draft || !asm || !doc) return null;
+    const { tab, mate, failed } = preview;
+    useMate.setState({ handles: mate && !failed.includes(mate.id) ? handlesFor(tab, mate) : undefined });
+    useEditor.setState({ selection: refs, build: composeAssembly(tab, sources).build });
+  }, [draft, preview, sources]);
+  if (!draft || !asm || !doc || !preview) return null;
   const close = () => {
     useMate.setState({ draft: null });
     useEditor.getState().setSelection([]);
     requestRebuild();
   };
-  const preview = withDraft(asm, draft);
   const ok = () => {
     if (!preview.mate) return;
     const mate = preview.mate;
@@ -1056,7 +1117,7 @@ export function MateDialog() {
             )}
           </div>
         ))}
-        <div className="fd-row">
+        <div className="fd-row mate-actions">
           {draft.type !== 'width' && (
             <button className="btn" disabled={!preview.mate} onClick={() => set({ flip: !flipNow, flipSet: true })}>
               <Icon name="flip" size={16} /> {draft.type === 'tangent' ? t('Other side') : t('Flip primary axis')}
@@ -1070,6 +1131,12 @@ export function MateDialog() {
         </div>
         {MATE_OFFSET.includes(draft.type) &&
           numRow(t('Offset'), (draft.offset ?? 0) / k, (v) => set({ offset: v * k || undefined }), unit, t('Distance of the second mate connector along the Z axis of the first'))}
+        {draft.type === 'fastened' && <>
+          {numRow(t('Angle'), draft.angle, (angle) => set({ angle }), '°')}
+          {numRow(t('X offset'), (draft.offsetX ?? 0) / k, (v) => set({ offsetX: v * k }), unit)}
+          {numRow(t('Y offset'), (draft.offsetY ?? 0) / k, (v) => set({ offsetY: v * k }), unit)}
+          {preview.mate && !conflict && <div className="fd-hint">{t('Drag the ring to rotate, blue to change the gap, red and green to slide.')}</div>}
+        </>}
         {(zLimits || aLimits) && (
           <label className="fd-check">
             <input type="checkbox" checked={!!draft.limits} disabled={!preview.mate} onChange={(e) => set({ limits: e.target.checked ? defaultLimits() : undefined })} />

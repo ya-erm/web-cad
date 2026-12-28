@@ -336,6 +336,16 @@ describe('offsets, limits and closed loops', () => {
     near(applyPoint(pinOf(tab), [0, 0, 0]), [0, 0, 15]);
   });
 
+  it('keeps fastened offsets in the first connector frame as the second one turns', () => {
+    const tab = assembly('fastened', [50, 0, 3], [0, 0, 0], { offsetX: 4, offsetY: -2, offset: 5, angle: 90 });
+    tab.instances[0].rotation = [0, 0, 90];
+    expect(applySolve(tab, sources)).toEqual([]);
+    near(applyPoint(pinOf(tab), [0, 0, 0]), [2, 4, 15]);
+    near(applyDir(pinOf(tab), [1, 0, 0]), [-1, 0, 0]);
+    expect(applySolve(tab, sources)).toEqual([]);
+    near(applyPoint(pinOf(tab), [0, 0, 0]), [2, 4, 15]);
+  });
+
   it('limits stop a slider and a revolute mate', () => {
     const sl = assembly('slider', [0, 0, 25], [0, 0, 0], { limits: { zMin: 0, zMax: 8 } });
     applySolve(sl, sources);

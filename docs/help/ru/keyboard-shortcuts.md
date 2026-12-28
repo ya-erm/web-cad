@@ -25,7 +25,7 @@
 | `Shift+S` | [Эскиз](sketch) |
 | `M` | [Переместить и повернуть](transform#free) |
 | `J` | [Состыковать грани](transform#align) |
-| `Ctrl+C`, `Ctrl+V` | [Скопировать и вставить детали](transform#copy) в той же Part Studio |
+| `Ctrl+C`, `Ctrl+V` | Скопировать и вставить [детали в той же Part Studio](transform#copy) или [экземпляры в той же сборке](assembly-instances#copy) |
 | `Shift+E` | [Выдавливание](extrude) |
 | `Shift+W` | [Вращение](revolve) |
 | `Shift+F` | [Скругление](fillet) |

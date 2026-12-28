@@ -422,6 +422,8 @@ export type AssemblyOp =
       flip?: boolean;
       angle?: number;
       offset?: Num;
+      offsetX?: Num;
+      offsetY?: Num;
       limits?: { zMin?: Num; zMax?: Num; aMin?: number; aMax?: number };
     }
   | { op: 'group'; instances: string[]; name?: string }

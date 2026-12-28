@@ -1082,6 +1082,9 @@ export interface AssemblyMate {
   angle?: number;
   /** Distance of the second connector from the first along the first one's Z axis, mm (fastened, revolute, planar, ball). */
   offset?: number;
+  /** Fastened mate shifts along the first connector's X and Y axes, in mm. */
+  offsetX?: number;
+  offsetY?: number;
   /** Limits of the motion (Onshape): along Z, mm (slider, cylindrical); about Z, degrees in −180…180 (revolute, cylindrical). */
   limits?: MateLimits;
   suppressed?: boolean;

@@ -6,9 +6,10 @@ import { frameFromNormal, STD_PLANES } from '../core/math';
 import { toggleShowConstraints, useEditor, type SketchTool } from '../store/editorStore';
 import { activeAssembly, useDoc } from '../store/docStore';
 import { getEngine } from '../viewport/engineRef';
-import { deleteInstances, mateDialogKey, openInsertDialog, selectedInstances, startMate } from '../assembly/AssemblyUI';
+import { deleteInstances, instanceEditBlocked, mateDialogKey, mateDialogOpen, openInsertDialog, selectedInstances, startMate } from '../assembly/AssemblyUI';
 import { relationDialogKey } from '../assembly/RelationUI';
 import { animationKey } from '../assembly/AnimateUI';
+import { instanceClipboardKey } from '../assembly/copy';
 import { closeExploded } from '../assembly/BomExplodeUI';
 import { explodeActive } from '../assembly/explode';
 import { contextHelpPage, openHelp } from '../help/context';
@@ -154,6 +155,8 @@ export function handleKey(e: KeyboardEvent) {
   // views (all modes)
   if (handleViewKey(e)) return;
   if (!ed.build && ed.building && !ed.editing) return;
+  if (e.key === 'Escape' && engine?.cancelInstanceDrag()) return;
+  if (ctrl && activeAssembly(useDoc.getState().doc) && !instanceEditBlocked() && instanceClipboardKey(e)) return;
   if (placementKey(e)) return;
 
   if (ctrl && e.code === 'KeyZ' && !e.shiftKey) {
@@ -211,7 +214,7 @@ export function handleKey(e: KeyboardEvent) {
 
   // assembly: Del removes the selected instances, I opens Insert
   if (activeAssembly(useDoc.getState().doc) && !ed.editing) {
-    if (mateDialogKey(e) || relationDialogKey(e) || animationKey(e)) return;
+    if (mateDialogKey(e) || mateDialogOpen() || relationDialogKey(e) || animationKey(e)) return;
     if (e.key === 'Escape' && explodeActive()) {
       closeExploded();
       return;
