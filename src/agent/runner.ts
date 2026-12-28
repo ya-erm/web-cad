@@ -77,6 +77,8 @@ export function findDerivedSource(doc: { tabs: CadDocument['tabs']; units: CadDo
 /** The geometry kernel as seen by the runner (worker client in the browser, StudioBuilder in Node). */
 export interface AgentKernel {
   build(features: Feature[]): Promise<BuildResult>;
+  /** Resolved before a rename or a later operation can change the query result. */
+  onPartProperties?(partId: string): void;
   measure(refs: SelRef[]): Promise<{ label: string; value: number; kind?: string }[]>;
   /**
    * Derived: another Part Studio of the document by name (not one that uses Part Studio `forStudio` — a cycle),
@@ -1457,6 +1459,7 @@ class Runner {
           meta.density = density;
         }
         this.s.parts = { ...this.s.parts, [p.id]: meta };
+        this.kernel.onPartProperties?.(p.id);
         return;
       }
       default:

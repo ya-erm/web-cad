@@ -1,3 +1,16 @@
+.ai-spinner {
+  display:inline-block; width:16px; height:16px; border-radius:50%; box-sizing:border-box;
+  border:2px solid currentColor; border-right-color:transparent; animation:ai-turn .8s linear infinite;
+}
+@keyframes ai-turn { to { transform:rotate(360deg) } }
+@media (prefers-reduced-motion:reduce) { .ai-spinner { animation:none } }
+.ai-unread {
+  display:inline-block; min-width:16px; padding:0 4px; border-radius:10px;
+  background:#138453; color:white; font:600 11px/16px system-ui; text-align:center;
+}
+.ai-chats { position:relative }
+.ai-chats .ai-unread { position:absolute; top:-4px; right:-5px; box-shadow:0 0 0 1px white }
+.ai[hidden] { display:none }
 .ai {
   display:flex;
   flex-direction:column;
@@ -18,7 +31,7 @@
 .ai h3 { margin:5px 0 8px; font-size:15px }
 .ai p { margin:0 0 14px; color:var(--text-2) }
 .ai-log, .ai-admin, .ai-history { overflow:auto; flex:1; padding:14px; overscroll-behavior:contain }
-.ai-log { scroll-padding-bottom:14px }
+.ai-log { scroll-padding-bottom:14px; container-type:size }
 .ai-log article { margin-bottom:15px; white-space:pre-wrap; line-height:1.55 }
 .ai-log .ai-user { margin-left:9%; background:var(--accent-soft); padding:9px 12px; border-radius:12px 12px 2px 12px }
 .ai-system, .ai [role=status] { color:var(--text-2); font-size:12px }
@@ -47,7 +60,15 @@
 .ai-card.applied .ai-card-title { color:#19734b }
 .ai-card.discarded .ai-card-title, .ai-card.revised .ai-card-title { color:var(--text-2) }
 .ai-card.failed .ai-card-title, .ai-card .removed .ai-change { color:var(--danger) }
-.ai-card img { display:block; width:100%; height:auto; border-radius:6px; margin:6px 0 8px }
+.ai-thumbnail { position:relative; margin:6px auto 8px }
+.ai-thumbnail img { display:block; width:100%; height:auto; border-radius:6px }
+.ai-thumbnail canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; opacity:.64 }
+.ai-proposal .ai-thumbnail { position:sticky; top:0; z-index:1; background:var(--panel) }
+.ai-proposal .ai-thumbnail + details, .ai-proposal li { scroll-margin-top:54cqw }
+@container (height < 450px) {
+  .ai-proposal .ai-thumbnail { position:relative }
+  .ai-proposal .ai-thumbnail + details, .ai-proposal li { scroll-margin-top:0 }
+}
 .ai-card details { border-top:1px solid var(--border) }
 .ai-card summary { padding:6px 2px; cursor:pointer; font-weight:500; list-style:none }
 .ai-card summary::-webkit-details-marker { display:none }

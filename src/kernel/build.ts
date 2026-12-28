@@ -73,7 +73,7 @@ type Meta = BuildRequest['partMeta'];
 export class StudioBuilder {
   private keys: string[] = [];
   private states: BuildState[] = [emptyState()];
-  private statuses: FeatureStatus[] = [];
+  private outcomes: { status: FeatureStatus; affected: string[] }[] = [];
   /** State shown to the user after the last build (for export/measure/projections). */
   current: BuildState = emptyState();
   private meta: Meta = {};
@@ -161,7 +161,7 @@ export class StudioBuilder {
     }
     this.keys = keys.slice(0, start + 1);
     this.states.length = start + 1;
-    this.statuses.length = start;
+    this.outcomes.length = start;
 
     for (let i = start; i < n; i++) {
       const f = req.features[i];
@@ -169,11 +169,12 @@ export class StudioBuilder {
       const prev = this.states[i];
       let st = prev;
       let status: FeatureStatus = { ok: true };
+      let affected: string[] = [];
       if (!f.suppressed) {
         const next = cloneState(prev);
         try {
           const out = await applyFeature(next, f, ec, this.sources);
-          trackFaceOrigins(prev, next, f.id);
+          affected = trackFaceOrigins(prev, next, f.id);
           st = next;
           if (out.warning) status = { ok: true, warning: out.warning };
         } catch (e) {
@@ -181,7 +182,7 @@ export class StudioBuilder {
         }
       }
       this.states.push(st);
-      this.statuses.push(status);
+      this.outcomes.push({ status, affected });
       this.keys.push(keys[i + 1]);
     }
     const final = this.states[n];
@@ -189,7 +190,12 @@ export class StudioBuilder {
     const quality = req.quality ?? 1;
 
     const statuses: Record<string, FeatureStatus> = {};
-    for (let i = 0; i < n; i++) statuses[req.features[i].id] = this.statuses[i];
+    const affectedParts: Record<string, string[]> = {};
+    for (let i = 0; i < n; i++) {
+      const { status, affected } = this.outcomes[i];
+      statuses[req.features[i].id] = status;
+      if (affected.length) affectedParts[req.features[i].id] = affected;
+    }
     progress?.({ stage: 'meshing', current: n, total: n });
 
     const result: BuildResult = {
@@ -204,6 +210,7 @@ export class StudioBuilder {
       curves: this.curveResults(final),
       threads: threadResults(final),
       statuses,
+      affectedParts,
       partOrder: final.partOrder,
       timeMs: 0,
     };

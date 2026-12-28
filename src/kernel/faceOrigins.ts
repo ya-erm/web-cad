@@ -124,7 +124,8 @@ function facesOf(shape: Shape3D, feature: (i: number, key: string, box: [Vec3, V
  * The features of the faces of `next`'s parts after feature `featureId` changed `prev` into it: unchanged parts keep
  * theirs, a part only moved (the same topology) keeps them face by face, the rest are matched (see above).
  */
-export function trackFaceOrigins(prev: BuildState, next: BuildState, featureId: string): void {
+export function trackFaceOrigins(prev: BuildState, next: BuildState, featureId: string): string[] {
+  const affected: string[] = [];
   const origins = new Map<string, PartFaceOrigins>();
   let bySurface: Map<string, FaceOrigin[]> | null = null;
   const earlier = () => {
@@ -140,6 +141,7 @@ export function trackFaceOrigins(prev: BuildState, next: BuildState, featureId: 
     return bySurface;
   };
   for (const [id, p] of next.parts) {
+    if (prev.parts.get(id)?.shape !== p.shape) affected.push(id);
     const old = prev.faceOrigins.get(id);
     if (old?.shape === p.shape) {
       origins.set(id, old);
@@ -157,4 +159,6 @@ export function trackFaceOrigins(prev: BuildState, next: BuildState, featureId: 
     }
   }
   next.faceOrigins = origins;
+  for (const id of prev.parts.keys()) if (!next.parts.has(id)) affected.push(id);
+  return affected;
 }

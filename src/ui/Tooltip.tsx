@@ -92,8 +92,10 @@ export function TooltipLayer() {
       const warm = !!current.current || performance.now() - lastHidden.current < WARM_WINDOW;
       current.current = el;
       setTip(null);
-      if (warm) show(el);
-      else timer.current = setTimeout(() => show(el), SHOW_DELAY);
+      // Dense lists can opt out of the instant hand-off between adjacent rows.
+      const delay = el.dataset.tipDelay ? Number(el.dataset.tipDelay) : warm ? 0 : SHOW_DELAY;
+      if (delay > 0) timer.current = setTimeout(() => show(el), delay);
+      else show(el);
     };
     const onMove = (e: PointerEvent) => {
       pointer.current = { x: e.clientX, y: e.clientY };

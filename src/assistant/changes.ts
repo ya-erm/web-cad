@@ -98,25 +98,49 @@ function size(p: PartMesh, unit: LengthUnit) {
   return hi.map((v,i) => formatNumber((v - lo[i]) / LENGTH_FACTOR[unit])).join(' × ') + ' ' + tr(unitNames[unit], unit);
 }
 
+// A fresh kernel build may not yet have the editor's palette and part metadata.
+function displayed(studio: PartStudioTab, build: BuildResult) {
+  return build.parts.map(p => {
+    const meta = studio.parts[p.id];
+    return { ...p, name: meta?.name || p.name, hidden: meta?.hidden ?? p.hidden,
+      color: displayColor(studio, p, build.partOrder) };
+  });
+}
+
 // Use final feature and part IDs. A single command may create several features,
 // and a copy may be edited again later in the same plan.
-export function studioChanges(before: PartStudioTab | undefined, after: PartStudioTab, original: PartMesh[],
+export function studioChanges(before: PartStudioTab | undefined, after: PartStudioTab, baseline: BuildResult | undefined,
   build: BuildResult, unit: LengthUnit) {
-  const meshes = build.parts.map(p => {
-    const meta = after.parts[p.id];
-    return { ...p, name: meta?.name || p.name, hidden: meta?.hidden ?? p.hidden,
-      color: displayColor(after, p, build.partOrder) };
-  });
+  const original = before && baseline ? displayed(before,baseline) : [];
+  const meshes = displayed(after,build);
+  const targets = new Map<Entry, string[]>();
+  const changed = new Set<string>();
   const names = new Map([...original,...meshes].map(p => [p.id,tName(p.name)]));
   const old = new Map(before?.features.map(f => [f.id,f]));
   const operations: Entry[] = [];
+  function operation(f: Feature, change: Change, prev?: Feature) {
+    const entry = { name:tName(f.name), icon:featureIcon(f), change,
+      detail:change === 'removed' ? undefined : describe(f,prev,names) };
+    operations.push(entry);
+    const removed = change === 'removed' || f.suppressed;
+    const affected = (removed ? baseline : build)?.affectedParts;
+    const ids = new Set(affected?.[f.id]);
+    // A profile sketch contributes to the bodies made by features that use it.
+    if (f.type === 'sketch') {
+      for (const consumer of (removed ? before : after)?.features ?? []) {
+        if (!('profiles' in consumer.params) || !consumer.params.profiles.some(r => 'sketchId' in r && r.sketchId === f.id)) continue;
+        for (const id of affected?.[consumer.id] ?? []) ids.add(id);
+      }
+    }
+    targets.set(entry,[...ids]);
+  }
   for (const f of after.features) {
     const prev = old.get(f.id);
     old.delete(f.id);
     if (prev && JSON.stringify(prev) === JSON.stringify(f)) continue;
-    operations.push({ name:tName(f.name), icon:featureIcon(f), change:prev ? 'changed' : 'added', detail:describe(f,prev,names) });
+    operation(f,prev ? 'changed' : 'added',prev);
   }
-  for (const f of old.values()) operations.push({ name:tName(f.name), icon:featureIcon(f), change:'removed' });
+  for (const f of old.values()) operation(f,'removed');
   const previous = new Map(original.map(p => [p.id,p]));
   const parts: Entry[] = [];
   for (const p of meshes) {
@@ -128,10 +152,18 @@ export function studioChanges(before: PartStudioTab | undefined, after: PartStud
         prev.positions.every((v,i) => v === p.positions[i])) continue;
     const value = size(p,unit);
     const detail = prev && value !== size(prev,unit) ? size(prev,unit) + ' → ' + value : value;
-    parts.push({ name:tName(p.name), color:p.color, value, detail, change:prev ? 'changed' : 'added' });
+    const entry: Entry = { name:tName(p.name), color:p.color, value, detail, change:prev ? 'changed' : 'added' };
+    parts.push(entry);
+    targets.set(entry,[p.id]);
+    changed.add(p.id);
   }
-  for (const p of previous.values()) parts.push({ name:tName(p.name), color:p.color, change:'removed', value:size(p,unit) });
-  return { operations, parts, meshes };
+  const removed = [...previous.values()];
+  for (const p of removed) {
+    const entry: Entry = { name:tName(p.name), color:p.color, change:'removed', value:size(p,unit) };
+    parts.push(entry);
+    targets.set(entry,[p.id]);
+  }
+  return { operations, parts, meshes, changed, removed, targets };
 }
 
 type Step = Record<string,unknown> & { op:string };

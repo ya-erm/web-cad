@@ -26,13 +26,19 @@ Deletion, document creation, version and library actions and direct editor calls
 
 ## Preview and revisions
 
-Expand **Operations** and hover over a row for details. **Parts** shows changes with dimensions and model colors. The assistant numbers copies of named parts. It can add the final length to the name of a generic straight pipe.
+New and modified parts keep their colors in the thumbnail. Unchanged parts appear light gray. Under **Operations** or **Parts**, hover over a row or focus it with Tab. A corresponding body in the preview lights up in orange. A red silhouette shows the previous position of a removed part. Pause over the row to see its parameters.
+
+Interactive highlighting is available while reviewing a proposal. History keeps a snapshot with unchanged parts dimmed. **Parts** shows dimensions and model colors. The assistant numbers copies of named parts. It can add the final length to the name of a generic straight pipe.
 
 Type a change and click **Revise** or press Enter to request another proposal. The previous proposal stays in the chat without being applied. **Apply** and **Discard** keep your draft in the input so you can send it separately.
 
 ## Document chats
 
-The plus in the header starts a chat. The clock opens history. You can type a draft, switch chats or open settings during a request. Requests from different chats in this panel run in order. History shows which chats are waiting for a response or your review. Closing history or settings returns to the chat. Closing the entire panel stops unfinished requests and discards drafts and pending proposals.
+The plus in the header starts a chat. The clock opens history. You can type a draft, switch chats or open settings during a request. Requests from different chats in this panel run in order. History shows which chats are waiting for a response or your review. Closing history or settings returns to the chat.
+
+The X in the chat and the **AI Assistant** button hide the panel. Requests continue and drafts and pending proposals are kept while the same document and workspace stay open in this browser tab. Automatic edits continue in the background if enabled. Reloading the page or switching documents or workspaces interrupts the session.
+
+A spinner on the button means the assistant is working. The green count shows how many chats have unread replies. Open a chat to clear its indicator. If the reply arrived in another chat, look for **New reply** in history.
 
 The server stores chat text and previews of applied, discarded and superseded proposals separately for each account, document and workspace. Archived previews show the proposed result at that time and cannot be applied again. User attachments are excluded.
 

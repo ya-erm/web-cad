@@ -2,6 +2,7 @@
 // handles navigation, hover/selection picking and forwards sketch editing to SketchEditor.
 
 import * as THREE from 'three';
+import { partEdges } from './partEdges';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import type { Draft } from 'immer';
 import type { MateConnectorRef, MateInference, PlaneFrame, SelRef, SkEntity, Vec3 } from '../core/types';
@@ -916,20 +917,7 @@ export class Engine {
         const s = p.faceRanges[i * 2];
         for (let k = s; k < s + p.faceRanges[i * 2 + 1]; k++) faceOf[p.indices[k]] = i;
       }
-      let nSeg = 0;
-      for (let i = 0; i < p.edgeRanges.length / 2; i++) if (!p.edges[i]?.seam) nSeg += Math.max(0, p.edgeRanges[i * 2 + 1] - 1);
-      const segs = new Float32Array(nSeg * 6);
-      const edgeOf = new Int32Array(nSeg * 2);
-      let at = 0;
-      for (let i = 0; i < p.edgeRanges.length / 2; i++) {
-        if (p.edges[i]?.seam) continue;
-        const s = p.edgeRanges[i * 2];
-        const c2 = p.edgeRanges[i * 2 + 1];
-        for (let k = s; k + 1 < s + c2; k++, at++) {
-          segs.set(p.edgePositions.subarray(k * 3, k * 3 + 6), at * 6);
-          edgeOf[at * 2] = edgeOf[at * 2 + 1] = i;
-        }
-      }
+      const { segs, edgeOf } = partEdges(p);
       const eg = new THREE.BufferGeometry();
       eg.setAttribute('position', new THREE.BufferAttribute(segs, 3));
       const vg = new THREE.BufferGeometry();
@@ -1229,14 +1217,7 @@ export class Engine {
         new THREE.MeshStandardMaterial({ color: new THREE.Color(p.faceColors ? '#ffffff' : p.color), vertexColors: !!p.faceColors, roughness: 0.6, transparent: true, opacity: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
       );
       mesh.userData.previewPart = true;
-      const segs: number[] = [];
-      for (let i = 0; i < p.edgeRanges.length / 2; i++) {
-        if (p.edges[i]?.seam) continue;
-        const s = p.edgeRanges[i * 2];
-        const c = p.edgeRanges[i * 2 + 1];
-        for (let k = s; k + 1 < s + c; k++) segs.push(...p.edgePositions.subarray(k * 3, k * 3 + 6));
-      }
-      const eg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(segs, 3));
+      const eg = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(partEdges(p).segs, 3));
       this.previewGroup.add(mesh, new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: COLORS.partEdge, transparent: true, opacity: 0.6 })));
     }
     if (pv.tool && opColor !== null) {

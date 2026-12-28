@@ -202,6 +202,8 @@ export interface BuildResult {
   /** Cosmetic threads of tapped holes. */
   threads?: ThreadResult[];
   statuses: Record<string, FeatureStatus>;
+  /** Bodies created, reshaped, moved or removed, keyed by feature ID. */
+  affectedParts?: Record<string, string[]>;
   preview?: PreviewResult;
   /** Default names "Part 1", "Part 2"… by creation order, for all parts. */
   partOrder: string[];

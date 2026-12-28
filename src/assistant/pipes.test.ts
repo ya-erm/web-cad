@@ -6,6 +6,8 @@ import type { PartStudioTab, SelRef } from '../core/types';
 import { v3 } from '../core/math';
 import { ports, pipePlan } from './pipes';
 import { nameCopies } from './naming';
+import { studioChanges } from './changes';
+import { partEdges } from '../viewport/partEdges';
 import { getLang, setLang } from '../i18n';
 
 it('copies two 90° elbows and trims straight copies to meet every annular end', async () => {
@@ -19,7 +21,13 @@ it('copies two 90° elbows and trims straight copies to meet every annular end',
     { op: 'sketch', shapes: ring(259) }, { op: 'extrude', depth: 108, boolean: 'new' },
   ], kernel);
   expect(base.report.ok, base.report.error).toBe(true);
-  const { parts } = await kernel.build(base.studio.features);
+  const baseline = await kernel.build(base.studio.features);
+  const { parts } = baseline;
+  const rim = partEdges(parts[0]);
+  expect(parts[0].edges.some(e => e.seam)).toBe(true);
+  expect(rim.edgeOf.length).toBeGreaterThan(0);
+  expect(rim.edgeOf.every(i => !parts[0].edges[i].seam)).toBe(true);
+  expect(rim.segs.length).toBe(rim.edgeOf.length * 3);
   const ends = parts.slice(1).map(p => ports(p).find(f => f.normal[2] > .99)!);
   const selection: SelRef[] = ends.map((f,i) => ({
     kind:'face', partId: parts[i+1].id, index:f.index, sig:{ type:'PLANE',center:f.center,size:1 },
@@ -29,8 +37,13 @@ it('copies two 90° elbows and trims straight copies to meet every annular end',
   expect(plan.lengthsMm[1]).toBeCloseTo(111);
   const result = await runOps(base.studio, doc.units, plan.ops, kernel);
   expect(result.report.ok, JSON.stringify(result.report.failed) + result.report.error).toBe(true);
-  const after = (await kernel.build(result.studio.features)).parts;
+  const built = await kernel.build(result.studio.features);
+  const after = built.parts;
   expect(after).toHaveLength(7);
+  const diff = studioChanges(base.studio,result.studio,baseline,built,'mm');
+  expect([...diff.changed]).toEqual(after.slice(3).map(p => p.id));
+  expect(diff.operations.map(e => diff.targets.get(e))).toEqual([3,3,4,5,6,6].map(i => [after[i].id]));
+  expect(diff.parts.map(e => diff.targets.get(e))).toEqual(after.slice(3).map(p => [p.id]));
   const language = getLang();
   try {
     setLang('ru');

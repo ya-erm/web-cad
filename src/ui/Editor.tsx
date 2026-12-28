@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useCloudSync } from '../cloud/syncState';
 import { access, type Access } from '../assistant/client';
+import { tr } from '../assistant/locale';
 import type { LengthUnit } from '../core/types';
 import { useEditor } from '../store/editorStore';
 import { activeAssembly, activeTab, newAssemblyTab, newDrawingTab, newPartStudio, useDoc } from '../store/docStore';
@@ -591,6 +592,10 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   const user = useCloudSync(s => s.accountId);
   const [ai, setAi] = useState<(Access & { user: string }) | null>(null);
   const [chatOwner, setChatOwner] = useState<string | null>(null);
+  const [activity, setActivity] = useState({ working:false, unread:0, retain:false });
+  const { working, unread } = activity;
+  const assistantLabel = [t('AI Assistant'), working && tr('Работает','Working'),
+    unread && tr('Новые ответы','New replies') + ' · ' + unread].filter(Boolean).join(' · ');
   const chat = !!user && chatOwner === user;
   const setChat = (open: boolean) => setChatOwner(open ? user : null);
   useEffect(() => {
@@ -673,11 +678,13 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   return (
     <div className={'editor' + (tab.type === 'drawing' ? ' editor-drawing' : '') + (readOnly ? ' editor-viewing' : '')}>
       <TopBar onBack={back} assistant={enabled && (
-        <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} aria-label={t('AI Assistant')}
+        <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} aria-label={assistantLabel}
           aria-pressed={chat} onClick={() => setChat(!chat)}>
+          {working ? <i className="ai-spinner" aria-hidden="true"/> :
           <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <path d="m8 3 2.1 5.9L16 11l-5.9 2.1L8 19l-2.1-5.9L0 11l5.9-2.1zM16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
-          </svg><span>{t('AI Assistant')}</span>
+          </svg>}<span>{t('AI Assistant')}</span>
+          {unread > 0 && <b className="ai-unread" aria-hidden="true">{unread}</b>}
         </button>
       )} />
       {/* banners under the top bar (a grid row of their own, empty without them) */}
@@ -760,10 +767,10 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
             <DrawingEditor key={tab.id} tabId={tab.id} />
           </ErrorBoundary>
         )}
-        {enabled && chat && <ErrorBoundary scope="panel" name="Assistant" onReset={() => setChat(false)}>
+        {enabled && (chat || activity.retain) && <ErrorBoundary scope="panel" name="Assistant" onReset={() => setChat(false)}>
           <Suspense fallback={null}>
             <Assistant key={JSON.stringify([user, doc.id, doc.workspace?.id])} user={enabled.user}
-              access={enabled} doc={doc} close={() => setChat(false)} />
+              access={enabled} doc={doc} open={chat} onActivity={setActivity} close={() => setChat(false)} />
           </Suspense>
         </ErrorBoundary>}
       </div>

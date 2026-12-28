@@ -14,13 +14,14 @@ import { livePlan, needsLiveEditor } from './api';
 import { pipePlan } from './pipes';
 import { LENGTH_FACTOR } from '../core/expr';
 import { tr } from './locale';
-import { thumbnail } from './preview';
+import { thumbnail, type Highlight } from './preview';
 import { commandEntry, quantity, studioChanges, type Preview } from './changes';
 import { tName } from '../i18n';
 import { nameCopies } from './naming';
 
 export interface Proposal {
   preview: Preview;
+  highlight?: Highlight;
   review?: boolean;
   navigates?: boolean;
   apply(signal: AbortSignal): void | Promise<string | void>;
@@ -69,11 +70,12 @@ export async function prepare(doc: CadDocument, editing: Editing | null, input: 
   const ops = pipe?.ops ?? (create && steps.length === 1 ? [] :
     validateOps(tab, create ? steps.slice(1) : steps, create ? [] : refs));
   const builds = new Map<string,BuildResult>();
+  const properties: { studio:string; part:string }[] = [];
   const { doc: next, report } = await runDocumentOps(base, ops, {
     ...browserHost,
     kernel(d, studio) {
       const engine = browserHost.kernel(d, studio);
-      return { ...engine, async build(features) {
+      return { ...engine, onPartProperties(part) { properties.push({ studio:studio.id,part }); }, async build(features) {
         const result = await engine.build(features);
         builds.set(studio.id, result);
         return result;
@@ -85,28 +87,42 @@ export async function prepare(doc: CadDocument, editing: Editing | null, input: 
   if (report.error || !report.ok || failed || report.assembly?.mates.some(m => !m.ok))
     throw Error(report.error || failed?.message || report.failed[0]?.error || 'conflict');
   const preview: Preview = { operations:[], parts:[] };
+  let highlight: Highlight | undefined;
+  let pictured: string | undefined;
   if (create) preview.notice = tr('Новый документ «','New document “') + base.name + tr('»','”');
   for (const [id,build] of builds) {
     const studio = studioById(next,id);
     if (!studio) continue;
     const before = studioById(base,id);
     const current = !create && id === doc.activeTab && useEditor.getState().build;
-    const original = current ? current.parts : before?.features.length
-      ? (await browserHost.kernel(base,before).build(configuredFeatures(before).slice(0,before.rollback ?? undefined))).parts : [];
+    const original = current || (before?.features.length
+      ? await browserHost.kernel(base,before).build(configuredFeatures(before).slice(0,before.rollback ?? undefined)) : undefined);
     nameCopies(before ?? undefined,studio,build.parts,base.units.length);
     const changes = studioChanges(before ?? undefined,studio,original,build,base.units.length);
     preview.operations.push(...changes.operations);
     preview.parts.push(...changes.parts);
     if (id === next.activeTab || (!builds.has(next.activeTab) && !preview.image)) {
-      try { preview.image = thumbnail(changes.meshes); } catch { /* WebGL can be unavailable for a second context. */ }
+      try {
+        const result = thumbnail(changes);
+        if (result) {
+          pictured = id;
+          preview.image = result.image;
+          highlight = result.highlight;
+        }
+      } catch { /* WebGL can be unavailable for a second context. */ }
     }
   }
   for (const step of steps) {
     if (step.op === 'create' || step.op === 'studio' || isAssemblyOp(step) || isDrawingOp(step) ||
-        ['configure','configuration','hide','part'].includes(step.op)) preview.operations.push(commandEntry(step));
+        ['configure','configuration','hide','part'].includes(step.op)) {
+      const entry = commandEntry(step);
+      preview.operations.push(entry);
+      const target = step.op === 'part' && properties.shift();
+      if (target && target.studio === pictured) highlight?.targets.set(entry,[target.part]);
+    }
   }
   verify(doc,editing);
-  return { preview, review: create || !!report.removed.length || ops.some(s => s.op.startsWith('delete')), async apply() {
+  return { preview, highlight, review: create || !!report.removed.length || ops.some(s => s.op.startsWith('delete')), async apply() {
     verify(doc, editing);
     if (create) {
       const id = await useDoc.getState().importDocument(next);

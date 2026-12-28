@@ -20,35 +20,31 @@ import { prepare, type Proposal } from './proposal';
 import { inspect } from './api';
 import { PreviewCard } from './PreviewCard';
 import { statusText, type SavedPreview } from './changes';
+import { activityOf, keep, session, updateSession, type Session } from './sessions';
 import './assistant.css';
 
-type Props = { user: string; doc: CadDocument; access: Access; close(): void };
+type Props = { user: string; doc: CadDocument; access: Access };
+type PanelProps = Props & {
+  open: boolean;
+  close(): void;
+  onActivity(state: ReturnType<typeof activityOf>): void;
+};
 
-
-interface Session {
-  key: string;
-  initial?: string;
-  thread?: string;
-  title?: string;
-  status?: string;
-  draft?: boolean;
-  pending?: boolean;
-}
-
-const session = (initial?: string): Session => ({ key: crypto.randomUUID(), initial, thread:initial });
-
-export default function Assistant({ user, doc, access: rights, close }: Props) {
+export default function Assistant({ user, doc, access: rights, open, close, onActivity }: PanelProps) {
   const [screen, page] = useState<'chat' | 'admin' | 'history'>('chat');
   const [width, resize] = useState(loadChatWidth);
   // Keep drafts, proposals and active requests mounted when switching chats.
   // The first session is the foreground chat. Inactive, idle chats reload from history.
   const [sessions, setSessions] = useState(() => [session()]);
-  const announce = useCallback((state: Session) => {
-    setSessions(all => all.map(item => item.key === state.key ? { ...item,...state } : item));
+  const announce = useCallback((state: Session, visible: boolean) => {
+    setSessions(all => updateSession(all,state,visible));
   }, []);
+  const { working, unread, retain } = activityOf(sessions);
+  useLayoutEffect(() => onActivity({ working,unread,retain }), [onActivity,working,unread,retain]);
+  useLayoutEffect(() => () => onActivity({ working:false,unread:0,retain:false }), [onActivity]);
   function switchTo(id?: string) {
     const target = (id && sessions.find(s => s.thread === id)) || session(id ?? crypto.randomUUID());
-    setSessions(all => [target, ...all.filter(s => s.key !== target.key && (s.status || s.pending || s.draft))]);
+    setSessions(all => [target, ...all.filter(s => s.key !== target.key && keep(s))]);
     page('chat');
   }
   function removed(id: string) {
@@ -57,7 +53,7 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
       return next.length ? next : [session()];
     });
   }
-  return <aside className="ai" style={{ width }} aria-label={t('AI Assistant')} onKeyDown={e => e.stopPropagation()}>
+  return <aside className="ai" hidden={!open} style={{ width }} aria-label={t('AI Assistant')} onKeyDown={e => e.stopPropagation()}>
     <div className="panel-resizer" role="separator" aria-orientation="vertical" aria-label={tr('Ширина панели ассистента', 'Assistant panel width')}
       onPointerDown={e => dragPanelWidth(e, 'right', clampChatWidth, resize, saveChatWidth)}
       onDoubleClick={() => { resize(DEFAULT_CHAT_WIDTH); saveChatWidth(null); }} />
@@ -65,15 +61,18 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
       <strong>{t('AI Assistant')}</strong>
       {screen === 'chat' && <>
         <button className="icon-btn" title={tr('Новый диалог','New chat')} onClick={() => switchTo()}><Icon name="plus" size={16}/></button>
-        <button className="icon-btn" title={tr('Диалоги', 'Chats')} onClick={() => page('history')}><Icon name="history" size={17}/></button>
+        <button className="icon-btn ai-chats" title={tr('Диалоги', 'Chats')} onClick={() => page('history')}>
+          <Icon name="history" size={17}/>
+          {unread > 0 && <b className="ai-unread">{unread}</b>}
+        </button>
         {rights.admin && <button className="icon-btn" title={tr('Управление доступом','Manage access')} onClick={() => page('admin')}><Icon name="gear" size={17}/></button>}
       </>}
       <button className="icon-btn" title={screen === 'chat' ? tr('Закрыть ассистента','Close assistant') : tr('Вернуться в чат','Back to chat')}
         onClick={() => screen === 'chat' ? close() : page('chat')}><Icon name="close" size={17}/></button>
     </header>
-    {screen === 'admin' && rights.admin && <Admin user={user}/>}
-    {screen === 'history' && <Dialogs user={user} doc={doc} sessions={sessions} select={switchTo} removed={removed}/>}
-    {sessions.map((s,i) => <Chat key={s.key} sessionKey={s.key} initial={s.initial} visible={screen === 'chat' && !i}
+    {open && screen === 'admin' && rights.admin && <Admin user={user}/>}
+    {open && screen === 'history' && <Dialogs user={user} doc={doc} sessions={sessions} select={switchTo} removed={removed}/>}
+    {sessions.map((s,i) => <Chat key={s.key} sessionKey={s.key} initial={s.initial} visible={open && screen === 'chat' && !i}
       user={user} doc={doc} access={rights} announce={announce}/>)}
   </aside>;
 }
@@ -94,8 +93,8 @@ function Dialogs({ user,doc,sessions,select,removed }: Owner & {
     {history.warning && <div role="alert">{history.warning}</div>}
     {dialogs.map(d => {
       const session = sessions.find(s => s.thread === d.id);
-      const state = session?.status || (session?.pending ? tr('Ждёт решения','Awaiting review') :
-        session?.draft ? tr('Черновик','Draft') : '');
+      const state = session?.status || [session?.unread && tr('Новый ответ','New reply'),
+        session?.pending ? tr('Ждёт решения','Awaiting review') : session?.draft && tr('Черновик','Draft')].filter(Boolean).join(' · ');
       return <div key={d.id}>
         <button onClick={() => select(d.id)}>{d.title}{state && <small>{state}</small>}</button>
         <button disabled={history.loading || !!session?.status} className="icon-btn danger" title={tr('Удалить диалог','Delete chat')} onClick={async () => {
@@ -107,8 +106,8 @@ function Dialogs({ user,doc,sessions,select,removed }: Owner & {
   </section>;
 }
 
-function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Omit<Props,'close'> & {
-  sessionKey: string; initial?: string; visible: boolean; announce(state:Session):void;
+function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Props & {
+  sessionKey: string; initial?: string; visible: boolean; announce(state:Session, visible:boolean):void;
 }) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState('edit');
@@ -140,9 +139,11 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Omi
   const title = messages[0]?.text.slice(0,100);
   const draft = !!text || !!image;
   const pending = !!proposal;
+  // Read visibility at delivery, not from the closure that started the request.
+  const [replies, setReplies] = useState(0);
   useLayoutEffect(() => {
-    announce({ key:sessionKey,thread,title,status,draft,pending });
-  },[announce,sessionKey,thread,title,status,draft,pending]);
+    announce({ key:sessionKey,thread,title,status,draft,pending,replies },visible);
+  },[announce,sessionKey,thread,title,status,draft,pending,replies,visible]);
   const refLabel = useRefLabel();
   const busy = !!status;
   const count = refs.length + (sketch?.length ?? 0) + features.length + Number(!!drawing);
@@ -253,6 +254,7 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Omi
           feedback.push(JSON.stringify({ failed: result.ops, error: String(err).slice(0, 600) }).slice(0, 16000));
         }
       }
+      setReplies(n => n + 1);
     } catch (err) {
       const reason = signal.aborted ? tr('Остановлено', 'Stopped') : failure(err);
       add({ who: 'system', text: reason });
@@ -286,7 +288,7 @@ function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Omi
           {m.label && <small>{m.label}</small>}
           {m.preview ? <PreviewCard preview={m.preview} caption={m.preview.caption}/> : m.text}
         </article>)}
-        {proposal && <PreviewCard preview={proposal.preview}>
+        {proposal && <PreviewCard preview={proposal.preview} highlight={proposal.highlight}>
           <button className="btn primary" disabled={busy} onClick={() => void apply(proposal)}>{tr('Применить','Apply')}</button>
           <button className="btn" disabled={busy} onClick={async () => {
             setStatus(tr('Сохраняю…','Saving…'));
