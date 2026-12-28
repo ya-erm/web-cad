@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CadDocument } from '../core/types';
 import { activeTab, useDoc } from '../store/docStore';
 import { useEditor, refKey } from '../store/editorStore';
@@ -19,7 +19,9 @@ import { failure, tr } from './locale';
 import { prepare, type Proposal } from './proposal';
 import { PreviewCard } from './PreviewCard';
 import { statusText, type SavedPreview } from './changes';
-import { activityOf, openSession, updateSession, type Session } from './sessions';
+import { activityOf, openSession, sameSession, updateSession, type Session } from './sessions';
+import { groupDialogs, sameScope, type Scope } from './chatScope';
+import { MAIN_WORKSPACE } from '../core/versions';
 import './assistant.css';
 
 type Props = { user: string; doc: CadDocument; access: Access };
@@ -45,14 +47,14 @@ export default function Assistant({ user, doc, access: rights, open, selected, n
   const { working, unread, retain } = activityOf(sessions);
   useLayoutEffect(() => onActivity({ working,unread,retain }), [onActivity,working,unread,retain]);
   useLayoutEffect(() => () => onActivity({ working:false,unread:0,retain:false }), [onActivity]);
-  function switchTo(id?: string, title?: string) {
-    const next = openSession(sessions,id);
+  function switchTo(id?: string, title?: string, origin?: Scope) {
+    const next = openSession(sessions,id,origin);
     if (title) next[0] = {...next[0], title};
     setSessions(next);
     navigate(next[0].key);
   }
-  function removed(id: string) {
-    setSessions(all => all.filter(s => s.thread !== id));
+  function removed(id: string, origin?:Scope) {
+    setSessions(all => all.filter(s => !sameSession(s,id,origin)));
   }
   return <aside className="ai" hidden={!open} style={{ width }} aria-label={t('AI Assistant')} onKeyDown={e => e.stopPropagation()}>
     <div className="panel-resizer" role="separator" aria-orientation="vertical" aria-label={tr('Ширина панели ассистента', 'Assistant panel width')}
@@ -68,7 +70,7 @@ export default function Assistant({ user, doc, access: rights, open, selected, n
     </header>
     {open && !active && <Dialogs user={user} doc={doc} sessions={sessions} select={switchTo} removed={removed}/>}
     {sessions.map(s => <Chat key={s.key} sessionKey={s.key} initial={s.thread} initialTitle={s.title} visible={open && s===active}
-      user={user} doc={doc} access={rights} announce={announce}/>)}
+      user={user} doc={doc} access={rights} announce={announce} origin={s.origin}/>)}
   </aside>;
 }
 
@@ -81,52 +83,63 @@ function Status({text}:{text:string}) {
 }
 
 function Dialogs({ user,doc,sessions,select,removed }: Owner & {
-  sessions: Session[]; select(id?: string, title?: string):void; removed(id:string):void;
+  sessions: Session[]; select(id?: string, title?: string, origin?:Scope):void; removed(id:string, origin?:Scope):void;
 }) {
   const history = useHistory(user,doc.id,doc.workspace?.id,false,undefined);
   const dateFormat = new Intl.DateTimeFormat(tr('ru-RU','en-US'), {dateStyle:'short', timeStyle:'short'});
   const dialogs = [...history.dialogs];
+  const current = history.scope ?? {document:doc.id,workspace:doc.workspace?.id ?? MAIN_WORKSPACE.id};
   for (const s of sessions) {
-    if (s.thread && (s.title || s.draft) && !dialogs.some(d => d.id === s.thread))
-      dialogs.unshift({ id:s.thread, title:s.title || tr('Черновик','Draft') });
+    if (!s.thread || (!s.title && !s.draft)) continue;
+    const address = s.origin ?? current;
+    const i = dialogs.findIndex(d => d.id===s.thread && sameScope(d,address));
+    // A background reply can arrive while this list is already open.
+    if (i>=0 && (!s.lastMessageAt || s.lastMessageAt <= (dialogs[i].lastMessageAt ?? 0))) continue;
+    if (i>=0) dialogs.splice(i,1);
+    dialogs.unshift({ ...address, id:s.thread, title:s.title || tr('Черновик','Draft'),
+      target:s.target, documentName:s.documentName, lastMessageAt:s.lastMessageAt });
   }
+  const {here,branches,others} = groupDialogs(dialogs,current);
   return <section className="ai-history">
     <h3>{tr('Чаты','Chats')}</h3>
-    {doc.workspace && <p>{doc.workspace.name}</p>}
     <button className="btn primary ai-new" onClick={() => select()}>
       <Icon name="plus" size={16}/>{tr('Новый чат','New chat')}
     </button>
     {history.loading && !dialogs.length ? <Status text={tr('Загружаю чаты','Loading chats')}/> :
       !dialogs.length && !history.warning && <p>{tr('Пока нет чатов', 'No chats yet')}</p>}
     {history.warning && <div role="alert">{history.warning} <button className="btn small" onClick={()=>void history.refresh()}>{tr('Повторить','Retry')}</button></div>}
-    {dialogs.map(d => {
-      const session = sessions.find(s => s.thread === d.id);
-      // A background reply can arrive while this list is already open.
-      const latest = session?.lastMessageAt && session.lastMessageAt > (d.lastMessageAt ?? 0) ? session : d;
-      const name = latest.documentName || doc.name;
-      const time = latest.lastMessageAt;
+    {[...here,...branches,...others].map(d => {
+      const origin = sameScope(d,current) ? undefined : {document:d.document,workspace:d.workspace};
+      const session = sessions.find(s => sameSession(s,d.id,origin));
+      const name = (d.target ?? d).document===current.document ? doc.name :
+        d.documentName || tr('Название неизвестно','Unknown document');
+      const time = d.lastMessageAt;
       const remote = session?.unread ? undefined : d.status;
       const state = session?.status || [session?.unread && tr('Новый ответ','New reply'),
         jobLabel(session?.pending?'pending':remote),session?.draft && session.title && tr('Черновик','Draft')].filter(Boolean).join(' · ');
-      return <div className="ai-dialog" key={d.id}>
-        <button onClick={() => select(d.id,d.title)}>
-          <small className="ai-dialog-meta">
-            <span data-tip={name}>{name}</span>
-            {time != null && <time dateTime={new Date(time).toISOString()}>{dateFormat.format(time)}</time>}
-          </small>
-          {d.title}{state && <small>{state}</small>}
-        </button>
-        <button disabled={history.loading || !!session?.status || inProgress(remote) || remote==='applying'} className="icon-btn danger"
-          aria-label={tr('Удалить чат','Delete chat')} data-tip={tr('Удалить чат','Delete chat')} onClick={async () => {
-          if (!confirm(tr('Удалить чат на всех устройствах?', 'Delete this chat on all devices?'))) return;
-          if (await history.remove(d.id)) removed(d.id);
-        }}><Icon name="trash" size={18}/></button>
-      </div>;
+      return <Fragment key={JSON.stringify([d.document,d.workspace,d.id])}>
+        {d===others[0] && <h4>{tr('Другие документы','Other documents')}</h4>}
+        <div className="ai-dialog">
+          <button onClick={() => select(d.id,d.title,origin)}>
+            <small className="ai-dialog-meta">
+              <span data-tip={name}>{name}</span>
+              {time != null && <time dateTime={new Date(time).toISOString()}>{dateFormat.format(time)}</time>}
+            </small>
+            {d.title}{state && <small>{state}</small>}
+          </button>
+          <button disabled={history.loading || !!session?.status || inProgress(remote) || remote==='applying'} className="icon-btn danger"
+            aria-label={tr('Удалить чат','Delete chat')} data-tip={tr('Удалить чат','Delete chat')} onClick={async () => {
+            if (!confirm(tr('Удалить чат на всех устройствах?', 'Delete this chat on all devices?'))) return;
+            if (await history.remove(d)) removed(d.id,origin);
+          }}><Icon name="trash" size={18}/></button>
+        </div>
+      </Fragment>;
     })}
   </section>;
 }
 
-function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,announce}: Props & {
+function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,announce,origin}: Props & {
+  origin?: Scope;
   sessionKey: string; initial: string; initialTitle?: string; visible: boolean; announce(state:Session, visible:boolean):void;
 }) {
   const [text, setText] = useState('');
@@ -157,18 +170,19 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
   const locked = canEdit ? '' : readOnly ? tr('Открыта версия только для просмотра.', 'Viewing a read-only version.')
     : rights.role !== 'edit' ? tr('Для этого аккаунта разрешены только ответы.', 'This account can only ask questions.')
     : tr('Для правок завершите текущую операцию.', 'Finish the current feature to edit.');
-  const history = useHistory(user, doc.id, doc.workspace?.id, !visible || !!status || !!proposal,initial);
+  const history = useHistory(user, doc.id, doc.workspace?.id, !visible || !!status || !!proposal,initial,origin);
   const { messages, add, thread } = history;
   const dialog = history.dialogs.find(d => d.id === thread);
-  const {lastMessageAt, documentName} = dialog ?? {};
+  const {lastMessageAt, documentName, target} = dialog ?? {};
+  const wrongTarget = !!proposal && (!history.scope || !sameScope(proposal.job.target ?? proposal.conversation,history.scope));
   const title = dialog?.title || (history.loading || history.warning ? initialTitle : (messages[0]?.text || text.trim()).slice(0,100));
   const draft = !!text || !!image || !!retry;
   const pending = !!proposal;
   // Read visibility at delivery, not from the closure that started the request.
   const [replies, setReplies] = useState(0);
   useLayoutEffect(() => {
-    announce({ key:sessionKey,thread,title,lastMessageAt,documentName,status,draft,pending,replies },visible);
-  },[announce,sessionKey,thread,title,lastMessageAt,documentName,status,draft,pending,replies,visible]);
+    announce({ key:sessionKey,thread,title,lastMessageAt,documentName,target,status,draft,pending,replies },visible);
+  },[announce,sessionKey,thread,title,lastMessageAt,documentName,target,status,draft,pending,replies,visible]);
   const refLabel = useRefLabel();
   const busy = !!status;
   const count = refs.length + (sketch?.length ?? 0) + features.length + Number(!!drawing);
@@ -185,7 +199,7 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
   };
   const selected = focus();
   const labels = [...new Set([
-    tab.name, editing?.draft.name,
+    doc.name, doc.workspace?.name, tab.name, editing?.draft.name,
     ...(tab.type === 'partStudio' ? tab.features.filter(f => selected.features.includes(f.id)).map(f => tName(f.name)) : []),
     ...selected.refs.slice(0, 3).map(r => refLabel(r) + ('index' in r ? ' · ' + (r.index + 1) : '')),
     selected.refs.length > 3 && '+' + (selected.refs.length - 3),
@@ -245,7 +259,9 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
   async function rebuild(job:Job) {
     const model = useDoc.getState().doc;
     const edit = useEditor.getState().editing;
-    if (!model || !job.ops || await modelDigest(model,edit)!==job.digest) throw Error('stale');
+    if (!model || model.id!==doc.id || model.workspace?.id!==doc.workspace?.id || !job.ops ||
+        !history.scope || !history.conversation || !sameScope(job.target ?? history.conversation,history.scope) ||
+        await modelDigest(model,edit)!==job.digest) throw Error('stale');
     if (model.activeTab!==job.tab) throw Error('tab');
     return prepare(model,edit,job.ops,job.refs ?? []);
   }
@@ -270,7 +286,7 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
     const claim = saved.claim ?? crypto.randomUUID();
     saved.save(claim);
     setStatus(jobLabel('applying'));
-    await jobRequest(user,{action:'claim',conversation,id,digest,claim},signal);
+    await jobRequest(user,{action:'claim',conversation,target:history.scope,id,digest,claim},signal);
     signal.throwIfAborted();
     navigating.current = !!plan.navigates;
     let output;
@@ -301,6 +317,7 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
     propose(candidate);
     const saved = receipt(user,job.id);
     if (saved.applied) return archive(candidate,'applied');
+    if (!history.scope || !sameScope(job.target ?? conversation,history.scope)) return;
     if (job.status==='applying' && !saved.claim) throw Error('claimed');
     if (auto) return apply(candidate,signal,true);
     setStatus(tr('Проверяю построение…','Checking geometry…'));
@@ -333,7 +350,8 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
         signal.throwIfAborted();
         if (proposal) await archive(proposal,'revised');
         const feedback = proposal ? [JSON.stringify({uncommittedProposal:proposal.job.ops}).slice(0,24000)] : [];
-        request = {action:'submit',id,conversation,doc,digest,message,context,refs:selected.refs,
+        request = {action:'submit',id,conversation,target:history.scope,doc,digest,message,
+          context:{...context,previousDocument:documentName},refs:selected.refs,
           mode:activeMode==='ask'?'ask':'edit',label,image,feedback,draft:editing ? {editing,sketch:editor.sketch ? {} : null} : undefined};
         seen.current=id;
         add({who:'user',text:message,label});
@@ -380,10 +398,13 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
           {m.preview ? <PreviewCard preview={m.preview} caption={m.preview.caption}/> : m.text}
         </article>)}
         {proposal && <PreviewCard preview={proposal.preview} highlight={proposal.highlight}>
-          <button className="btn primary" disabled={busy || !!retry || !canEdit || building || tab.id!==proposal.job.tab}
+          <button className="btn primary" disabled={wrongTarget || busy || !!retry || !canEdit || building || tab.id!==proposal.job.tab}
             onClick={() => void run(signal=>apply(proposal,signal))}>{tr('Применить','Apply')}</button>
           <button className="btn" disabled={busy || !!retry} onClick={() => void run(()=>archive(proposal,'discarded'))}>{tr('Отклонить','Discard')}</button>
         </PreviewCard>}
+        {wrongTarget && <p>{tr(
+          `Чтобы применить вариант, откройте исходную рабочую область документа «${proposal.job.documentName || documentName || 'Без названия'}». Уточнение будет рассчитано для «${doc.name}».`,
+          `To apply, open the original workspace in “${proposal.job.documentName || documentName || 'Untitled'}”. A revision will use “${doc.name}”.`)}</p>}
         {busy && <Status text={status}/>}
         {error && <div role="alert">{error} {retry && <button className="btn small" onClick={retry}>{tr('Повторить','Retry')}</button>}</div>}
       </div>

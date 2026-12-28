@@ -20,6 +20,7 @@ ${manual.split('\n').filter(line => line.startsWith('await webcad.cloud')).join(
 - When context.connectPipe exists and the user requests connecting the two selected ends with standard 90-degree elbows and straight pipe, use the single {"op":"connectPipe"} operation. This expands to two transformed copies of the matching bend and length-adjusted straight copies (lengthsMm), computed from ring centres. Do not use minimum rim distance for pipe spacing.
 WebCAD browser reference:
 ${reference}
+The chat can span multiple documents. The current context.document, active tab and selection are the target for this request. Earlier messages may describe other models. Do not assume their IDs or selections still apply. When explicitly asked to bring parts from a different document into the current Part Studio, use derived with the source document and studio names and the requested parts. Ask for a missing source name if ambiguous.
 Input JSON follows:\n`;
 
 export async function codex({ image, ...input }, signal, status) {

@@ -1,11 +1,13 @@
 import { useCloudSync } from '../cloud/syncState';
 import type { SelRef } from '../core/types';
 import type { Preview } from './changes';
+import type { Scope } from './chatScope';
 
 const service = 'https://vm.ya-erm.ru/webcad-ai/';
 export type Role = 'off' | 'ask' | 'edit';
 export type Access = { role: Role; admin: boolean };
 export interface Job {
+  target?:Scope; documentName?:string;
   id:string; status:string; error?:string;
   answer?:string; ops?:unknown[]; preview?:Preview; digest?:string; tab?:string; refs?:SelRef[];
 }

@@ -189,6 +189,76 @@ it('shows the last job document and legacy time only within the same chat and ac
   }
 });
 
+it('lists only the signed-in account across documents without conflating identical thread IDs',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-chats-'));
+  const history=openHistory(join(dir,'old.sqlite'));
+  const tasks=jobs({history});
+  try {
+    const first={document:'A',workspace:'main',thread:'same'};
+    const second={...first,document:'B'};
+    const branch={...first,workspace:'branch'};
+    for(const chat of [first,second,branch]){
+      history.open('a',chat).append('user',chat.document+chat.workspace);
+      history.open('b',chat).append('user','other account');
+    }
+    const scope=JSON.stringify(['a','B','main']);
+    history.db.prepare(`INSERT INTO jobs
+      (id,owner,scope,thread,documentName,created,updated,status,mode)
+      VALUES ('job','a',?,'same','Pipe',1,2,'pending','edit')`).run(scope);
+    history.open('a',second).append('assistant','private response');
+    const list={...first,action:'list',owner:'b',allDocuments:true};
+    const page=tasks.history('a',list);
+    expect(page.messages).toEqual([]);
+    expect(page.dialogs).toMatchObject([
+      {id:'same',document:'B',workspace:'main',documentName:'Pipe',status:'pending',title:'Bmain'},
+      {id:'same',document:'A',workspace:'branch',title:'Abranch'},
+      {id:'same',document:'A',workspace:'main',title:'Amain'},
+    ]);
+    expect(page.dialogs[1].status).toBeUndefined();
+    expect(JSON.stringify(page)).not.toMatch(/other account|private response|scope|owner/);
+    expect(tasks.history('a',{...first,action:'list'}).dialogs).toHaveLength(1);
+    expect(tasks.history('a',{...list,action:'read'}).messages).toMatchObject([{text:'Amain'}]);
+    tasks.history('a',{...second,action:'delete'});
+    expect(tasks.history('a',list).dialogs.map(row=>row.title)).toEqual(['Abranch','Amain']);
+    expect(tasks.history('b',list).dialogs).toHaveLength(3);
+  } finally {
+    tasks.close();
+    history.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it('continues one conversation in another model but only claims its proposal in the intended workspace',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-target-'));
+  const history=openHistory(join(dir,'history.sqlite'));
+  const generate=vi.fn(async(_input:unknown)=>({answer:'suggestion',ops:[{op:'sketch'}],tokens:4}));
+  const tasks=jobs({history,save:async()=>{},role:()=>'edit',charge:()=>({tokens:0}),legacyBusy:()=>false,
+    generate,render:async()=>({preview:{operations:[],parts:[]}})});
+  const conversation={document:'A',workspace:'main',thread:'one'};
+  const id=randomUUID(),digest='a'.repeat(64),target={document:'B',workspace:'branch'};
+  try {
+    history.open('me',conversation).append('user','first');
+    await tasks.handle('me',{action:'submit',id,conversation,target,digest,mode:'edit',message:'second',
+      context:{document:'Second'},doc:{name:'Second',tabs:[{}]}});
+    const read={...conversation,action:'read',allDocuments:true};
+    await vi.waitFor(()=>expect(tasks.history('me',read).job).toMatchObject({status:'pending',target}));
+    expect(generate.mock.calls[0][0]).toMatchObject({context:{document:'Second'},history:[{text:'first'}]});
+    expect(tasks.history('me',{...read,allDocuments:false}).job).toBeUndefined();
+    expect(tasks.history('me',{...target,allDocuments:true,action:'list'}).dialogs).toMatchObject([
+      {id:'one',document:'A',title:'first',target,documentName:'Second'}]);
+    expect(tasks.metrics().messages[0]).toMatchObject({documents:2,chats:1});
+    expect(tasks.metrics().recent[0]).toMatchObject(target);
+    const claim={action:'claim',claim:randomUUID(),id,digest,conversation};
+    await expect(tasks.handle('me',claim)).rejects.toMatchObject({status:409});
+    await expect(tasks.handle('me',{...claim,target:{...target,workspace:'main'}})).rejects.toMatchObject({status:409});
+    await expect(tasks.handle('me',{...claim,target})).resolves.toEqual({status:'applying'});
+  } finally {
+    tasks.close();
+    history.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
 it('keeps per-user activity independent of the latest 200 jobs and groups workspaces by document',()=>{
   const dir=mkdtempSync(join(tmpdir(),'webcad-activity-'));
   const history=openHistory(join(dir,'metrics.sqlite'));

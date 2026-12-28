@@ -14,8 +14,13 @@ const scopeOf = (user,c) => JSON.stringify([user,c.document,c.workspace]);
 const idPattern = /^[0-9a-f-]{36}$/;
 const fail = status => { throw Object.assign(Error('job'),{status}); };
 const key = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const summary = 'id,owner,scope,thread,documentName,created,updated,status,iterations,calls,tokens,duration,error,mode';
-const publicJob = row => ({ id:row.id, status:row.status, error:row.error, ...JSON.parse(row.result || '{}') });
+const summary = 'id,owner,coalesce(targetScope,scope) scope,thread,documentName,created,updated,status,iterations,calls,tokens,duration,error,mode';
+function targetOf(scope) {
+  const [,document,workspace]=JSON.parse(scope);
+  return {document,workspace};
+}
+const publicJob = row => ({ id:row.id, status:row.status, error:row.error,
+  target:targetOf(row.targetScope ?? row.scope),documentName:row.documentName, ...JSON.parse(row.result || '{}') });
 
 export function jobs({history,save,role,charge,generate,render=geometry,legacyBusy}) {
   const { db,transaction } = history;
@@ -25,18 +30,44 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
       documentName TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
       status TEXT NOT NULL, mode TEXT NOT NULL, iterations INTEGER DEFAULT 0, calls INTEGER DEFAULT 0,
       tokens INTEGER DEFAULT 0, duration INTEGER DEFAULT 0, error TEXT, fingerprint TEXT,
-      input TEXT, result TEXT, claim TEXT, PRIMARY KEY(owner,id)
+      input TEXT, result TEXT, claim TEXT, targetScope TEXT, PRIMARY KEY(owner,id)
     );
     CREATE INDEX IF NOT EXISTS job_scope ON jobs(scope,thread,status);
     CREATE INDEX IF NOT EXISTS job_queue ON jobs(status,created);
+    CREATE INDEX IF NOT EXISTS message_owner ON messages(json_extract(scope,'$[0]'),scope,thread);
     CREATE TABLE IF NOT EXISTS daily_usage (
       day TEXT NOT NULL, owner TEXT NOT NULL, requests INTEGER, tokens INTEGER, PRIMARY KEY(day,owner)
     );
     UPDATE jobs SET status='queued' WHERE status IN ('running','checking');
   `);
+  // The chat keeps its original address. Each request can target a different
+  // document/workspace without copying messages or moving earlier proposals.
+  if (!db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='targetScope'))
+    db.exec('ALTER TABLE jobs ADD COLUMN targetScope TEXT');
   const get = db.prepare('SELECT * FROM jobs WHERE owner=? AND id=?');
-  const latestJobs = db.prepare(`SELECT thread,documentName,created,updated,status FROM jobs
+  const latestJobs = db.prepare(`SELECT thread,documentName,created,updated,status,targetScope FROM jobs
     WHERE rowid IN (SELECT max(rowid) FROM jobs WHERE scope=? GROUP BY thread)`);
+  // The account comes from authentication. A thread ID alone is not unique
+  // across documents (in particular, identical legacy chats have the same ID).
+  const accountChats = db.prepare(`
+    WITH threads AS (
+      SELECT scope, thread, min(seq) first, max(seq) last FROM messages
+      WHERE json_extract(scope,'$[0]')=? GROUP BY scope,thread
+    )
+    SELECT t.thread id, json_extract(t.scope,'$[1]') document, json_extract(t.scope,'$[2]') workspace,
+      substr(m.body,1,100) title, latest.sentAt lastMessageAt, j.documentName, j.created, j.updated, j.status, j.targetScope
+    FROM threads t JOIN messages m ON m.seq=t.first JOIN messages latest ON latest.seq=t.last
+    LEFT JOIN jobs j ON j.rowid=(SELECT max(rowid) FROM jobs WHERE scope=t.scope AND thread=t.thread)
+    ORDER BY t.last DESC`);
+  function describe(d,job) {
+    if (!job) return d;
+    if (job.targetScope) d.target=targetOf(job.targetScope);
+    if (job.documentName && job.documentName!=='undefined') d.documentName=job.documentName;
+    if (active.includes(job.status) || job.status==='pending' || job.status==='applying') d.status=job.status;
+    // Older chats only have job times. Queuing and cancellation don't add a reply.
+    d.lastMessageAt ??= active.includes(job.status) || job.status==='cancelled' ? job.created : job.updated;
+    return d;
+  }
   const byThread = db.prepare("SELECT * FROM jobs WHERE scope=? AND thread=? AND status IN ('queued','running','checking','pending','applying') ORDER BY created DESC LIMIT 1");
   let running, stopped=false, timer;
   const tick = () => {
@@ -146,6 +177,8 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
         !/^[a-f0-9]{64}$/.test(digest) || !['ask','edit'].includes(mode)) fail(400);
     if (!allowed(user,mode)) fail(403);
     const dialog=history.open(user,c);
+    if (input.target!=null) history.open(user,input.target);
+    const targetScope=scopeOf(user,input.target ?? c);
     const existing=get.get(user,id);
     const fingerprint=key(input);
     if (existing) {
@@ -158,8 +191,8 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     const payload={...input,generated:null,history:dialog.context(),feedback:input.feedback?.slice(0,1) ?? []};
     transaction(()=>{
       if (!dialog.append('user',message,label,id)) fail(409);
-      db.prepare('INSERT INTO jobs(id,owner,scope,thread,documentName,created,updated,status,mode,fingerprint,input) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-        .run(id,user,scope,c.thread,String(doc.name).slice(0,200),now,now,'queued',mode,fingerprint,JSON.stringify(payload));
+      db.prepare('INSERT INTO jobs(id,owner,scope,thread,documentName,created,updated,status,mode,fingerprint,input,targetScope) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(id,user,scope,c.thread,String(doc.name).slice(0,200),now,now,'queued',mode,fingerprint,JSON.stringify(payload),targetScope);
     });
     return {id,status:'queued'};
   }
@@ -180,6 +213,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     }
     if (action==='claim') {
       if (role(user)!=='edit') fail(403);
+      if (scopeOf(user,input.target ?? c)!==(row.targetScope ?? row.scope)) fail(409);
       if (!idPattern.test(claim) || input.digest!==JSON.parse(row.result || '{}').digest ||
         !(row.status==='pending' || (row.status==='applying' && row.claim===claim))) fail(409);
       db.prepare("UPDATE jobs SET status='applying',claim=?,updated=? WHERE owner=? AND id=?").run(claim,Date.now(),user,id);
@@ -211,6 +245,12 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     history(user,input) {
       const dialog=history.open(user,input);
       const scope=scopeOf(user,input);
+      // Older clients expect a scoped list and use the active document for every click.
+      if (input.action==='list' && input.allDocuments===true) {
+        const dialogs=accountChats.all(user).map(({id,document,workspace,title,lastMessageAt,...job})=>
+          describe({id,document,workspace,title,lastMessageAt},job));
+        return {dialogs,messages:[],more:false};
+      }
       if (input.action==='delete') {
         const job=byThread.get(scope,input.thread);
         if (job && (active.includes(job.status) || job.status==='applying')) fail(409);
@@ -221,17 +261,11 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
       const page=dialog.history(input);
       if (page.dialogs) {
         const map=new Map(latestJobs.all(scope).map(j=>[j.thread,j]));
-        for (const d of page.dialogs) {
-          const job=map.get(d.id);
-          if (!job) continue;
-          if (job.documentName && job.documentName!=='undefined') d.documentName=job.documentName;
-          if (active.includes(job.status) || job.status==='pending' || job.status==='applying') d.status=job.status;
-          // Older chats only have job times. Queuing and cancellation don't add a reply.
-          d.lastMessageAt ??= active.includes(job.status) || job.status==='cancelled' ? job.created : job.updated;
-        }
+        for (const d of page.dialogs) describe(d,map.get(d.id));
         if (page.thread && !input.before) {
           const job=byThread.get(scope,page.thread);
-          if (job) page.job=publicJob(job);
+          // Older clients don't check the target and would try to rebuild against the origin.
+          if (job && (input.allDocuments===true || !job.targetScope || job.targetScope===scope)) page.job=publicJob(job);
         }
       }
       return page;
@@ -249,18 +283,21 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
           SUM(status='cancelled') cancelled,
           AVG(CASE WHEN status NOT IN ('queued','running','checking') THEN duration END) avgDuration
           FROM jobs GROUP BY owner`).all(),
-        messages:db.prepare(`SELECT json_extract(scope,'$[0]') owner,
+        messages:db.prepare(`WITH chat AS (
+          SELECT m.*,coalesce(j.targetScope,m.scope) target FROM messages m
+          LEFT JOIN jobs j ON j.owner=json_extract(m.scope,'$[0]') AND j.id=m.uid AND j.scope=m.scope AND j.thread=m.thread
+        ) SELECT json_extract(scope,'$[0]') owner,
           SUM(who IN ('user','assistant')) messages, SUM(who='user') sent, SUM(who='assistant') replies,
-          COUNT(DISTINCT json_array(scope,thread)) chats, COUNT(DISTINCT scope) workspaces,
-          COUNT(DISTINCT json_extract(scope,'$[1]')) documents,
+          COUNT(DISTINCT json_array(scope,thread)) chats, COUNT(DISTINCT target) workspaces,
+          COUNT(DISTINCT json_extract(target,'$[1]')) documents,
           COUNT(*) FILTER (WHERE json_extract(payload,'$.status')='applied') applied,
           COUNT(*) FILTER (WHERE json_extract(payload,'$.status')='discarded') discarded,
           COUNT(*) FILTER (WHERE json_extract(payload,'$.status')='revised') revised
-          FROM messages LEFT JOIN previews USING(seq) GROUP BY owner`).all(),
+          FROM chat LEFT JOIN previews USING(seq) GROUP BY owner`).all(),
         documents:db.prepare(`WITH activity AS (
-          SELECT owner, json_extract(scope,'$[1]') document, documentName, COUNT(*) tasks,
+          SELECT owner, json_extract(coalesce(targetScope,scope),'$[1]') document, documentName, COUNT(*) tasks,
             SUM(tokens) tokens, SUM(status='failed') failures, MAX(created) last
-          FROM jobs GROUP BY owner, json_extract(scope,'$[1]')
+          FROM jobs GROUP BY owner, json_extract(coalesce(targetScope,scope),'$[1]')
         ), ranked AS (
           SELECT *, ROW_NUMBER() OVER (PARTITION BY owner ORDER BY last DESC, document) position FROM activity
         ) SELECT owner, document, documentName, tasks, tokens, failures, last

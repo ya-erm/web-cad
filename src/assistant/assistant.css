@@ -46,6 +46,8 @@
 .ai header strong { flex:1; min-width:0; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .ai header strong:first-child { padding-left:8px }
 .ai h3 { margin:5px 0 8px; font-size:15px }
+.ai-history h4 { margin:12px 0 4px; font-size:12px; color:var(--text-2) }
+.ai-history .ai-new + h4 { margin-top:0 }
 .ai p { margin:0 0 14px; color:var(--text-2) }
 .ai-log, .ai-history { overflow:auto; flex:1; padding:14px; overscroll-behavior:contain }
 .ai-log { scroll-padding-bottom:14px; container-type:size }

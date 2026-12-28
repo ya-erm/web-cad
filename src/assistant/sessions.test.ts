@@ -1,5 +1,18 @@
 import { expect, it } from 'vitest';
 import { activityOf, openSession, updateSession, type Session } from './sessions';
+import { groupDialogs } from './chatScope';
+
+it('keeps identical imported chat IDs independent and groups by the latest target',()=>{
+  const a={document:'A',workspace:'main'}, b={...a,document:'B'};
+  const local={key:'local',thread:'legacy',draft:true};
+  const other={...local,key:'remote',origin:b};
+  expect(openSession([local,other],'legacy',{...b})).toEqual([other,local]);
+  expect(openSession([other,local],'legacy')).toEqual([local,other]);
+  const first={...a,id:'legacy',title:'A',target:b};
+  const second={...b,id:'legacy',title:'B',target:a};
+  const branch={...a,id:'third',title:'branch',workspace:'other'};
+  expect(groupDialogs([first,branch,second],a)).toEqual({here:[second],branches:[branch],others:[first]});
+});
 
 it('opens only the selected thread and keeps drafts and background work across chats', () => {
   const draft = {key:'a',thread:'draft',draft:true};

@@ -2,7 +2,7 @@
 
 Sign in and open a document. **AI Assistant** appears in the top bar for accounts with access. An internet connection is required. Drag the left edge of the panel to resize it. Double-click the edge to restore the default width.
 
-Click **AI Assistant**. Choose a chat for the current document or click **New chat**.
+Click **AI Assistant**. Choose any of your chats or click **New chat**.
 
 ## Asking about a model
 
@@ -36,9 +36,13 @@ Interactive highlighting is available while reviewing a proposal. History keeps 
 
 Type a change and click **Revise** or press Enter to request another proposal. The previous proposal stays in the chat without being applied. **Apply** and **Discard** keep your draft in the input so you can send it separately.
 
-## Document chats
+## Chats
 
-Above each chat title you can see the document name at the time of the last request and the local date and time of the last message. If the name was not saved, the current document name appears. Older chats use the last recorded task time when available. Unsent drafts without messages have no date.
+Chats for the current document appear first, followed by **Other documents**. Each card shows the document used for the last request and the local date and time of the last message. Older chats use the last recorded task time when available. Unsent drafts without messages have no date.
+
+Opening a chat keeps the current model open. Your next message uses the document and tab shown above the input. After you send it, the chat appears under that document with its full history.
+
+To bring in a part, open the destination Part Studio and continue the chat. For example, ask “Insert the Flange part from Part Studio 1 of the Connector document”. The **Derived** feature requires the source document to be available in this browser. Review the source before applying.
 
 The header shows the open chat’s title. Click **‹ Chats** to return to the list. It shows which chats are waiting for a reply or your review. The cross closes the entire panel. Opening the panel always brings up the list. You can type a draft and switch chats during a request.
 
@@ -48,9 +52,9 @@ Once the server accepts a task you can close the browser. The assistant continue
 
 While the assistant works, the stars on the button twinkle and three dots move next to the chat status. Both stay still if you prefer reduced motion. The green count shows how many chats have unread replies. Open a chat marked **New reply** to clear its indicator.
 
-Chats and previews are stored separately for each account, document and workspace. Pending proposals retain **Apply** and **Discard**. Archived previews show the result at the time of the proposal and cannot be applied again.
+Chats and previews are private to your account. Apply a proposal only in the document, workspace and tab it was prepared for. In a different document you can discard the proposal or request a revision for the current model. Archived previews cannot be applied again.
 
-To continue on another device, sign in to the same account and open the same cloud document and workspace. To migrate older conversations, open the assistant in the original browser first. To remove a chat and its previews on all devices, click the trash icon on the right inside the chat card and confirm deletion.
+To continue on another device, sign in to the same account. To migrate older local conversations, open the assistant in the original document and browser first. To remove an entire chat and its previews on all devices, click the trash icon on the right inside the chat card and confirm deletion.
 
 ## Data and access
 
