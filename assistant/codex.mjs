@@ -35,10 +35,22 @@ export async function codex({ image, ...input }, signal, status) {
   }
 }
 
-export async function recordActivity(start_ms, status, usage, path = '/data/codex-activity.jsonl') {
+const activityPath = '/data/codex-activity.jsonl';
+
+// The chat title comes from the first prompt. Only use the document's display name.
+function activityTitle(name) {
+  if (typeof name !== 'string') return;
+  const text = name.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  if (!text || /\b(?:doc-\d{8}-\d{6}-[a-z0-9]{4}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|[a-f\d]{24,})\b/i.test(text)) return;
+  if (/(:\/\/|bearer\s|private key|(?:token|secret|password|api[_ -]?key|пароль|токен)\s*[:=]|\b(?:sk-|gh[pousr]_|github_pat_|y0_[\w-]|t1\.)[\w-]+)/i.test(text)) return;
+  return Array.from(text).slice(0,120).join('').trimEnd();
+}
+
+export async function recordActivity(start_ms, status, usage, path = activityPath, documentName) {
   const counters = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
   const record = {
     id: randomUUID().replaceAll('-', ''), start_ms, end_ms: Date.now(), status,
+    title: activityTitle(documentName),
     usage: usage ? Object.fromEntries(counters.filter(k => Number.isSafeInteger(usage[k]) && usage[k] >= 0)
       .map(k => [k, usage[k]])) : null,
   };
@@ -84,6 +96,6 @@ async function run(input, signal, status, attachments) {
     if (child.exitCode === null) child.kill('SIGKILL');
     const outcome = signal.aborted ? (signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled')
       : completed ? 'completed' : 'failed';
-    await recordActivity(started, outcome, usage);
+    await recordActivity(started, outcome, usage, activityPath, input.context?.document);
   }
 }

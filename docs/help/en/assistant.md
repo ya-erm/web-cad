@@ -54,6 +54,8 @@ To continue on another device, sign in to the same account and open the same clo
 
 ## Data and access
 
+The private Codex Activity log records the time, status, token usage and document name when available for each model call. Names are limited to 120 characters. Prompts and replies are excluded.
+
 For geometry checks the server receives a snapshot of the entire document, including local models. The snapshot and attached image stay in private cloud storage during processing. Codex receives the message, up to ten recent messages, a model summary, selection, measurements, model query results and attached image. Avoid sending confidential data.
 
 In the editor or the documents list, choose **Settings → Manage AI Assistant**. Only administrators see this option. The page opens in a new tab. It shows users, documents, times, task outcomes, errors and token usage. Chat contents stay private. Choose **Answers only** or **Answers and edits** and a daily request limit for a registered user, then click **Save**. Access is off by default. Requests count against the connected Codex plan. Queries and corrections may take multiple requests. Counters reset at midnight UTC.
