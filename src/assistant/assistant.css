@@ -40,7 +40,7 @@
   user-select:text;
 }
 .ai > .panel-resizer { left:-4px; right:auto }
-.ai header, .ai-tools, .ai-context, .ai fieldset, .ai-dialog { display:flex; align-items:center; gap:6px }
+.ai header, .ai-tools, .ai-context, .ai fieldset { display:flex; align-items:center; gap:6px }
 .ai header { border-bottom:1px solid var(--border); padding:6px }
 .ai header .icon-btn { flex:none; width:28px; height:28px }
 .ai header strong { flex:1; min-width:0; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
@@ -59,17 +59,20 @@
   text-align:left; border-radius:6px; margin:4px 0; width:100%; cursor:pointer;
 }
 .ai-welcome button:hover, .ai-dialog > button:first-child:hover { background:var(--hover); border-color:var(--border-strong) }
-.ai-dialog { align-items:stretch; padding:4px 0 }
-.ai-dialog > button:first-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; min-height:38px }
+.ai-dialog { position:relative; padding:4px 0 }
+.ai-dialog > button:first-child {
+  display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; min-height:42px;
+  padding-right:44px;
+}
 .ai-dialog .ai-dialog-meta { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:3px }
 .ai-dialog-meta span { overflow:hidden; text-overflow:ellipsis }
 .ai-dialog-meta time { flex:none; font-variant-numeric:tabular-nums }
-.ai-history .danger {
-  flex:0 0 38px; height:auto; border-radius:6px; color:var(--danger);
-  border-color:color-mix(in srgb, var(--danger) 28%, white);
+.ai-dialog .danger {
+  position:absolute; right:6px; top:50%; transform:translateY(-50%);
+  border:none; color:var(--danger);
 }
-.ai-history .danger:is(:hover,:focus-visible):not(:disabled) {
-  border-color:var(--danger); background:color-mix(in srgb, var(--danger) 12%, white);
+.ai-dialog .danger:is(:hover,:focus-visible):not(:disabled) {
+  background:color-mix(in srgb, var(--danger) 12%, transparent);
 }
 .ai-card {
   border:1px solid var(--border); border-radius:9px; padding:10px;

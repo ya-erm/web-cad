@@ -50,7 +50,7 @@ While the assistant works, the stars on the button twinkle and three dots move n
 
 Chats and previews are stored separately for each account, document and workspace. Pending proposals retain **Apply** and **Discard**. Archived previews show the result at the time of the proposal and cannot be applied again.
 
-To continue on another device, sign in to the same account and open the same cloud document and workspace. To migrate older conversations, open the assistant in the original browser first. The trash button removes a chat and its previews on all devices.
+To continue on another device, sign in to the same account and open the same cloud document and workspace. To migrate older conversations, open the assistant in the original browser first. To remove a chat and its previews on all devices, click the trash icon on the right inside the chat card and confirm deletion.
 
 ## Data and access
 

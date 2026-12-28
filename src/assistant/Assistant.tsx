@@ -91,8 +91,8 @@ function Dialogs({ user,doc,sessions,select,removed }: Owner & {
       dialogs.unshift({ id:s.thread, title:s.title || tr('Черновик','Draft') });
   }
   return <section className="ai-history">
-    <h3>{tr('Чаты документа','Document chats')}</h3>
-    <p>{doc.name}{doc.workspace && ' · '+doc.workspace.name}</p>
+    <h3>{tr('Чаты','Chats')}</h3>
+    {doc.workspace && <p>{doc.workspace.name}</p>}
     <button className="btn primary ai-new" onClick={() => select()}>
       <Icon name="plus" size={16}/>{tr('Новый чат','New chat')}
     </button>
@@ -116,7 +116,8 @@ function Dialogs({ user,doc,sessions,select,removed }: Owner & {
           </small>
           {d.title}{state && <small>{state}</small>}
         </button>
-        <button disabled={history.loading || !!session?.status || inProgress(remote) || remote==='applying'} className="icon-btn danger" title={tr('Удалить чат','Delete chat')} onClick={async () => {
+        <button disabled={history.loading || !!session?.status || inProgress(remote) || remote==='applying'} className="icon-btn danger"
+          aria-label={tr('Удалить чат','Delete chat')} data-tip={tr('Удалить чат','Delete chat')} onClick={async () => {
           if (!confirm(tr('Удалить чат на всех устройствах?', 'Delete this chat on all devices?'))) return;
           if (await history.remove(d.id)) removed(d.id);
         }}><Icon name="trash" size={18}/></button>
