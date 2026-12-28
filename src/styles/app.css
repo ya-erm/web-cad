@@ -39,6 +39,7 @@ body,
 /* Keep application controls out of the system status-bar/gesture areas in installed iPad/iPhone apps.
    Each page owns the inset once; fixed dialogs handle their own insets, and embedded models stay edge to edge. */
 .docs-page,
+.ai-dashboard,
 .editor,
 .help-page,
 .error-page {
@@ -3562,6 +3563,7 @@ body.panel-resizing-y * {
   /* the brand centres its items: the version sits on the name's middle line */
   line-height: 1;
 }
+.brand-section,
 .help-brand-sub {
   font-weight: 500;
   font-size: 14px;

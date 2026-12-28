@@ -9,9 +9,11 @@ import './assistant.css';
 export default function AdminPage() {
   const user = useCloudSync(s=>s.accountId);
   return <main className="ai-dashboard">
-    <header>
-      <a href="#/documents">WebCAD</a>
-      <strong>{tr('ИИ-Ассистент','AI Assistant')}</strong>
+    <header className="docs-top">
+      <div className="brand">
+        <a className="brand" href="#/documents"><span className="brand-logo" aria-hidden="true">◆</span>WebCAD</a>
+        <span className="brand-section">{tr('ИИ-Ассистент','AI Assistant')}</span>
+      </div>
       <AccountButton />
     </header>
     {user ? <Admin user={user} key={user}/> : <p>{tr('Войдите в аккаунт владельца WebCAD.', 'Sign in as the WebCAD owner.')}</p>}
@@ -74,6 +76,70 @@ function Activity({data}:{data:Directory}) {
   </>;
 }
 
+function UserDetails({data,id}:{data:Directory;id:string}) {
+  const [open,setOpen] = useState(false);
+  return <details className="ai-user-details" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary>{tr('Подробности','Details')}</summary>
+    {open && <UserStats data={data} id={id}/>}
+  </details>;
+}
+
+function UserStats({data,id}:{data:Directory;id:string}) {
+  const stats = data.metrics.totals.find(t=>t.owner===id);
+  const history = data.metrics.messages.find(m=>m.owner===id);
+  const docs = data.metrics.documents.filter(d=>d.owner===id);
+  const rows = (items:[string,number|string][])=>items.map(([label,value])=>
+    <div key={label}><dt>{label}</dt><dd>{typeof value==='number'?num(value):value}</dd></div>);
+  return <>
+    <div className="ai-stats">
+      <section>
+        <h4>{tr('Диалоги','Chats')}</h4>
+        <dl>{rows([
+          [tr('Документы','Documents'),history?.documents??0],
+          [tr('Диалоги','Chats'),history?.chats??0],
+          [tr('Сообщения пользователя','User messages'),history?.sent??0],
+          [tr('Ответы ассистента','Assistant replies'),history?.replies??0],
+          [tr('Дни с заданиями · UTC','Active days · UTC'),stats?.activeDays??0],
+        ])}</dl>
+      </section>
+      <section>
+        <h4>{tr('Результаты','Outcomes')}</h4>
+        <dl>{rows([
+          [tr('Применено','Applied'),history?.applied??0],
+          [tr('Отклонено','Discarded'),history?.discarded??0],
+          [tr('На доработку','Sent for revision'),history?.revised??0],
+          [tr('Ждут решения','Pending review'),stats?.pending??0],
+          [tr('Ошибки','Failures'),stats?.failures??0],
+          [tr('Остановлено','Stopped'),stats?.cancelled??0],
+        ])}</dl>
+      </section>
+      <section>
+        <h4>{tr('Выполнение заданий','Task execution')}</h4>
+        <dl>{rows([
+          [tr('Первое задание','First task'),stats?date(stats.first):'—'],
+          [tr('Среднее время','Average duration'),stats?.avgDuration==null?'—':num(Math.round(stats.avgDuration/100)/10)+tr(' с',' s')],
+          [tr('Итерации','Iterations'),stats?.iterations??0],
+          [tr('Вызовы модели','Model calls'),stats?.calls??0],
+          [tr('Токены','Tokens'),stats?.tokens??0],
+        ])}</dl>
+      </section>
+    </div>
+    {docs.length>0 && <div className="ai-user-docs">
+      <table>
+        <thead><tr>
+          <th>{tr('Последние документы','Recent documents')}</th><th>{tr('Последнее задание','Last task')}</th>
+          <th>{tr('Задания','Tasks')}</th><th>{tr('Ошибки','Failures')}</th><th>{tr('Токены','Tokens')}</th>
+        </tr></thead>
+        <tbody>{docs.map(d=><tr key={d.document}>
+          <td title={d.documentName+' · '+d.document}>{d.documentName}</td><td>{date(d.last)}</td>
+          <td>{num(d.tasks)}</td><td>{num(d.failures)}</td><td>{num(d.tokens)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    <small>{tr('ID пользователя','User ID')} · {id}</small>
+  </>;
+}
+
 export function Admin({ user }: { user: string }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof directory>>>();
   const [error, setError] = useState('');
@@ -94,13 +160,16 @@ export function Admin({ user }: { user: string }) {
     {!data && !error && '…'}
     {data && <>
     <Activity data={data}/>
-    <h3>{tr('Доступ к ассистенту', 'Assistant access')}</h3>
+    <h3>{tr('Пользователи и доступ', 'Users and access')}</h3>
     <p>{tr('Запросы используют лимиты вашей подписки Codex. Статистика за сутки по UTC.', 'Requests count against your Codex plan. Usage is shown per UTC day.')}</p>
     <input type="search" placeholder={tr('Имя или ID', 'Name or ID')} value={filter} onChange={e => filterBy(e.target.value)} />
     {data?.users.filter(u => (u.displayName + u.id).toLowerCase().includes(filter.toLowerCase())).map(u => {
       const settings = data.grants[u.id];
       const usage = data.usage[u.id];
-      return <form key={u.id} onSubmit={async e => {
+      const stats = data.metrics.totals.find(t=>t.owner===u.id);
+      const limited = u.id!==user && settings && settings.role!=='off';
+      return <article key={u.id} className="ai-account">
+      <form onSubmit={async e => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
         setBusy(true);
@@ -110,20 +179,25 @@ export function Admin({ user }: { user: string }) {
           setData(await directory(user));
         } catch (err) { setError(failure(err)); } finally { setBusy(false); }
       }}>
-        <b>{u.displayName}</b> {u.id === user && tr('· владелец','· owner')}
-        <small>{u.id}</small>
-        <small>{usage?.requests ?? 0} {tr('запросов', 'requests')} · {usage?.tokens ?? 0} {tr('токенов', 'tokens')}</small>
+        <div className="ai-account-info">
+          <b>{u.displayName}</b> {u.id === user && tr('· владелец','· owner')}
+          <small>{stats ? tr('Заданий','Tasks')+' '+num(stats.tasks)+' · '+tr('Последнее','Last')+' '+date(stats.last)
+            : tr('Заданий пока нет','No tasks yet')}</small>
+          <small>{tr('Сегодня','Today')} · {tr('вызовы','calls')} {num(usage?.requests??0)}{limited && ' / '+settings.limit}
+            {' · '}{tr('токены','tokens')} {num(usage?.tokens??0)}</small>
+        </div>
         {u.id !== user && <fieldset disabled={busy}>
           <select aria-label={tr('Доступ','Access')} name="role" defaultValue={settings?.role ?? 'off'}>
             <option value="off">{tr('Выключен', 'Off')}</option>
             <option value="ask">{tr('Только ответы', 'Answers only')}</option>
             <option value="edit">{tr('Ответы и правки', 'Answers and edits')}</option>
           </select>
-          <input type="number" name="limit" required min={1} max={500} defaultValue={settings?.limit ?? 10} aria-label={tr('Запросов в сутки','Daily requests')} />
+          <label>{tr('В сутки','Per day')} <input type="number" name="limit" required min={1} max={500} defaultValue={settings?.limit ?? 10} aria-label={tr('Запросов в сутки','Daily requests')} /></label>
           <button className="btn small">{tr('Сохранить','Save')}</button>
         </fieldset>}
-        {u.id !== user && <small>{tr('Доступ · запросов в сутки', 'Access · daily requests')} · {settings?.role && settings.role !== 'off' ? settings.limit : tr('выключен','off')}</small>}
-      </form>;
+      </form>
+      <UserDetails data={data} id={u.id}/>
+      </article>;
     })}
     </>}
   </section>;

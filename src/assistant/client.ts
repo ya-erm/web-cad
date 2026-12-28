@@ -12,8 +12,11 @@ export interface Job {
 type Users = { id:string; displayName:string };
 type Usage = { owner:string; day:string; requests:number; tokens:number };
 export interface Metrics {
-  totals:{owner:string;tasks:number;iterations:number;calls:number;tokens:number;last:number}[];
-  messages:{owner:string;messages:number;workspaces:number}[];
+  totals:{owner:string;tasks:number;iterations:number;calls:number;tokens:number;first:number;last:number;
+    activeDays:number;failures:number;pending:number;cancelled:number;avgDuration:number|null}[];
+  messages:{owner:string;messages:number;workspaces:number;documents:number;chats:number;sent:number;replies:number;
+    applied:number;discarded:number;revised:number}[];
+  documents:{owner:string;document:string;documentName:string;tasks:number;tokens:number;failures:number;last:number}[];
   days:Usage[];
   recent:{id:string;owner:string;thread:string;documentName:string;document:string;workspace:string;created:number;
     updated:number;status:string;iterations:number;calls:number;tokens:number;duration:number;error?:string;mode:string}[];

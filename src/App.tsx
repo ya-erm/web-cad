@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { startSaveGuards, useDoc } from './store/docStore';
 import { DocumentsPage } from './ui/DocumentsPage';
 import { Editor } from './ui/Editor';
+import AdminPage from './assistant/Admin';
 import { requestPersistentStorage } from './store/persistence';
 import { startFolder } from './store/folderStore';
 import { startVersions } from './store/versions';
@@ -15,7 +16,6 @@ import { startCloudSync } from './cloud/sync';
 
 // Help (#/help/<lang>/<page>) is a separate chunk, loaded only when opened.
 const HelpPage = lazy(() => import('./help/HelpPage'));
-const AdminPage = lazy(() => import('./assistant/Admin'));
 
 function docIdFromHash() {
   const m = /^#\/doc\/([\w-]+)/.exec(location.hash);
@@ -80,7 +80,7 @@ export default function App() {
   }, [doc, help]);
 
   void missing;
-  if (admin) return <Suspense fallback={null}><AdminPage /></Suspense>;
+  if (admin) return <AdminPage />;
   if (help)
     return (
       <Suspense fallback={null}>

@@ -1,4 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+// An editor tab can outlive a Pages deployment. Load the panel and its styles
+// with the editor so opening it never needs an asset from a retired build.
+import Assistant from '../assistant/Assistant';
 import { useCloudSync } from '../cloud/syncState';
 import { access, type Access } from '../assistant/client';
 import { tr } from '../assistant/locale';
@@ -61,7 +64,6 @@ function FolderState({ docId }: { docId: string }) {
   );
 }
 
-const Assistant = lazy(() => import('../assistant/Assistant'));
 function TopBar({ onBack, assistant }: { onBack: () => void; assistant: ReactNode }) {
   const loading = useEditor((s) => !s.build && s.building);
   const doc = useDoc((s) => s.doc)!;
@@ -770,10 +772,8 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
           </ErrorBoundary>
         )}
         {enabled && (chat || activity.retain) && <ErrorBoundary scope="panel" name="Assistant" onReset={() => setChat(false)}>
-          <Suspense fallback={null}>
-            <Assistant key={JSON.stringify([user, doc.id, doc.workspace?.id])} user={enabled.user}
-              access={enabled} doc={doc} open={chat} onActivity={setActivity} close={() => setChat(false)} />
-          </Suspense>
+          <Assistant key={JSON.stringify([user, doc.id, doc.workspace?.id])} user={enabled.user}
+            access={enabled} doc={doc} open={chat} onActivity={setActivity} close={() => setChat(false)} />
         </ErrorBoundary>}
       </div>
       <BottomBar />

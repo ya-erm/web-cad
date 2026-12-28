@@ -144,9 +144,41 @@ it('restores a checked job on a fresh machine, isolates accounts and resolves ex
     expect((await post('admin',admin)).status).toBe(401);
     expect(JSON.stringify(stats)).not.toContain('private');
     expect(stats.metrics.recent[0]).toMatchObject({id,status:'applied',tokens:34,iterations:2,calls:2});
+    expect(stats.metrics.totals[0]).toMatchObject({owner,activeDays:1,failures:0,pending:0,iterations:2});
+    expect(stats.metrics.messages[0]).toMatchObject({owner,chats:1,documents:1,sent:1,replies:1,applied:1});
+    expect(stats.metrics.documents[0]).toMatchObject({owner,documentName:'demo',tasks:1,tokens:34});
     await expect(cloud.save(manifest.state)).rejects.toThrow('conflict');
   } finally {
     if(server.listening) await stop();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it('keeps per-user activity independent of the latest 200 jobs and groups workspaces by document',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-activity-'));
+  const history=openHistory(join(dir,'metrics.sqlite'));
+  const tasks=jobs({history});
+  try {
+    const insert=history.db.prepare(`INSERT INTO jobs
+      (id,owner,scope,thread,documentName,created,updated,status,mode,duration,tokens)
+      VALUES (?,?,?,'thread',?,?,?,?,'edit',?,?)`);
+    for (let i=0;i<210;i++) {
+      const owner=i<2?'a':'b';
+      const document=i<2?'one':String(i%10);
+      const workspace='w'+i;
+      const scope=JSON.stringify([owner,document,workspace]);
+      insert.run(String(i),owner,scope,'doc'+i,i,i,i===0?'failed':'pending',100+i*10,5);
+      history.open(owner,{document,workspace,thread:'thread'}).append('user','private');
+    }
+    const {recent,totals,messages,documents}=tasks.metrics();
+    expect(recent.every(t=>t.owner==='b')).toBe(true);
+    expect(totals.find(t=>t.owner==='a')).toMatchObject({tasks:2,failures:1,pending:1,avgDuration:105});
+    expect(messages.find(m=>m.owner==='a')).toMatchObject({documents:1,chats:2,workspaces:2,sent:2});
+    expect(documents.filter(d=>d.owner==='a')).toMatchObject([{documentName:'doc1',tasks:2,tokens:10,failures:1}]);
+    expect(documents.filter(d=>d.owner==='b')).toHaveLength(5);
+  } finally {
+    tasks.close();
+    history.close();
     rmSync(dir,{recursive:true,force:true});
   }
 });

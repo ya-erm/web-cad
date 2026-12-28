@@ -146,15 +146,22 @@
 .ai-warning { padding:8px 12px; font-size:12px }
 .ai-warning button { margin-left:6px }
 .ai button:disabled, .ai select:disabled { cursor:default; opacity:.55 }
-.ai-admin form { padding:12px 0; border-bottom:1px solid var(--border) }
+.ai-account { background:white; margin-top:12px; border:1px solid var(--border); border-radius:8px }
+.ai-account form { display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; padding:14px 16px 0; overflow-wrap:anywhere }
+.ai-account-info { flex:1 1 310px; min-width:0 }
+.ai-account-info small { margin-top:4px; font-size:13px }
 .ai-admin fieldset { margin:8px 0; padding:0; border:none; min-width:0; flex-wrap:wrap }
 .ai-admin select { flex:1; min-width:160px }
 .ai-admin input[type=number] { width:64px; flex:none }
 .ai-dashboard { height:100%; overflow:auto; background:#f6f8fb; user-select:text; color:var(--text); font-size:14px }
-.ai-dashboard > header, .ai-admin .ai-heading, .ai-admin .ai-filter, .ai-admin fieldset { display:flex; align-items:center; gap:12px }
-.ai-dashboard > header { padding:10px 24px; background:white; border-bottom:1px solid var(--border) }
-.ai-dashboard > header a { color:var(--accent); text-decoration:none; font-size:16px; font-weight:650 }
-.ai-dashboard > header strong, .ai-admin h2 { flex:1 }
+.ai-admin .ai-heading, .ai-admin .ai-filter, .ai-admin fieldset { display:flex; align-items:center; gap:12px }
+.ai-dashboard > header { justify-content:space-between }
+.ai-dashboard a.brand { text-decoration:none }
+.ai-dashboard a.brand:hover { opacity:.85 }
+.ai-admin h2 { flex:1 }
+@media (max-width:430px) {
+  .ai-dashboard .brand-section { display:none }
+}
 .ai-dashboard > p, .ai-dashboard .ai-admin { max-width:1140px; margin:auto; padding:24px; line-height:1.45 }
 .ai-admin h2 { font-size:22px; margin:0 }
 .ai-admin h3 { margin:22px 0 10px; font-size:17px }
@@ -164,18 +171,33 @@
 .ai-admin .ai-state-pending { color:#8c5703 }
 .ai-admin .ai-filter { margin-top:18px; flex-wrap:wrap }
 .ai-admin .ai-filter select, .ai-admin input[type=search] { max-width:340px }
-.ai-admin dl { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:20px 0 }
-.ai-admin dl div, .ai-admin .ai-table, .ai-admin details { background:white; border:1px solid var(--border); border-radius:8px; overflow:auto }
-.ai-admin dl div, .ai-admin summary { padding:14px 16px }
+.ai-admin > dl { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:20px 0 }
+.ai-admin > dl div, .ai-admin .ai-table, .ai-admin > details { background:white; border:1px solid var(--border); border-radius:8px; overflow:auto }
+.ai-admin > dl div, .ai-admin summary { padding:14px 16px }
 .ai-admin summary { cursor:pointer; font-weight:600 }
-.ai-admin dd { margin:4px 0 0; font-weight:600; font-size:21px; font-variant-numeric:tabular-nums }
-.ai-admin .ai-table, .ai-admin details { max-height:420px }
+.ai-admin > dl dd { margin:4px 0 0; font-weight:600; font-size:21px; font-variant-numeric:tabular-nums }
+.ai-admin .ai-table, .ai-admin > details { max-height:420px }
 .ai-admin table { width:100%; border-collapse:collapse; text-align:left; font-variant-numeric:tabular-nums }
 .ai-admin th, .ai-admin td { padding:10px 12px; border-bottom:1px solid var(--border); white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis }
 .ai-admin th { position:sticky; top:0; background:#eef3fa; font-weight:600 }
 .ai-admin tbody tr:hover { background:#f3f8ff }
-.ai-admin fieldset { max-width:480px }
-.ai-admin form { overflow-wrap:anywhere }
+.ai-admin fieldset { flex:1 1 470px; max-width:480px }
+.ai-admin fieldset label { color:var(--text-2); white-space:nowrap }
+.ai-user-details summary { padding:10px 16px; font-size:13px; color:var(--accent) }
+.ai-user-details > small { padding:12px 16px; overflow-wrap:anywhere }
+.ai-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr)); gap:16px 28px;
+  padding:16px; border-block:1px solid var(--border); background:#f7f9fc; font-size:13px }
+.ai-stats h4 { margin:0 0 8px; font-size:14px }
+.ai-stats dl, .ai-stats dd { margin:0 }
+.ai-stats dl div { display:flex; justify-content:space-between; gap:8px; margin-top:4px }
+.ai-stats dd { font-weight:600; font-variant-numeric:tabular-nums }
+.ai-user-docs { overflow:auto; font-size:13px }
+@media (max-width:540px) {
+  .ai-dashboard .ai-admin { padding:14px }
+  .ai-admin h2 { font-size:18px }
+  .ai-admin fieldset select { flex-basis:100% }
+  .ai-admin fieldset label { margin-right:auto }
+}
 .ai header a { color:inherit }
 @media (max-width: 850px) {
   .ai { position:absolute; right:0; top:0; bottom:0; z-index:25; max-width:100%; box-shadow:-4px 0 16px #22385018 }

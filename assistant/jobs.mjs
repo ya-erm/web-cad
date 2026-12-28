@@ -232,8 +232,31 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
       const recent=db.prepare('SELECT '+summary+' FROM jobs ORDER BY created DESC LIMIT 200').all();
       return {
         recent:recent.map(({scope,...j})=>({...j,document:JSON.parse(scope)[1],workspace:JSON.parse(scope)[2]})),
-        totals:db.prepare("SELECT owner,COUNT(*) tasks,SUM(iterations) iterations,SUM(calls) calls,SUM(tokens) tokens,MAX(created) last FROM jobs GROUP BY owner").all(),
-        messages:db.prepare("SELECT json_extract(scope,'$[0]') owner,COUNT(*) messages,COUNT(DISTINCT scope) workspaces FROM messages WHERE who IN ('user','assistant') GROUP BY owner").all(),
+        // Aggregate before limiting the activity feed. An occasional user's
+        // last job can be much older than the 200 most recent jobs overall.
+        totals:db.prepare(`SELECT owner, COUNT(*) tasks, SUM(iterations) iterations,
+          SUM(calls) calls, SUM(tokens) tokens, MIN(created) first, MAX(created) last,
+          COUNT(DISTINCT date(created/1000,'unixepoch')) activeDays,
+          SUM(status='failed') failures, SUM(status='pending') pending,
+          SUM(status='cancelled') cancelled,
+          AVG(CASE WHEN status NOT IN ('queued','running','checking') THEN duration END) avgDuration
+          FROM jobs GROUP BY owner`).all(),
+        messages:db.prepare(`SELECT json_extract(scope,'$[0]') owner,
+          SUM(who IN ('user','assistant')) messages, SUM(who='user') sent, SUM(who='assistant') replies,
+          COUNT(DISTINCT json_array(scope,thread)) chats, COUNT(DISTINCT scope) workspaces,
+          COUNT(DISTINCT json_extract(scope,'$[1]')) documents,
+          COUNT(*) FILTER (WHERE json_extract(payload,'$.status')='applied') applied,
+          COUNT(*) FILTER (WHERE json_extract(payload,'$.status')='discarded') discarded,
+          COUNT(*) FILTER (WHERE json_extract(payload,'$.status')='revised') revised
+          FROM messages LEFT JOIN previews USING(seq) GROUP BY owner`).all(),
+        documents:db.prepare(`WITH activity AS (
+          SELECT owner, json_extract(scope,'$[1]') document, documentName, COUNT(*) tasks,
+            SUM(tokens) tokens, SUM(status='failed') failures, MAX(created) last
+          FROM jobs GROUP BY owner, json_extract(scope,'$[1]')
+        ), ranked AS (
+          SELECT *, ROW_NUMBER() OVER (PARTITION BY owner ORDER BY last DESC, document) position FROM activity
+        ) SELECT owner, document, documentName, tasks, tokens, failures, last
+          FROM ranked WHERE position<=5 ORDER BY owner, position`).all(),
         days:db.prepare('SELECT * FROM daily_usage ORDER BY day DESC LIMIT 1000').all(),
       };
     },
