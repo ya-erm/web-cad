@@ -1,0 +1,27 @@
+services:
+  assistant:
+    image: node:22-alpine
+    container_name: webcad-assistant
+    restart: unless-stopped
+    init: true
+    command: ["node", "/app/server.mjs"]
+    read_only: true
+    cpus: 0.20
+    mem_limit: 768m
+    pids_limit: 96
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /home/cli:rw,noexec,nosuid,size=64m
+    volumes:
+      - ./app:/app:ro
+      - ./private/config.json:/run/assistant.json:ro
+      - ./data:/data
+      - /root/.local/bin/codex:/usr/local/bin/codex:ro
+      - /root/.codex/auth.json:/home/cli/.codex/auth.json:ro
+    networks: [proxy]
+networks:
+  proxy:
+    external: true
+    name: game-webhooks

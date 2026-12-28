@@ -113,7 +113,7 @@ function agentKernel(studio: PartStudioTab, doc: CadDocument): AgentKernel {
 }
 
 /** Part Studios for assemblies are built by the app's own kernel builders (shared with the tabs); the agent's own ops by its key. */
-const browserHost: DocumentHost = {
+export const browserHost: DocumentHost = {
   kernel: (doc, studio) => agentKernel(studio, doc),
   studio: (doc, studio) => buildStudio(doc, studio),
   // drawings: their views' Part Studios and assemblies built in the worker as the drawing tab builds them

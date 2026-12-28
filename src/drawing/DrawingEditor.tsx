@@ -6,6 +6,7 @@ import type { AssemblyTab, CadDocument, ConfigInput, DocTab, DrawingBalloon, Dra
 import { shownParts } from '../assembly/expand';
 import { sourceKey } from '../assembly/compose';
 import { uid } from '../core/ids';
+import { useFocus } from '../assistant/focus';
 import { cuttingLine, isDerivedView, isPictorial, nextViewLetter, parentView, smoothOutline, stepPoint, viewAxes, type ViewAxes } from '../core/drawingViews';
 import type { PlacedPart, ViewCut } from '../kernel/protocol';
 import {
@@ -533,6 +534,10 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
   const live = useLiveDimensions(doc, d);
   const [tool, setTool] = useState<Tool>('select');
   const [selected, setSelected] = useState<Selection | null>(null);
+  useEffect(() => {
+    useFocus.setState({ drawing: selected });
+    return () => useFocus.setState({ drawing: null });
+  }, [selected]);
   const [cam, setCam] = useState<{ x: number; y: number; zoom: number } | null>(null);
   const [cursor, setCursor] = useState<Vec2 | null>(null);
   const [dimDraft, setDimDraft] = useState<DimDraft | null>(null);

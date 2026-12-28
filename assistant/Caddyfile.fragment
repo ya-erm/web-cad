@@ -1,0 +1,9 @@
+    handle_path /webcad-ai/* {
+        request_body {
+            max_size 160KB
+        }
+        reverse_proxy webcad-assistant:4180 {
+            header_up -Cookie
+            flush_interval 100ms
+        }
+    }

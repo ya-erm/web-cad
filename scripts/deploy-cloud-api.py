@@ -81,6 +81,7 @@ if __name__ == '__main__':
     parser.add_argument('--source-tag', default='cloud-v1')
     parser.add_argument('--candidate-tag', default='bundle-check')
     parser.add_argument('--archive', required=True)
+    parser.add_argument('--assistant-config', help='Private JSON file with assistant settings for initial setup')
     args = parser.parse_args()
     try:
         if args.candidate_tag == args.source_tag:
@@ -92,7 +93,16 @@ if __name__ == '__main__':
         required = {'YDB_CONNECTION_STRING','S3_BUCKET','YANDEX_CLIENT_ID','YANDEX_CLIENT_SECRET','STORAGE_ACCESS_KEY_ID','STORAGE_SECRET_ACCESS_KEY'}
         if not required.issubset(source.get('environment',{})):
             raise RuntimeError('Source environment is incomplete')
-        print(json.dumps(api.stage(source, source['environment'], args.candidate_tag, args.archive)))
+        env = dict(source['environment'])
+        if args.assistant_config:
+            path = Path(args.assistant_config)
+            if path.stat().st_mode & 0o077:
+                raise RuntimeError('Assistant settings must be private')
+            config = json.loads(path.read_text())
+            if set(config) != {'ASSISTANT_SECRET', 'ASSISTANT_OWNER'} or len(config['ASSISTANT_SECRET']) < 43:
+                raise RuntimeError('Invalid assistant settings')
+            env.update(config)
+        print(json.dumps(api.stage(source, env, args.candidate_tag, args.archive)))
     except Exception:
         print('Deployment failed; no environment values were logged. Check the operation and configuration privately.', file=sys.stderr)
         sys.exit(1)

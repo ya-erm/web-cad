@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCloudSync } from '../cloud/syncState';
+import { access, type Access } from '../assistant/client';
 import type { LengthUnit } from '../core/types';
 import { useEditor } from '../store/editorStore';
 import { activeAssembly, activeTab, newAssemblyTab, newDrawingTab, newPartStudio, useDoc } from '../store/docStore';
@@ -58,7 +60,8 @@ function FolderState({ docId }: { docId: string }) {
   );
 }
 
-function TopBar({ onBack }: { onBack: () => void }) {
+const Assistant = lazy(() => import('../assistant/Assistant'));
+function TopBar({ onBack, assistant }: { onBack: () => void; assistant: ReactNode }) {
   const loading = useEditor((s) => !s.build && s.building);
   const doc = useDoc((s) => s.doc)!;
   const saving = useDoc((s) => s.saving);
@@ -109,6 +112,7 @@ function TopBar({ onBack }: { onBack: () => void }) {
         </span>
       )}
       <div className="spacer" />
+      {assistant}
       <button className="icon-btn" title={`${t('Help')} (F1)`} onClick={() => openHelp(contextHelpPage())}>
         <Icon name="help" size={18} />
       </button>
@@ -584,6 +588,33 @@ function closePanels() {
 }
 
 export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpen: (id: string, activeTab: string) => void }) {
+  const user = useCloudSync(s => s.accountId);
+  const [ai, setAi] = useState<(Access & { user: string }) | null>(null);
+  const [chatOwner, setChatOwner] = useState<string | null>(null);
+  const chat = !!user && chatOwner === user;
+  const setChat = (open: boolean) => setChatOwner(open ? user : null);
+  useEffect(() => {
+    if (!user) return;
+    let current: AbortController | undefined;
+    const refresh = () => {
+      current?.abort();
+      const controller = current = new AbortController();
+      access(user, controller.signal).then(a => {
+        if (!controller.signal.aborted) setAi(a.role === 'off' ? null : { ...a, user });
+      }).catch(() => { if (!controller.signal.aborted) setAi(null); });
+    };
+    refresh();
+    window.addEventListener('online', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      current?.abort();
+      setAi(null);
+      setChatOwner(null);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [user]);
+  const enabled = ai && ai.user === user ? ai : null;
   const doc = useDoc((s) => s.doc);
   const readOnly = useDoc((s) => s.readOnly);
   const tab = activeTab(doc);
@@ -641,7 +672,14 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   };
   return (
     <div className={'editor' + (tab.type === 'drawing' ? ' editor-drawing' : '') + (readOnly ? ' editor-viewing' : '')}>
-      <TopBar onBack={back} />
+      <TopBar onBack={back} assistant={enabled && (
+        <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} title={t('Assistant')}
+          aria-pressed={chat} onClick={() => setChat(!chat)}>
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="m8 3 2.1 5.9L16 11l-5.9 2.1L8 19l-2.1-5.9L0 11l5.9-2.1zM16 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+          </svg><span>{t('Assistant')}</span>
+        </button>
+      )} />
       {/* banners under the top bar (a grid row of their own, empty without them) */}
       <div className="editor-banners">
         <CloudUpdateBanner key={doc.id} docId={doc.id} onOpen={onCloudOpen} />
@@ -722,6 +760,12 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
             <DrawingEditor key={tab.id} tabId={tab.id} />
           </ErrorBoundary>
         )}
+        {enabled && chat && <ErrorBoundary scope="panel" name="Assistant" onReset={() => setChat(false)}>
+          <Suspense fallback={null}>
+            <Assistant key={JSON.stringify([user, doc.id, doc.workspace?.id])} user={enabled.user}
+              access={enabled} doc={doc} close={() => setChat(false)} />
+          </Suspense>
+        </ErrorBoundary>}
       </div>
       <BottomBar />
       <ErrorBoundary scope="panel" name="Menus and windows" onReset={closePanels}>

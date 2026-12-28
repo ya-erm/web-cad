@@ -37,6 +37,7 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'Assistant': 'Ассистент',
   "Invalid project version": "Некорректная версия проекта",
   "Duplicate project version": "В файле повторяется версия проекта",
   "The project is too large to import.": "Файл проекта слишком велик для копирования (максимум 100 МБ).",

@@ -1008,6 +1008,9 @@ textarea {
 .topbar .spacer {
   flex: 1;
 }
+@media (max-width: 990px) {
+  .ai-toggle span { display: none; }
+}
 .save-state {
   color: var(--text-3);
   font-size: 12px;

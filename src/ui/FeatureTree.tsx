@@ -17,6 +17,7 @@ import { Icon } from './icons';
 import { featureIcon } from './FeatureDialog';
 import { deleteSelectedParts } from './deleteParts';
 import { t, tName } from '../i18n';
+import { useFocus } from '../assistant/focus';
 
 /** Features shown in the graphics area besides parts (an eye to hide them): a Derived feature — with its sketches. */
 function canHide(f: Feature | undefined) {
@@ -114,6 +115,10 @@ export function FeatureTree() {
   const [showDefault, setShowDefault] = useState(true);
   const [dragRollback, setDragRollback] = useState<number | null>(null);
   const [sel, setFeatureSelection] = useState<string[]>([]);
+  useEffect(() => {
+    useFocus.setState({ features: sel });
+    return () => useFocus.setState({ features: [] });
+  }, [sel]);
   const setSel = (ids: string[]) => {
     if (ids.length && ed().selection.some((r) => r.kind === 'part')) ed().clearSelection();
     setFeatureSelection(ids);

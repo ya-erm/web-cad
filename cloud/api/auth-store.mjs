@@ -12,6 +12,7 @@ import { SESSION_LIFETIME_MS, SESSION_RENEWAL_INTERVAL_MS } from './auth-policy.
  * login: (profile: Profile, tokenHash: string, now: number, create:boolean) => Promise<AuthUser|null>,
  * link: (profile:Profile, tokenHash:string, now:number) => Promise<'linked'|'conflict'|'expired'>,
  * methods: (userId:string) => Promise<string[]>,
+ * directory: () => Promise<{id:string,displayName:string}[]>,
  * session: (tokenHash: string, now: number) => Promise<Session|null>,
  * logout: (tokenHash: string) => Promise<void>, close: () => Promise<void>
  * }} AuthStore */
@@ -35,6 +36,13 @@ export async function createAuthStore(connectionString, token, signal) {
   /** @template T @param {(tx: import('@ydbjs/query').TX) => Promise<T>} fn */
   const transaction = (fn) => sql.begin({ idempotent: true, signal }, fn);
   return {
+    async directory() {
+      const [rows] = await sql`SELECT user_id, display_name FROM auth_users ORDER BY display_name LIMIT 500`.signal(signal);
+      return rows.map(row => {
+        const { id, displayName } = userFromRow(/** @type {Record<string, unknown>} */ (row));
+        return { id, displayName };
+      });
+    },
     async saveAttempt(a, now) {
       await sql`INSERT INTO auth_requests (state_hash, browser_binding_hash, provider, pkce_verifier, created_at, expires_at)
         VALUES (${a.stateHash}, ${a.bindingHash}, ${a.flow}, ${a.verifier},

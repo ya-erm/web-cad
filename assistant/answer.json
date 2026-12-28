@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "answer": { "type": "string" },
+    "operations": { "type": "string", "description": "JSON array of WebCAD operations encoded as a string, or []" }
+  },
+  "required": ["answer", "operations"],
+  "additionalProperties": false
+}
