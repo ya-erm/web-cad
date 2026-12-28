@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CadDocument } from '../core/types';
 import { activeTab, useDoc } from '../store/docStore';
 import { useEditor, refKey } from '../store/editorStore';
@@ -18,14 +18,98 @@ import { downsample } from './image';
 import { failure, tr } from './locale';
 import { prepare, type Proposal } from './proposal';
 import { inspect } from './api';
+import { PreviewCard } from './PreviewCard';
+import { statusText, type SavedPreview } from './changes';
 import './assistant.css';
 
 type Props = { user: string; doc: CadDocument; access: Access; close(): void };
 
 
+interface Session {
+  key: string;
+  initial?: string;
+  thread?: string;
+  title?: string;
+  status?: string;
+  draft?: boolean;
+  pending?: boolean;
+}
+
+const session = (initial?: string): Session => ({ key: crypto.randomUUID(), initial, thread:initial });
+
 export default function Assistant({ user, doc, access: rights, close }: Props) {
   const [screen, page] = useState<'chat' | 'admin' | 'history'>('chat');
   const [width, resize] = useState(loadChatWidth);
+  // Keep drafts, proposals and active requests mounted when switching chats.
+  // The first session is the foreground chat. Inactive, idle chats reload from history.
+  const [sessions, setSessions] = useState(() => [session()]);
+  const announce = useCallback((state: Session) => {
+    setSessions(all => all.map(item => item.key === state.key ? { ...item,...state } : item));
+  }, []);
+  function switchTo(id?: string) {
+    const target = (id && sessions.find(s => s.thread === id)) || session(id ?? crypto.randomUUID());
+    setSessions(all => [target, ...all.filter(s => s.key !== target.key && (s.status || s.pending || s.draft))]);
+    page('chat');
+  }
+  function removed(id: string) {
+    setSessions(all => {
+      const next = all.filter(s => s.thread !== id);
+      return next.length ? next : [session()];
+    });
+  }
+  return <aside className="ai" style={{ width }} aria-label={t('AI Assistant')} onKeyDown={e => e.stopPropagation()}>
+    <div className="panel-resizer" role="separator" aria-orientation="vertical" aria-label={tr('Ширина панели ассистента', 'Assistant panel width')}
+      onPointerDown={e => dragPanelWidth(e, 'right', clampChatWidth, resize, saveChatWidth)}
+      onDoubleClick={() => { resize(DEFAULT_CHAT_WIDTH); saveChatWidth(null); }} />
+    <header>
+      <strong>{t('AI Assistant')}</strong>
+      {screen === 'chat' && <>
+        <button className="icon-btn" title={tr('Новый диалог','New chat')} onClick={() => switchTo()}><Icon name="plus" size={16}/></button>
+        <button className="icon-btn" title={tr('Диалоги', 'Chats')} onClick={() => page('history')}><Icon name="history" size={17}/></button>
+        {rights.admin && <button className="icon-btn" title={tr('Управление доступом','Manage access')} onClick={() => page('admin')}><Icon name="gear" size={17}/></button>}
+      </>}
+      <button className="icon-btn" title={screen === 'chat' ? tr('Закрыть ассистента','Close assistant') : tr('Вернуться в чат','Back to chat')}
+        onClick={() => screen === 'chat' ? close() : page('chat')}><Icon name="close" size={17}/></button>
+    </header>
+    {screen === 'admin' && rights.admin && <Admin user={user}/>}
+    {screen === 'history' && <Dialogs user={user} doc={doc} sessions={sessions} select={switchTo} removed={removed}/>}
+    {sessions.map((s,i) => <Chat key={s.key} sessionKey={s.key} initial={s.initial} visible={screen === 'chat' && !i}
+      user={user} doc={doc} access={rights} announce={announce}/>)}
+  </aside>;
+}
+
+type Owner = Pick<Props,'user'|'doc'>;
+function Dialogs({ user,doc,sessions,select,removed }: Owner & {
+  sessions: Session[]; select(id?: string):void; removed(id:string):void;
+}) {
+  const history = useHistory(user,doc.id,doc.workspace?.id,true,undefined,true);
+  const dialogs = [...history.dialogs];
+  for (const s of sessions) {
+    if (s.thread && (s.title || s.draft) && !dialogs.some(d => d.id === s.thread))
+      dialogs.unshift({ id:s.thread, title:s.title || tr('Черновик','Draft') });
+  }
+  return <section className="ai-history">
+    <h3>{tr('Диалоги документа','Document chats')}</h3>
+    {history.loading ? '…' : !dialogs.length && tr('Пока нет диалогов', 'No chats yet')}
+    {history.warning && <div role="alert">{history.warning}</div>}
+    {dialogs.map(d => {
+      const session = sessions.find(s => s.thread === d.id);
+      const state = session?.status || (session?.pending ? tr('Ждёт решения','Awaiting review') :
+        session?.draft ? tr('Черновик','Draft') : '');
+      return <div key={d.id}>
+        <button onClick={() => select(d.id)}>{d.title}{state && <small>{state}</small>}</button>
+        <button disabled={history.loading || !!session?.status} className="icon-btn danger" title={tr('Удалить диалог','Delete chat')} onClick={async () => {
+          if (!confirm(tr('Удалить диалог на всех устройствах?', 'Delete this chat on all devices?'))) return;
+          if (await history.remove(d.id)) removed(d.id);
+        }}><Icon name="trash" size={18}/></button>
+      </div>;
+    })}
+  </section>;
+}
+
+function Chat({user,doc,access: rights,sessionKey,initial,visible,announce}: Omit<Props,'close'> & {
+  sessionKey: string; initial?: string; visible: boolean; announce(state:Session):void;
+}) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState('edit');
   const [image, attach] = useState('');
@@ -51,8 +135,14 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
   const locked = canEdit ? '' : readOnly ? tr('Открыта версия только для просмотра.', 'Viewing a read-only version.')
     : rights.role !== 'edit' ? tr('Для этого аккаунта разрешены только ответы.', 'This account can only ask questions.')
     : tr('Для правок завершите текущую операцию.', 'Finish the current feature to edit.');
-  const history = useHistory(user, doc.id, doc.workspace?.id, !!status || !!proposal);
-  const { dialogs, messages, add } = history;
+  const history = useHistory(user, doc.id, doc.workspace?.id, !visible || !!status || !!proposal,initial);
+  const { messages, add, thread } = history;
+  const title = messages[0]?.text.slice(0,100);
+  const draft = !!text || !!image;
+  const pending = !!proposal;
+  useLayoutEffect(() => {
+    announce({ key:sessionKey,thread,title,status,draft,pending });
+  },[announce,sessionKey,thread,title,status,draft,pending]);
   const refLabel = useRefLabel();
   const busy = !!status;
   const count = refs.length + (sketch?.length ?? 0) + features.length + Number(!!drawing);
@@ -85,11 +175,13 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight - (anchor.current ?? 0);
     anchor.current = null;
-  }, [messages, proposal, status, error, screen]);
-  function switchTo(id?: string) {
-    if (id) void history.refresh(id);
-    else history.start();
-    page('chat'); setText(''); attach(''); setError(''); pin(null); setManual(''); setMode('edit');
+  }, [messages, proposal, status, error, visible]);
+  function archive(candidate: Proposal, status: SavedPreview['status'], caption?: string) {
+    const card = { ...candidate.preview, status, caption };
+    const description = [...card.operations,...card.parts].map(e => [e.name,e.value].filter(Boolean).join(' · '));
+    const summary = [statusText(status),caption, ...description].filter(Boolean).join('\n').slice(0,6000);
+    propose(null);
+    return history.note(summary,card);
   }
   async function apply(candidate: Proposal) {
     const controller = current.current = new AbortController();
@@ -100,33 +192,40 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
       setStatus(tr('Применяю…','Applying…'));
       navigating.current = !!candidate.navigates;
       const output = await candidate.apply(controller.signal);
-      const title = candidate.review ? tr('Выполнено','Completed') : tr('Применено · Ctrl+Z для отмены','Applied · Ctrl+Z to undo');
-      await history.note([title, ...candidate.summary, output].filter(Boolean).join('\n'));
-    } catch (e) { if (!controller.signal.aborted) setError(failure(e)); }
+      await archive(candidate,'applied',output || (candidate.review ? undefined : tr('Ctrl+Z для отмены','Ctrl+Z to undo')));
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setError(failure(e));
+        await archive(candidate,'failed');
+      }
+    }
     finally { navigating.current = false; propose(null); setStatus(''); current.current = null; }
   }
   async function send() {
     const message = text.trim();
-    if (!message || current.current || proposal || building || history.loading || !history.conversation) return;
+    if (!message || busy || current.current || building || history.loading || !history.conversation) return;
     const controller = current.current = new AbortController();
     const signal = controller.signal;
     setError('');
     setStatus(tr('Собираю контекст…','Reading context…'));
     const label = (labels + (image ? tr(' · снимок', ' · image') : '')).slice(0, 4096);
-    add({ who: 'user', text: message, label });
     setText(''); attach('');
     try {
+      if (proposal) await archive(proposal,'revised');
+      signal.throwIfAborted();
+      add({ who: 'user', text: message, label });
       const context = await contextOf(doc, useEditor.getState(), selected);
       signal.throwIfAborted();
       const messageId = crypto.randomUUID();
-      const feedback: string[] = [];
+      const feedback = proposal ? [JSON.stringify({ uncommittedProposal:proposal.ops }).slice(0,24000)] : [];
       for (let attempt = 0; ; attempt++) {
         signal.throwIfAborted();
         if (useDoc.getState().doc !== doc || useEditor.getState().editing !== editing) throw Error('stale');
         setStatus(attempt ? tr('Уточняю построение…', 'Refining the plan…') : tr('Подключаюсь…', 'Connecting…'));
         const result = await chat(user, { context, mode: activeMode === 'ask' ? 'ask' : 'edit', message, messageId,
           conversation: history.conversation, label, image, feedback, finalAttempt: attempt === 3 },
-          signal, () => setStatus(tr('Ассистент работает…', 'Assistant is working…')));
+          signal, phase => setStatus(phase === 'queued' ? tr('Ожидаю завершения другого запроса…','Waiting for another request…')
+            : tr('Ассистент работает…','Assistant is working…')));
         signal.throwIfAborted();
         const query = (result.ops[0] as {op?: string} | undefined)?.op === 'inspect';
         if (!query) add({ who: 'assistant', text: result.answer });
@@ -143,8 +242,8 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
           setStatus(tr('Проверяю построение…', 'Checking geometry…'));
           const candidate = await prepare(doc, editing, result.ops, selected.refs);
           signal.throwIfAborted();
-          if (activeMode === 'auto' && !candidate.review) await apply(candidate);
-          else propose({ ...candidate, ops: candidate.ops ?? result.ops });
+          if (activeMode === 'auto' && !candidate.review && !proposal) await apply(candidate);
+          else propose({ ...candidate, ops:result.ops });
           break;
         } catch (err) {
           signal.throwIfAborted();
@@ -157,7 +256,7 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
     } catch (err) {
       const reason = signal.aborted ? tr('Остановлено', 'Stopped') : failure(err);
       add({ who: 'system', text: reason });
-      setText(message); attach(image);
+      setText(draft => draft || message); attach(draft => draft || image);
     } finally { setStatus(''); current.current = null; }
   }
   async function picture(url: string) {
@@ -166,32 +265,8 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
     finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }
   }
 
-  return <aside className="ai" style={{ width }} aria-label={t('AI Assistant')} onKeyDown={e => e.stopPropagation()}>
-    <div className="panel-resizer" role="separator" aria-orientation="vertical" aria-label={tr('Ширина панели ассистента', 'Assistant panel width')}
-      onPointerDown={e => dragPanelWidth(e, 'right', clampChatWidth, resize, saveChatWidth)}
-      onDoubleClick={() => { resize(DEFAULT_CHAT_WIDTH); saveChatWidth(null); }} />
-    <header>
-      <strong>{t('AI Assistant')}</strong>
-      {screen === 'chat' && <>
-        <button className="icon-btn" disabled={busy || !!proposal || history.loading} title={tr('Новый диалог','New chat')} onClick={() => switchTo()}><Icon name="plus" size={16}/></button>
-        <button className="icon-btn" disabled={busy || !!proposal || history.loading} title={tr('Диалоги', 'Chats')} onClick={() => {
-          page('history'); void history.refresh(history.thread);
-        }}><Icon name="history" size={17}/></button>
-        {rights.admin && <button className="icon-btn" disabled={busy || !!proposal} title={tr('Управление доступом','Manage access')} onClick={() => page('admin')}><Icon name="gear" size={17}/></button>}
-      </>}
-      <button className="icon-btn" title={screen === 'chat' ? tr('Закрыть ассистента','Close assistant') : tr('Вернуться в чат','Back to chat')}
-        onClick={() => screen === 'chat' ? close() : page('chat')}><Icon name="close" size={17}/></button>
-    </header>
-    {screen === 'admin' && rights.admin ? <Admin user={user}/> : screen === 'history' ? <section className="ai-history">
-      <h3>{tr('Диалоги документа','Document chats')}</h3>
-      {history.loading ? '…' : !dialogs.length && tr('Пока нет диалогов', 'No chats yet')}
-      {dialogs.map(d => <div key={d.id}>
-        <button disabled={history.loading} onClick={() => switchTo(d.id)}>{d.title}</button>
-        <button disabled={history.loading} className="icon-btn danger" title={tr('Удалить диалог','Delete chat')} onClick={() => {
-          if (confirm(tr('Удалить диалог на всех устройствах?', 'Delete this chat on all devices?'))) void history.remove(d.id);
-        }}><Icon name="trash" size={18}/></button>
-      </div>)}
-    </section> : <>
+  if (!visible) return null;
+  return <>
       <div className="ai-log" ref={log} role="log">
         {history.loading && <div role="status">{tr('Загружаю историю…', 'Loading history…')}</div>}
         {history.more && <button className="btn small" disabled={busy || history.loading} onClick={() => {
@@ -208,21 +283,17 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
             <button key={s} onClick={() => { setText(s); input.current?.focus(); }}>{s}</button>)}
         </div>}
         {messages.map((m,i) => <article key={i} className={'ai-' + m.who}>
-          {m.label && <small>{m.label}</small>}{m.text}
+          {m.label && <small>{m.label}</small>}
+          {m.preview ? <PreviewCard preview={m.preview} caption={m.preview.caption}/> : m.text}
         </article>)}
-        {proposal && <section className="ai-proposal">
-          <strong>{tr('Предпросмотр', 'Preview')}</strong>
-          {proposal.image && <img src={proposal.image} alt={tr('После построения','Proposed geometry')} />}
-          {proposal.summary.map((s,i) => <div key={i}>{s}</div>)}
-          <details><summary>{tr('Операции', 'Operations')} · {proposal.ops.length}</summary>
-            <pre>{JSON.stringify(proposal.ops, null, 2)}</pre></details>
+        {proposal && <PreviewCard preview={proposal.preview}>
           <button className="btn primary" disabled={busy} onClick={() => void apply(proposal)}>{tr('Применить','Apply')}</button>
           <button className="btn" disabled={busy} onClick={async () => {
             setStatus(tr('Сохраняю…','Saving…'));
-            await history.note(tr('Отклонено','Discarded'));
-            propose(null); setStatus('');
+            await archive(proposal,'discarded');
+            setStatus('');
           }}>{tr('Отклонить','Discard')}</button>
-        </section>}
+        </PreviewCard>}
         {busy && <div role="status">{status}</div>}
         {error && <div role="alert">{error}</div>}
       </div>
@@ -232,8 +303,9 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
             {context ? tr('Открепить','Unpin') : tr('Закрепить','Pin')}</button>}
         </div>
         {image && <button className="ai-image" onClick={() => attach('')}><img src={image} alt=""/> ×</button>}
-        <textarea ref={input} value={text} maxLength={6000} rows={3} disabled={busy || !!proposal}
-          onChange={e => setText(e.target.value)} placeholder={tr('Напишите сообщение…','Write a message…')}
+        <textarea ref={input} value={text} maxLength={6000} rows={3}
+          onChange={e => setText(e.target.value)} placeholder={proposal
+            ? tr('Что изменить в этом варианте?', 'What should change in this proposal?') : tr('Напишите сообщение…','Write a message…')}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
         <div className="ai-tools">
           <input type="file" ref={file} hidden accept="image/jpeg,image/png,image/webp" onChange={e => {
@@ -247,17 +319,19 @@ export default function Assistant({ user, doc, access: rights, close }: Props) {
           <ComposerMenus features={tab.type === 'partStudio' ? tab.features : []} manual={picked ? manual : ''} choose={setManual}
             mode={activeMode} setMode={setMode} locked={locked} disabled={busy || !!proposal} focusInput={() => input.current?.focus()} />
           {busy ? <button className="btn" onClick={() => current.current?.abort()}>{tr('Стоп','Stop')}</button> :
+            proposal ? <button className="btn primary ai-revise" disabled={!text.trim() || building || history.loading || !history.conversation}
+              data-tip={tr('Отправить уточнение без применения этого варианта','Request a revision without applying this proposal')}
+              onClick={() => void send()}>{tr('Уточнить','Revise')}</button> :
             <button className="btn primary ai-send" title={tr('Отправить','Send')} aria-label={tr('Отправить','Send')}
-              disabled={!text.trim() || !!proposal || building || history.loading || !history.conversation} onClick={() => void send()}>
+              disabled={!text.trim() || building || history.loading || !history.conversation} onClick={() => void send()}>
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M10 17V3M4 9l6-6 6 6"/>
               </svg>
             </button>}
         </div>
       </footer>
-    </>}
     {history.warning && <div className="ai-warning" role="alert">{history.warning}
       <button className="btn small" disabled={busy || history.loading} onClick={() => void history.refresh(history.conversation?.thread)}>{tr('Повторить','Retry')}</button>
     </div>}
-  </aside>;
+  </>;
 }

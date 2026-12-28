@@ -3,8 +3,9 @@ import { MAIN_WORKSPACE } from '../core/versions';
 import { loadDocumentSummary } from '../store/persistence';
 import { historyRequest } from './client';
 import { tr } from './locale';
+import type { SavedPreview } from './changes';
 
-export interface Message { seq?: number; who: 'user' | 'assistant' | 'system'; text: string; label?: string }
+export interface Message { seq?: number; who: 'user' | 'assistant' | 'system'; text: string; label?: string; preview?: SavedPreview }
 interface Scope { document: string; workspace: string }
 interface Page {
   dialogs: { id: string; title: string }[];
@@ -46,7 +47,8 @@ export async function migrateHistory(user: string, key: string, scope: Scope, si
   if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
 }
 
-export function useHistory(user: string, localId: string, workspace: string | undefined, busy: boolean) {
+export function useHistory(user: string, localId: string, workspace: string | undefined, busy: boolean,
+  initialThread?: string, listOnly = false) {
   const [page, setPage] = useState(blank);
   const [scope, setScope] = useState<Scope>();
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,7 @@ export function useHistory(user: string, localId: string, workspace: string | un
       const target = { document: source?.userId === user ? source.documentId : localId, workspace: workspace ?? MAIN_WORKSPACE.id };
       await migrateHistory(user, storage, target, signal);
       if (remove) await historyRequest(user, { ...target, thread: remove, action: 'delete' }, signal);
-      const data: Page = await historyRequest(user, { ...target, thread, before, action: 'read' }, signal);
+      const data: Page = await historyRequest(user, { ...target, thread, before, action: listOnly ? 'list' : 'read' }, signal);
       signal.throwIfAborted();
       if (!Array.isArray(data.dialogs) || !Array.isArray(data.messages)) throw Error('History unavailable');
       setScope(target);
@@ -72,18 +74,20 @@ export function useHistory(user: string, localId: string, workspace: string | un
         ...data, thread: data.thread ?? crypto.randomUUID(),
         messages: before && data.thread === last.thread ? [...data.messages, ...last.messages] : data.messages,
       }));
+      return true;
     } catch {
       if (!signal.aborted) warn(tr('Не удалось синхронизировать диалоги.', 'Could not sync chats.'));
+      return false;
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [localId, user, workspace, storage]);
+  }, [localId, user, workspace, storage, listOnly]);
   useEffect(() => {
     // All state updates in load follow async storage or network I/O.
     // oxlint-disable-next-line react/set-state-in-effect
-    void load();
+    void load(initialThread);
     return () => active.current?.abort();
-  }, [load]);
+  }, [load, initialThread]);
   function refresh(thread?: string, before?: number, remove?: string) {
     setLoading(true);
     return load(thread, before, remove);
@@ -104,16 +108,15 @@ export function useHistory(user: string, localId: string, workspace: string | un
     setPage(p => ({ ...p, messages: [...p.messages, message] }));
   }
   const conversation = scope && { ...scope, thread: page.thread };
-  async function note(text: string) {
-    add({ who: 'system', text });
+  async function note(text: string, preview?: SavedPreview) {
+    add({ who: 'system', text, preview });
     try {
-      await historyRequest(user, { ...conversation, action: 'note', id: crypto.randomUUID(), text });
+      await historyRequest(user, { ...conversation, action: 'note', id: crypto.randomUUID(), text, preview });
     } catch { warn(tr('Статус правки не сохранён.', 'Edit status could not be saved.')); }
   }
   return {
     ...page, loading, warning, conversation, refresh, add, note,
-    start: () => setPage(p => ({ ...blank(), dialogs: p.dialogs })),
-    remove: (id: string) => refresh(id === page.thread ? undefined : page.thread, undefined, id),
+    remove: (id: string) => refresh(undefined, undefined, id),
     older: () => refresh(page.thread, page.messages[0]?.seq),
   };
 }

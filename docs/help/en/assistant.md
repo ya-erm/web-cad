@@ -24,11 +24,19 @@ Ctrl+Z undoes a group of modeling operations. In an open sketch you can change d
 
 Deletion, document creation, version and library actions and direct editor calls require confirmation. Check the command list. File, version and cloud actions run in order and some cannot be undone with Ctrl+Z.
 
+## Preview and revisions
+
+Expand **Operations** and hover over a row for details. **Parts** shows changes with dimensions and model colors. The assistant numbers copies of named parts. It can add the final length to the name of a generic straight pipe.
+
+Type a change and click **Revise** or press Enter to request another proposal. The previous proposal stays in the chat without being applied. **Apply** and **Discard** keep your draft in the input so you can send it separately.
+
 ## Document chats
 
-The plus in the header starts a chat. The clock opens history. Closing history or settings returns to the chat and keeps your draft. Closing the chat panel stops a request and discards the preview.
+The plus in the header starts a chat. The clock opens history. You can type a draft, switch chats or open settings during a request. Requests from different chats in this panel run in order. History shows which chats are waiting for a response or your review. Closing history or settings returns to the chat. Closing the entire panel stops unfinished requests and discards drafts and pending proposals.
 
-The server stores chat text separately for each account, document and workspace. To continue on another device, sign in to the same account and open the same cloud document and workspace. To migrate older conversations, open the assistant in the original browser first. Images and pending proposals are excluded. The trash button removes a chat on all devices.
+The server stores chat text and previews of applied, discarded and superseded proposals separately for each account, document and workspace. Archived previews show the proposed result at that time and cannot be applied again. User attachments are excluded.
+
+To continue on another device, sign in to the same account and open the same cloud document and workspace. To migrate older conversations, open the assistant in the original browser first. The trash button removes a chat and its previews on all devices.
 
 ## Data and access
 

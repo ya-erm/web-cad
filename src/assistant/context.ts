@@ -6,6 +6,7 @@ import { measureSelection } from '../store/measureSelection';
 import { useFocus } from './focus';
 import { pipePlan, ports } from './pipes';
 import { LENGTH_FACTOR } from '../core/expr';
+import { getLang } from '../i18n';
 
 export interface Focus {
   refs: SelRef[];
@@ -36,6 +37,7 @@ export async function contextOf(doc: CadDocument, ed: EditorState, focus: Focus)
   const measurements = build && focus.refs.length && focus.refs.length <= 16 && !ed.editing
     ? await measureSelection(build, tab.id, focus.refs).catch(() => undefined) : undefined;
   const common = {
+    interfaceLanguage: getLang(),
     document: doc.name, workspace: doc.workspace?.name, units: doc.units, active: tab.name, type: tab.type,
     tabs: doc.tabs.map(({ id, name, type }) => ({ id, name, type })),
     selection: { ...focus, refs }, measurements, geometryUnits: 'mm',

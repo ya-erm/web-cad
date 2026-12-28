@@ -30,7 +30,7 @@ import { sourceKey } from '../assembly/compose';
 import { AgentError, derivedVariant, findDerivedSource, measureModel, queryModel, runOps, summarize, type AgentKernel } from './runner';
 import { animateMate, studioSources, summarizeAssembly } from './assembly';
 import { useExplode } from '../assembly/explode';
-import { requestRebuild } from '../store/rebuild';
+import { requestRebuild, studioPartMeta } from '../store/rebuild';
 import { configuredFeatures } from '../core/config';
 import { needsDocument, runDocumentOps, type DocumentHost, type DocumentOp } from './document';
 import type { AgentOp, AnimateQuery, AssemblySummary, DrawingSummary, Edges, Faces, ModelSummary, Parts, RunReport, VersionOp, VersionsSummary } from './types';
@@ -51,14 +51,24 @@ function agentKernel(studio: PartStudioTab, doc: CadDocument): AgentKernel {
   const studioKey = keyOf(studio.id);
   const units = doc.units;
   const metaOf = (s: PartStudioTab) => Object.fromEntries(Object.entries(s.parts).map(([id, m]) => [id, { name: m.name, color: m.color, hidden: m.hidden }]));
+  const orders = new Map<string,string[]>();
+  // Derived parts inherit their source colours, including the automatic palette.
+  async function buildSource(s: PartStudioTab, features: Feature[], units: CadDocument['units']) {
+    const build = (ids: string[]) => kernel().build(keyOf(s.id), {
+      units, features, partMeta:studioPartMeta(s,ids), upTo:features.length, meshless:true,
+    });
+    const old = orders.get(s.id) ?? [];
+    const result = await build(old);
+    orders.set(s.id,result.partOrder);
+    if (result.partOrder.length !== old.length || result.partOrder.some((id,i) => id !== old[i]))
+      await build(result.partOrder);
+  }
   return {
     async build(features: Feature[]) {
       await kernel().ready();
       // the Part Studios it derives from first (their own agent builders), the versions among them loaded
       await loadVersionSources(doc, features);
-      const fs = await buildDerivedSources(doc, studio.id, features, keyOf, (s, feats, u) =>
-        kernel().build(keyOf(s.id), { units: u, features: feats, partMeta: metaOf(s), upTo: feats.length, meshless: true }),
-      );
+      const fs = await buildDerivedSources(doc, studio.id, features, keyOf, buildSource);
       return kernel().build(studioKey, { units, features: fs, partMeta: metaOf(studio), upTo: fs.length });
     },
     async derivedSource(name, forStudio, names, from) {
@@ -98,9 +108,7 @@ function agentKernel(studio: PartStudioTab, doc: CadDocument): AgentKernel {
       // in the configuration chosen for it (its builder: the variant's)
       const { studio: s, configuration } = derivedVariant(base, names, units.length);
       const upTo = s.rollback ?? s.features.length;
-      const fs = await buildDerivedSources(doc, s.id, configuredFeatures(s).slice(0, upTo), keyOf, (x, feats, u) =>
-        kernel().build(keyOf(x.id), { units: u, features: feats, partMeta: metaOf(x), upTo: feats.length, meshless: true }),
-      );
+      const fs = await buildDerivedSources(doc, s.id, configuredFeatures(s).slice(0, upTo), keyOf, buildSource);
       const res = await kernel().build(keyOf(s.id), { units: sourceUnits(doc, s.id), features: fs, partMeta: metaOf(s), upTo, meshless: true });
       const connectors = s.features.filter((f) => f.type === 'mateConnector').map((f) => ({ id: f.id, name: f.name }));
       const sketches = res.sketches.map((x) => ({ id: x.featureId, name: x.name ?? x.featureId }));

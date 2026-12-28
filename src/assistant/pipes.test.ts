@@ -5,6 +5,8 @@ import { runOps } from '../agent/runner';
 import type { PartStudioTab, SelRef } from '../core/types';
 import { v3 } from '../core/math';
 import { ports, pipePlan } from './pipes';
+import { nameCopies } from './naming';
+import { getLang, setLang } from '../i18n';
 
 it('copies two 90° elbows and trims straight copies to meet every annular end', async () => {
   await initOpenCascade(fileURLToPath(new URL('../../node_modules/replicad-opencascadejs/dist/replicad_single.wasm', import.meta.url)));
@@ -29,6 +31,19 @@ it('copies two 90° elbows and trims straight copies to meet every annular end',
   expect(result.report.ok, JSON.stringify(result.report.failed) + result.report.error).toBe(true);
   const after = (await kernel.build(result.studio.features)).parts;
   expect(after).toHaveLength(7);
+  const language = getLang();
+  try {
+    setLang('ru');
+    result.studio.parts[parts[0].id] = { name:'Отвод' };
+    nameCopies(base.studio,result.studio,after,'mm');
+    const names = after.slice(3).map(p => result.studio.parts[p.id]?.name);
+    expect(names).toEqual(['Прямая труба 48 мм','Отвод 2','Отвод 3','Прямая труба 111 мм']);
+    expect(result.studio.features.slice(-6).map(f => f.name)).toEqual([
+      'Копия · Прямая труба 48 мм','Длина трубы · 48 мм','Копия · Отвод 2','Копия · Отвод 3',
+      'Копия · Прямая труба 111 мм','Длина трубы · 111 мм',
+    ]);
+    expect(base.studio.parts).toEqual({});
+  } finally { setLang(language); }
   const joints = [...ends, ...after.slice(3).flatMap(ports)];
   expect(joints).toHaveLength(10);
   for (const p of joints) {

@@ -2,7 +2,7 @@
 // feature changes, and stores the latest result in the editor store.
 
 import { kernel, SupersededError } from '../kernel/client';
-import type { BuildProgress, PartMeta } from '../kernel/protocol';
+import type { BuildProgress, PartMesh, PartMeta } from '../kernel/protocol';
 import { activeAssembly, activeStudio, effectiveRollback, studioById, useDoc } from './docStore';
 import { useEditor } from './editorStore';
 import type { AssemblyTab, CadDocument, Feature, PartStudioTab } from '../core/types';
@@ -94,6 +94,11 @@ export function partColorFor(studio: PartStudioTab, partId: string, order: strin
   const c = studio.parts[partId]?.color;
   if (c) return c;
   return paletteColor(Math.max(0, order.indexOf(partId)));
+}
+
+/** Resolve colours after the kernel has assigned creation order to newly built parts. */
+export function displayColor(studio: PartStudioTab, part: PartMesh, order: string[]) {
+  return studio.parts[part.id]?.color || (part.derived || part.importedColor ? part.color : partColorFor(studio, part.id, order));
 }
 
 /**
@@ -265,8 +270,8 @@ async function run() {
     if (mySeq !== seq) return;
     studioOrder.set(studio.id, res.partOrder);
     // Assign palette colours for parts that were new in this build.
-    for (const p of res.parts) if (!studio.parts[p.id]?.color && !p.derived && !p.importedColor) p.color = partColorFor(studio, p.id, res.partOrder);
-    if (res.preview) for (const p of res.preview.parts) if (!studio.parts[p.id]?.color && !p.derived && !p.importedColor) p.color = partColorFor(studio, p.id, res.partOrder);
+    for (const p of res.parts) p.color = displayColor(studio, p, res.partOrder);
+    if (res.preview) for (const p of res.preview.parts) p.color = displayColor(studio, p, res.partOrder);
     useEditor.setState({ build: res, building: false, loadingPreview: null, buildProgress: null });
     if (!ed) void saveBuildPreview(doc, res);
     rebuilt({ ok: true });

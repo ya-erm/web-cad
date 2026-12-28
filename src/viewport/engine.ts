@@ -107,7 +107,7 @@ function disposePartGeo(c: PartGeo) {
   c.vg.dispose();
 }
 
-function colorPartGeometry(geometry: THREE.BufferGeometry, part: PartMesh) {
+export function colorPartGeometry(geometry: THREE.BufferGeometry, part: PartMesh) {
   if (!part.faceColors) {
     geometry.deleteAttribute('color');
     return;

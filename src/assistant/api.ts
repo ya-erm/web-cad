@@ -38,13 +38,12 @@ export async function inspect(input: unknown[], signal: AbortSignal) {
 export function livePlan(steps: Step[]) {
   const account = useCloudSync.getState().accountId;
   let target = useDoc.getState().doc?.id;
-  const commands: { title: string; run(): Promise<string> }[] = [];
+  const commands: { run(): Promise<string> }[] = [];
   for (let i = 0; i < steps.length;) {
     const step = steps[i].op === 'create' ? { op:'api', method:'create', args:[steps[i].name] } : steps[i];
     if (step.op === 'api') {
       const invoke = methodOf(step);
       commands.push({
-        title: String(step.method) + '(' + JSON.stringify(step.args ?? []).slice(1,-1).slice(0,240) + ')',
         async run() {
           const value = await invoke();
           if (step.method === 'open' || step.method === 'create') target = (value as { id: string }).id;
@@ -68,7 +67,6 @@ export function livePlan(steps: Step[]) {
       while (i < steps.length && !['api', 'create'].includes(steps[i].op)) i++;
       const batch = steps.slice(first,i);
       commands.push({
-        title: batch.map(s => [s.op, s.name ?? s.document ?? s.feature].filter(Boolean).join(' ')).join(', '),
         async run() {
           const report = await webcadApi.run(batch as AnyOp[]);
           if (!report.ok || report.error) throw Error(report.error || report.failed[0]?.error || 'conflict');
@@ -81,8 +79,8 @@ export function livePlan(steps: Step[]) {
     review: true,
     navigates: steps.some(s => ['workspace','branch','create'].includes(s.op) ||
       (s.op === 'api' && ['create','open','cloudOpen'].includes(String(s.method)))),
-    summary: [tr('Команды выполнятся по порядку. Отменить все действия одним шагом нельзя.',
-      'Commands run in order. They cannot all be undone in one step.'), ...commands.map(c => c.title)],
+    notice: tr('Команды выполнятся по порядку. Отменить все действия одним шагом нельзя.',
+      'Commands run in order. They cannot all be undone in one step.'),
     async execute(signal: AbortSignal) {
       const output = [];
       for (const command of commands) {

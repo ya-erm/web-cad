@@ -48,7 +48,28 @@ export async function grant(user: string, target: string, role: Role, limit: num
   await request(user, 'grant', { role, limit }, undefined, target);
 }
 
+// Serialize calls from this editor before asking for a short-lived authorization ticket.
+let queue: Promise<void> | undefined;
 export async function chat(user: string, input: unknown, signal: AbortSignal, status: (s: string) => void) {
+  const previous = queue;
+  if (previous) status('queued');
+  const run = (previous ?? Promise.resolve()).then(() => {
+    signal.throwIfAborted();
+    status('starting');
+    return stream(user,input,signal,status);
+  });
+  const tail = queue = run.then(() => {}, () => {});
+  void tail.then(() => { if (queue === tail) queue = undefined; });
+  // Stop a waiting request immediately, without releasing the slot held by another chat.
+  const cancel = new Promise<never>((_,reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort',abort,{ once:true });
+    void tail.then(() => signal.removeEventListener('abort',abort));
+  });
+  return Promise.race([run,cancel]);
+}
+
+async function stream(user: string, input: unknown, signal: AbortSignal, status: (s: string) => void) {
   const { response } = await request(user, 'chat', input, signal);
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   let pending = '';
