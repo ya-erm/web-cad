@@ -4,6 +4,7 @@ import * as R from 'replicad';
 import { fatalKernelError } from './errors';
 import { evaluate, evaluateTypedVariable, type EvalContext } from '../core/expr';
 import { sketchDims } from '../core/features';
+import { boxCenter, contactFrame, freeMotion } from '../core/partMotion';
 import { frameFromNormal, offsetFrame, rotateVec, STD_PLANES, v3 } from '../core/math';
 import type {
   BoolOp,
@@ -2068,6 +2069,27 @@ function buildTransform(ctx: Ctx, f: FeatureOf<'transform'>): FeatureOutput {
   // the same motion applied to a point (moves the mate connectors owned by the parts)
   let pt: (q: Vec3) => Vec3;
   switch (p.mode) {
+    case 'free':
+    case 'align': {
+      let a: PlaneFrame;
+      let b: PlaneFrame;
+      if (p.mode === 'free') {
+        const motion = freeMotion(p, p.pivot ?? boxCenter(parts.map((q) => bboxOf(q.shape))), ctx.ec);
+        a = motion.from;
+        b = motion.to;
+      } else {
+        const source = p.fromFace?.[0];
+        const target = p.toFace?.[0];
+        if (source?.kind !== 'face' || target?.kind !== 'face') fail('Select two planar faces');
+        if (!parts.some((q) => q.id === source.partId)) fail('Pick a face on the moving part');
+        if (!p.copy && parts.some((q) => q.id === target.partId)) fail('Pick a face on a stationary part');
+        a = resolvePlaneRef(st, source);
+        b = contactFrame(resolvePlaneRef(st, target), len(ctx, p.distance, 'Gap'), ang(ctx, p.angle, 'Angle'), p.flip);
+      }
+      x = (s) => frameToFrame(s, a, b);
+      pt = frameToFramePoint(a, b);
+      break;
+    }
     case 'translateEntity': {
       if (!p.direction[0]) fail('Select a direction');
       const d = v3.scale(resolveDirection(st, p.direction[0]), len(ctx, p.distance, 'Distance') * (p.flip ? -1 : 1));

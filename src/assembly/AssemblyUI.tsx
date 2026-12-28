@@ -34,9 +34,10 @@ import { containsAssembly, findInstance, topInstance, unitOf } from './expand';
 import { relationTypeLabel, startRelation } from './RelationUI';
 import { startAnimation } from './AnimateUI';
 import { toggleBom, useBomOpen } from './BomExplodeUI';
-import { useExplode } from './explode';
+import { explodeActive, useExplode } from './explode';
 import type { AssemblyGroup, AssemblyMate, AssemblyMateType, MateEnd, MateLimits, MateRelation } from '../core/types';
 import { requestRebuild } from '../store/rebuild';
+import { startContext } from './context';
 
 const useInsert = create<{ open: boolean }>(() => ({ open: false }));
 
@@ -54,6 +55,12 @@ export function assemblyPartMenuItems(instanceId: string, exportDisabled = false
         useEditor.setState({ partToReveal: { docId: doc.id, studioId: studio.id, partId: instance.partId } });
         update((d) => void (d.activeTab = studio.id), { view: true });
       } : undefined,
+    },
+    {
+      label: t('Edit in context'),
+      icon: 'assembly',
+      disabled: !studio || useDoc.getState().readOnly || useEditor.getState().building || !!Object.keys(instance?.configuration ?? {}).length || explodeActive(),
+      action: () => startContext(instanceId),
     },
     {
       label: t('Export part model'),

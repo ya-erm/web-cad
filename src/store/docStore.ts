@@ -256,7 +256,8 @@ export const useDoc = create<DocState>()((set, get) => {
       const { doc, past, future, readOnly } = get();
       if (!doc || !past.length || readOnly) return;
       const prev = past[past.length - 1];
-      set({ doc: { ...prev, activeTab: doc.activeTab }, past: past.slice(0, -1), future: [doc, ...future], lastKey: null });
+      const activeTab = prev.tabs.some((t) => t.id === doc.activeTab) ? doc.activeTab : prev.activeTab;
+      set({ doc: { ...prev, activeTab }, past: past.slice(0, -1), future: [doc, ...future], lastKey: null });
       scheduleSave();
     },
 
@@ -264,7 +265,8 @@ export const useDoc = create<DocState>()((set, get) => {
       const { doc, past, future, readOnly } = get();
       if (!doc || !future.length || readOnly) return;
       const next = future[0];
-      set({ doc: { ...next, activeTab: doc.activeTab }, past: [...past, doc], future: future.slice(1), lastKey: null });
+      const activeTab = next.tabs.some((t) => t.id === doc.activeTab) ? doc.activeTab : next.activeTab;
+      set({ doc: { ...next, activeTab }, past: [...past, doc], future: future.slice(1), lastKey: null });
       scheduleSave();
     },
   };

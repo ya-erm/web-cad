@@ -23,6 +23,9 @@
 | Клавиши | Действие |
 |---|---|
 | `Shift+S` | [Эскиз](sketch) |
+| `M` | [Переместить и повернуть](transform#free) |
+| `J` | [Состыковать грани](transform#align) |
+| `Ctrl+C`, `Ctrl+V` | [Скопировать и вставить детали](transform#copy) в той же Part Studio |
 | `Shift+E` | [Выдавливание](extrude) |
 | `Shift+W` | [Вращение](revolve) |
 | `Shift+F` | [Скругление](fillet) |

@@ -30,6 +30,18 @@ At the top of the list, the **Default geometry** group (collapsed; click its hea
 
 If the part was deleted from its Part Studio (or the Part Studio itself was deleted), its instance stays in the list with a warning icon and is not shown.
 
+## Working in assembly context {#context}
+
+**Edit in context** in the instance menu opens the source Part Studio. Other instances appear translucent at their positions when you entered the session. The eye on the context bar switches between the surroundings and the regular studio view. Edits affect all instances of the source part. For instances with an explicit configuration override, use **Edit part**.
+
+Right-click a planar assembly face and select **Create part here**.
+
+1. A sketch opens in a new Part Studio. Its origin lies at the face center and its Z axis follows the face normal.
+2. Draw a profile or press `U` ([Use](sketch-use)) and click a surrounding face, edge or vertex. Finish the sketch and make a solid, for example with [Extrude](extrude).
+3. **Insert and return** places the new solids in the assembly at this location. **Back to assembly** leaves the new Part Studio in the document without inserting parts.
+
+Projections from the surroundings are fixed at the time you pick them. Moving neighboring instances does not update these sketches automatically. For a lasting connection after insertion, add a [mate](assembly-mates). Switching tabs manually or reloading ends the session and leaves the created features in the studio.
+
 ## Instance position {#position}
 
 Select one instance — a panel with its placement appears on the left:

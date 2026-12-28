@@ -303,6 +303,8 @@ export type AgentOp =
     })
   /** Move parts so that mate connector `from` lands on `to` (Onshape "mate connector to mate connector"). */
   | (Named & { op: 'transform'; parts: Parts; from: string; to: string; copy?: boolean })
+  | (Named & { op: 'transform'; mode: 'free'; parts: Parts; offset?: [Num, Num, Num]; rotation?: [Num, Num, Num]; pivot?: Pt3; copy?: boolean })
+  | (Named & { op: 'transform'; mode: 'align'; parts: Parts; fromFace: FaceQuery; toFace: FaceQuery; gap?: Num; angle?: Num; flip?: boolean; copy?: boolean })
   /**
    * Union / intersect: the targets and the tools into one part (the first of them, targets first). Subtract: the tools cut from each
    * target. Intersect with `keepTools`: each target keeps what lies inside all the tools, the tools stay.

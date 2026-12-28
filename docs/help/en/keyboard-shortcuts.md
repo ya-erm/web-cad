@@ -23,6 +23,9 @@ Shortcuts are bound to physical keys, so they also work with the Russian keyboar
 | Keys | Action |
 |---|---|
 | `Shift+S` | [Sketch](sketch) |
+| `M` | [Move and rotate](transform#free) |
+| `J` | [Align faces](transform#align) |
+| `Ctrl+C`, `Ctrl+V` | [Copy and paste parts](transform#copy) within the same Part Studio |
 | `Shift+E` | [Extrude](extrude) |
 | `Shift+W` | [Revolve](revolve) |
 | `Shift+F` | [Fillet](fillet) |

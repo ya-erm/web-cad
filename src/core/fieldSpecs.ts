@@ -143,6 +143,8 @@ export const FIELD_SPECS: FieldSpecs = {
   },
   transform: {
     parts: { label: 'Parts to transform', accepts: ['part'] },
+    fromFace: { label: 'Moving face', accepts: ['planarFace'], max: 1 },
+    toFace: { label: 'Stationary face', accepts: ['planarFace'], max: 1 },
     direction: { label: 'Direction', accepts: DIRECTION, max: 1 },
     axis: { label: 'Axis', accepts: AXIS, max: 1 },
     point: { label: 'Point', accepts: POINT, max: 1 },

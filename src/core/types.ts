@@ -608,7 +608,14 @@ export interface MateConnectorParams {
 
 export interface TransformParams {
   /** 'mates': move so that mate connector `fromMate` lands on `toMate` (Onshape "Mate connector to mate connector"). */
-  mode: 'translateEntity' | 'translateXYZ' | 'rotate' | 'scale' | 'mates';
+  mode: 'translateEntity' | 'translateXYZ' | 'rotate' | 'scale' | 'mates' | 'free' | 'align';
+  /** World rotations about the initial pivot, followed by XYZ translation. */
+  rx?: string;
+  ry?: string;
+  rz?: string;
+  pivot?: Vec3;
+  fromFace?: SelRef[];
+  toFace?: SelRef[];
   fromMate: SelRef[];
   toMate: SelRef[];
   parts: SelRef[];

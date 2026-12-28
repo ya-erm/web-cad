@@ -11,6 +11,41 @@ async function session(): Promise<HeadlessSession> {
 }
 
 describe('agent API', () => {
+  it('copies and rotates about the part center, then docks two faces with a gap', async () => {
+    const s = await session();
+    const r = await s.run([
+      { op: 'sketch', shapes: [{ type: 'rect', x: 10, y: 0, w: 30, h: 20 }] },
+      { op: 'extrude', depth: 10 },
+      { op: 'transform', mode: 'free', parts: 'Part 1', copy: true, offset: [60, 0, 0], rotation: [0, 0, 90] },
+    ]);
+    expect(r.error).toBeUndefined();
+    expect(r.model!.parts.map((p) => p.bboxMin)).toEqual([[10, 0, 0], [75, -5, 0]]);
+    const dock = await s.run([{
+      op: 'transform', mode: 'align', parts: 'Part 2', gap: 2, angle: 90,
+      fromFace: { part: 'Part 2', normal: 'z' }, toFace: { part: 'Part 1', normal: 'z' },
+    }]);
+    expect(dock.error).toBeUndefined();
+    expect(dock.model!.parts[1].bboxMin).toEqual([10, 0, 12]);
+    expect(dock.model!.parts[1].bboxMax).toEqual([40, 20, 22]);
+    const invalid = await s.run([{
+      op: 'transform', mode: 'align', parts: 'all',
+      fromFace: { part: 'Part 2', normal: 'z' }, toFace: { part: 'Part 1', normal: 'z' },
+    }]);
+    expect(invalid.failed).toHaveLength(1);
+  });
+
+  it('moves a group around a custom pivot in a single transform', async () => {
+    const s = await session();
+    const r = await s.run([
+      { op: 'sketch', shapes: [{ type: 'rect', x: 10, y: 0, w: 20, h: 10 }, { type: 'rect', x: 40, y: 0, w: 10, h: 10 }] },
+      { op: 'extrude', depth: 5 },
+      { op: 'transform', mode: 'free', parts: 'all', pivot: [10, 0, 0], rotation: [90, 0, 90], offset: [1, 2, 3] },
+    ]);
+    expect(r.error).toBeUndefined();
+    expect(r.model!.parts.map((p) => p.bboxMin)).toEqual([[11, 2, 3], [11, 32, 3]]);
+    expect(r.model!.parts[1].bboxMax).toEqual([16, 42, 13]);
+  });
+
   it('builds a parametric plate with a hole, fillets and edits a variable', async () => {
     const s = await session();
     const r1 = await s.run([

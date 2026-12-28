@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useEditor, sameRef } from '../store/editorStore';
 import { activeStudio, useDoc, withStudio } from '../store/docStore';
 import { deleteParts } from './deleteParts';
+import { startMotion } from './partPlacement';
 import type { PartMesh } from '../kernel/protocol';
 import { Icon } from './icons';
 import { t } from '../i18n';
@@ -79,6 +80,9 @@ export function PartsList() {
         { key },
       );
     const items = [
+      { label: t('Move and rotate'), shortcut: 'M', icon: 'transform', action: () => startMotion('free', ids) },
+      { label: t('Align faces'), shortcut: 'J', icon: 'mateConnector', action: () => startMotion('align', ids) },
+      { label: t('Copy part'), icon: 'copy', action: () => startMotion('free', ids, true) },
       {
         label: t('Rename'), icon: 'rename',
         action: () => {

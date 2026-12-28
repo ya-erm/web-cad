@@ -1612,7 +1612,10 @@ export class SketchEditor {
           return;
         }
         this.change((d) => {
-          for (const it of items) addUsedGeometry(d, it.lg, it.r);
+          for (const it of items) {
+            const snapshot = 'partId' in it.r && it.r.partId.startsWith('context:');
+            addUsedGeometry(d, it.lg, snapshot ? undefined : it.r);
+          }
         });
         return;
       }

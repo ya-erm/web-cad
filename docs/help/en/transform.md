@@ -4,6 +4,24 @@ Moves, rotates or scales parts — or copies of them.
 
 **Toolbar:** **Transform**
 
+## Moving with the mouse {#free}
+
+Double-click a face or select one or more rows in the [Parts list](parts). Click **Move** on the selection bar or press `M`. You can also drag a selected part directly. All changes up to ✓ or `Enter` form a single history step. Press `Esc` to discard the preview.
+
+- Drag the center ball or the part itself to move in the screen plane. An orange dot marks a nearby vertex, edge midpoint, circle center or planar face center on another part. The grab point snaps there in 3D. Hold `Shift` to disable snapping.
+- Drag an arrow to translate along its axis or an arc to rotate. Click an arrow or arc to enter a precise distance or angle. The dialog shows the resulting X, Y and Z translations and rotations.
+- The default pivot is the center of the selection's bounding box. `Alt`+click to relocate it, for example to a vertex or hole center. `Alt`+click the ball to reset it. To match two vertices, place the pivot on the first and drag it to the second.
+
+## Copying {#copy}
+
+Select parts and press `Ctrl+C`, then `Ctrl+V` in the same Part Studio. On Mac, `Cmd` works too. A copy appears to the right with a 5 mm gap. Position it and click ✓. You can also click **Copy** or start dragging with `Ctrl` or `Cmd` held down. The copy uses the source bodies at this point in the history.
+
+## Align faces {#align}
+
+Press `J`, select a planar face of the moving part, then a planar face of the stationary part. Their centers coincide and their normals face each other. Set the **Gap** or **Angle**, click **Rotate 90°** or check **Flip normal**. To move a group, select the parts before pressing `J`.
+
+Alignment keeps references to the faces. To join the bodies afterwards, select both parts and click **Merge parts**. This creates a separate [Boolean](boolean) feature.
+
 ## Steps {#steps}
 
 1. Click **Transform**.
@@ -26,6 +44,8 @@ width: 480
 | Type | Options |
 |---|---|
 | **Translate by XYZ** | **X**, **Y**, **Z** — translation along the coordinate axes (default 0, 0, 10 mm). |
+| **Free move** | [Manipulator](#free), angles and offsets along three axes. |
+| **Align faces** | [Two planar faces](#align), gap and angle. |
 | **Translate by entity** | **Direction** — a sketch line, an edge, a planar face or a plane (along the normal), a cylindrical face (along the axis), a [mate connector](mate-connector) (along its Z axis); **Distance** and a flip button. |
 | **Rotate** | **Axis** — a sketch line, a linear or circular edge, a cylindrical face, a mate connector; **Angle** and a flip button. |
 | **Scale uniformly** | **Point** — the center of scaling (a vertex, a sketch point, the origin, the center of a circular edge; if none is selected — the origin); **Scale** — the scale factor (greater than 0). |

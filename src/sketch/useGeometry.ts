@@ -92,8 +92,8 @@ function decimate(pts: Vec2[], max: number): Vec2[] {
   return out;
 }
 
-/** Add projected geometry as fixed, linked entities. Returns the created entity id. */
-export function addUsedGeometry(d: Draft<SketchData>, g: LocalGeom, ref: SelRef): string | null {
+/** A projection is fixed. Only geometry from this studio has a persistent source reference. */
+export function addUsedGeometry(d: Draft<SketchData>, g: LocalGeom, ref?: SelRef): string | null {
   const sd = d as SketchData;
   let id: string | null = null;
   switch (g.kind) {
@@ -115,7 +115,7 @@ export function addUsedGeometry(d: Draft<SketchData>, g: LocalGeom, ref: SelRef)
   }
   if (!id) return null;
   const e = sd.entities.find((x) => x.id === id)!;
-  e.use = ref;
+  if (ref) e.use = ref;
   addConstraint(sd, 'fix', [id], { frozen: frozenValues(id, sd.entities) });
   return id;
 }

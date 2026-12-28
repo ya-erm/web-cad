@@ -4,6 +4,7 @@ import type { CadDocument, ConfigInput, DocumentLink, DocumentSummary, Feature, 
 import { standardDefaultDepths, standardDefaultSize, standardHole, standardPitches, standardSizes } from '../core/holes';
 import { FIELD_SPECS, keepRefs } from '../core/fieldSpecs';
 import { FEATURE_LABELS, collectVariables, makeEvalContext } from '../core/features';
+import { initMotion } from '../core/partMotion';
 import { chosenLabel, configuredOf, configuredParams, inputName } from '../core/config';
 import { ConfigurationFields } from './ConfigurationFields';
 import { derivableStudios, derivedSourceKey, isLinkId, parseVersionStudio, sourceStudio, versionStudioId } from '../core/derived';
@@ -951,12 +952,17 @@ export function FeatureDialog() {
   const set = (key: string, v: unknown) => {
     const before = selKeys(p);
     update((f: Draft<Feature>) => {
+      if (f.type === 'transform' && key === 'mode' && (v === 'free' || v === 'align')) {
+        initMotion(f.params, v);
+        return;
+      }
       (f.params as unknown as Record<string, unknown>)[key] = v;
     });
     // a choice that shows an empty selection field ("Up to face", "Merge with all" off …) makes it active, ready for a click
     const next = { ...p, [key]: v };
     const shown = selKeys(next).find((k) => !before.includes(k) && !(next[k] as unknown[] | undefined)?.length);
-    if (shown) useEditor.getState().setActiveField(shown);
+    if (key === 'mode' && v === 'free') useEditor.getState().setActiveField('parts');
+    else if (shown) useEditor.getState().setActiveField(shown);
   };
 
   const renderRow = (row: Row, i: number) => {
@@ -977,7 +983,8 @@ export function FeatureDialog() {
           <div key={i} className="fd-row">
             <label>{t(row.label)}</label>
             <div className="fd-control">
-              <select value={String(p[row.key])} onChange={(e) => set(row.key, e.target.value)}>
+              <select className={draft.type === 'transform' ? 'transform-mode' : undefined}
+                value={String(p[row.key])} onChange={(e) => set(row.key, e.target.value)}>
                 {row.options.map(([v, label]) => (
                   <option key={v} value={v}>
                     {t(label)}
@@ -1127,7 +1134,16 @@ export function FeatureDialog() {
         </button>
       </div>
       <div className="fd-body">
+        {draft.type === 'transform' && p.mode === 'free' && (
+          <div className="fd-hint">{t('Drag the center to snap, arrows to move or arcs to rotate. Alt+click sets the pivot. Shift disables snapping.')}</div>
+        )}
+        {draft.type === 'transform' && p.mode === 'align' && (
+          <div className="fd-hint">{t('Pick the moving face first, then the stationary face.')}</div>
+        )}
         {rows.map(renderRow)}
+        {draft.type === 'transform' && p.mode === 'align' && (
+          <button className="btn" onClick={() => set('angle', `(${p.angle}) + 90 deg`)}>{t('Rotate 90°')}</button>
+        )}
         {preview && !preview.status.ok && hasInput && <div className="fd-error">{t(preview.status.error ?? '')}</div>}
         {preview?.status.ok && preview.status.warning && <div className="fd-warning">{t(preview.status.warning)}</div>}
         <div style={{ color: 'var(--text-3)', fontSize: 11 }}>{t(FEATURE_LABELS[draft.type])}</div>

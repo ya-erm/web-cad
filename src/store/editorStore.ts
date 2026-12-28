@@ -536,6 +536,20 @@ export const useEditor = create<EditorState>()((set, get) => ({
   commitEditing(keepOpen = false) {
     const e = get().editing;
     if (!e) return;
+    if (e.draft.type === 'transform') {
+      const p = e.draft.params;
+      if ((p.mode === 'free' || p.mode === 'align') && !p.parts.length) {
+        get().showToast('Select parts to transform', 'error');
+        return;
+      }
+      if (p.mode === 'align') {
+        const source = p.fromFace?.[0], target = p.toFace?.[0];
+        const moving = (id: string) => p.parts.some((r) => r.kind === 'part' && r.partId === id);
+        if (source?.kind !== 'face' || target?.kind !== 'face') return get().showToast('Select two planar faces', 'error');
+        if (!moving(source.partId)) return get().showToast('Pick a face on the moving part', 'error');
+        if (!p.copy && moving(target.partId)) return get().showToast('Pick a face on a stationary part', 'error');
+      }
+    }
     if (get().sketch?.planePending) {
       get().showToast('Select a plane or a planar face for the sketch.', 'error');
       return;
@@ -666,6 +680,17 @@ export const useEditor = create<EditorState>()((set, get) => ({
   pickIntoField(ref, token) {
     const { editing, activeField: field } = get();
     if (!editing || !field || editing.draft.type === 'sketch') return false;
+    if (editing.draft.type === 'transform' && editing.draft.params.mode === 'align' &&
+        field === 'fromFace' && ref.kind === 'face' && ref.sig.type === 'PLANE') {
+      get().updateDraft((f) => {
+        if (f.type !== 'transform') return;
+        if (!f.params.parts.some((p) => p.kind === 'part' && p.partId === ref.partId))
+          f.params.parts = [{ kind: 'part', partId: ref.partId }];
+        f.params.fromFace = [ref];
+      });
+      get().setActiveField('toFace');
+      return true;
+    }
     const spec = FIELD_SPECS[editing.draft.type]?.[field];
     if (token && !spec?.accepts.includes(token)) return false;
     get().updateDraft((f) => {

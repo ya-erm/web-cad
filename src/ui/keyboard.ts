@@ -13,6 +13,7 @@ import { closeExploded } from '../assembly/BomExplodeUI';
 import { explodeActive } from '../assembly/explode';
 import { contextHelpPage, openHelp } from '../help/context';
 import { toggleSection } from './Viewport';
+import { placementKey } from './partPlacement';
 
 const SKETCH_KEYS: Record<string, SketchTool> = {
   KeyL: 'line',
@@ -153,6 +154,7 @@ export function handleKey(e: KeyboardEvent) {
   // views (all modes)
   if (handleViewKey(e)) return;
   if (!ed.build && ed.building && !ed.editing) return;
+  if (placementKey(e)) return;
 
   if (ctrl && e.code === 'KeyZ' && !e.shiftKey) {
     e.preventDefault();

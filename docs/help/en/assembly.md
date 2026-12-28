@@ -4,6 +4,8 @@ The **Assembly** tab puts a product together from parts built in Part Studios. E
 
 ## Help topics {#topics}
 
+To create a part on a face or edit it alongside its neighbors, see [Working in assembly context](assembly-instances#context).
+
 | Topic | What it covers |
 |---|---|
 | [Instances and fixing](assembly-instances) | Selection, properties, configurations and fixing parts. |

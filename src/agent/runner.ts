@@ -1203,10 +1203,24 @@ class Runner {
       }
       case 'transform': {
         const p = defaultParams('transform');
-        p.mode = 'mates';
         p.parts = await this.parts(op.parts);
-        p.fromMate = [this.mateRef(op.from)];
-        p.toMate = [this.mateRef(op.to)];
+        if (!('mode' in op)) {
+          p.mode = 'mates';
+          p.fromMate = [this.mateRef(op.from)];
+          p.toMate = [this.mateRef(op.to)];
+        } else if (op.mode === 'align') {
+          p.mode = 'align';
+          p.fromFace = [await this.planeRef({ face: op.fromFace })];
+          p.toFace = [await this.planeRef({ face: op.toFace })];
+          p.distance = this.expr(op.gap, 'length', '0 mm');
+          p.angle = this.expr(op.angle, 'angle', '0 deg');
+          p.flip = !!op.flip;
+        } else if (op.mode === 'free') {
+          p.mode = 'free';
+          if (op.pivot) p.pivot = op.pivot.map((v) => this.q(v)) as Vec3;
+          [p.dx, p.dy, p.dz] = [0, 1, 2].map((i) => this.expr(op.offset?.[i], 'length', '0 mm'));
+          [p.rx, p.ry, p.rz] = [0, 1, 2].map((i) => this.expr(op.rotation?.[i], 'angle', '0 deg'));
+        } else throw new AgentError('Unknown transform mode');
         p.copy = !!op.copy;
         this.add('transform', op.name, p);
         return;

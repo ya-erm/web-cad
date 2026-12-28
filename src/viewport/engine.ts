@@ -30,6 +30,7 @@ const assemblyHandsOff = () => mateDialogOpen() || animationOpen() || explodeAct
 import { parseInstanceConnector, placementOf } from '../assembly/compose';
 import { connectorFrame } from '../assembly/mates';
 import { useAssembly } from '../assembly/sources';
+import { activeContext, startContext, useContextEdit } from '../assembly/context';
 import { makeEvalContext } from '../core/features';
 import { tryEvaluate } from '../core/expr';
 import { CameraController, stdViewAxes } from './camera';
@@ -52,6 +53,8 @@ import {
 import { SketchEditor } from './sketchEditor';
 import { editedFaceSketchFrame } from './sketchFrame';
 import { t, tName } from '../i18n';
+import { partIds, startMotion } from '../ui/partPlacement';
+import { applyStudioStep, setStudioPivot, SnapGrid, studioMotion, type StudioMotion } from './studioMotion';
 
 export type PickItem = { priority: number; radius?: number } & (
   | { t: 'face'; partId: string; index: number }
@@ -204,7 +207,10 @@ const TRIAD_ACTIVE = 0xf29d38;
 const TRIAD_PX = 90;
 const handleKey = (h: TriadHandle) => (h.kind === 'center' ? 'center' : `${h.kind}${h.axis}`);
 /** A grabbed triad handle: `t0` — where on the arrow's axis the drag started, `prev` / `angle` — the turn so far. */
-type TriadGrab = { handle: TriadHandle; id: string; frame: TriadFrame; started: boolean; t0?: number; prev?: Vec3; angle: number; explode?: string[] };
+type TriadGrab = {
+  handle: TriadHandle; id: string; frame: TriadFrame; started: boolean; t0?: number; prev?: Vec3; angle: number; explode?: string[];
+  motion?: StudioMotion; snaps?: SnapGrid; anchor?: Vec3;
+};
 
 /**
  * Triad manipulator of an assembly instance (Onshape): arrows along X / Y / Z, quarter arcs about them and
@@ -329,6 +335,8 @@ export class Engine {
   private highlightGroup = new THREE.Group();
   readonly editGroup = new THREE.Group();
   private pickParts = new THREE.Group();
+  private contextParts = new THREE.Group();
+  private pickContext = new THREE.Group();
   private pickSketches = new THREE.Group();
   private pickPlanes = new THREE.Group();
   readonly pickEdit = new THREE.Group();
@@ -369,11 +377,15 @@ export class Engine {
     /** An assembly instance grabbed with the left button (dragged once the mouse moves). */
     part?: { id: string; anchor: THREE.Vector3; started: boolean };
     triad?: TriadGrab;
+    studioDrag?: { ids: string[]; anchor: Vec3 };
   } | null = null;
   /** Triad manipulator of the selected assembly instance (at its centre), with the hovered handle. */
   /** `explode` — the instances an exploded view step made with this triad moves (the triad then drags steps). */
   private triad: { id: string; frame: TriadFrame; hover: string | null; explode?: string[] } | null = null;
   private triadGroup = new THREE.Group();
+  private motion?: StudioMotion;
+  private moving = new THREE.Group();
+  private snapMarker = pointsObject([[0, 0]], 0xff8c2a, 15, false);
   /** The triad moved onto a mate connector of the instance (Alt+click), in the instance's own coordinates. */
   private triadPin: { id: string; local: { R: number[]; o: Vec3 } } | null = null;
   /** The box for a distance / angle typed at a triad handle. */
@@ -421,7 +433,10 @@ export class Engine {
     this.scene.add(this.headlight);
     this.scene.add(this.headlight.target);
     this.scene.add(this.planesGroup, this.partsGroup, this.sketchGroup, this.mateGroup, this.previewGroup, this.highlightGroup, this.inferGroup, this.editGroup, this.triadGroup);
-    this.pickScene.add(this.pickPlanes, this.pickParts, this.pickSketches, this.pickEdit);
+    this.snapMarker.visible = false;
+    this.snapMarker.renderOrder = 50;
+    this.scene.add(this.moving, this.snapMarker, this.contextParts);
+    this.pickScene.add(this.pickPlanes, this.pickParts, this.pickSketches, this.pickEdit, this.pickContext);
     this.addOrigin();
 
     // saved views per Part Studio / assembly tab
@@ -450,7 +465,9 @@ export class Engine {
 
     // store subscriptions
     this.unsub.push(
+      useContextEdit.subscribe(() => this.syncBuild()),
       useEditor.subscribe((s, p) => {
+        this.pickContext.visible = s.sketch?.tool === 'use';
         if (s.build !== p.build || s.loadingPreview !== p.loadingPreview || s.showPlanes !== p.showPlanes || s.showSketches !== p.showSketches) this.syncBuild();
         else if (s.editing?.featureId !== p.editing?.featureId) this.syncBuild();
         if (
@@ -690,6 +707,7 @@ export class Engine {
     cancelAnimationFrame(this.raf);
     this.unsub.forEach((u) => u());
     this.sketchEditor.dispose();
+    disposeObject(this.snapMarker);
     for (const c of this.partGeos.values()) disposePartGeo(c);
     this.partGeos.clear();
     // the viewer: the next file has a graphics area of its own — this one's WebGL context is freed now, not later
@@ -732,6 +750,12 @@ export class Engine {
       this.clearGroup(g);
     this.mateFrames.clear();
     this.parts.clear();
+    this.moving.clear();
+    this.motion = undefined;
+    this.snapMarker.visible = false;
+    this.clearGroup(this.contextParts);
+    this.clearGroup(this.pickContext);
+    this.pickContext.visible = ed.sketch?.tool === 'use';
     this.sketches.clear();
     this.sceneBox.makeEmpty();
     const editingId = ed.editing?.featureId;
@@ -740,7 +764,12 @@ export class Engine {
     this.threadObj = null;
     for (const c of this.partGeos.values()) c.used = false;
     if (build) {
+      const session = activeContext(useDoc.getState().doc, useContextEdit.getState().session);
+      if (session?.visible && !this.viewOnly) {
+        for (const part of session.surrounding) this.addPart(part, true, 1, true);
+      }
       for (const p of build.parts) {
+        if (session?.visible && session.represented.has(p.id)) continue;
         // an open composite is its bodies, drawn as themselves (in an assembly an instance of it is drawn: no members there)
         if (p.hidden || (p.composite && !p.composite.closed && build.parts.some((q) => p.composite!.members.some((m) => m.id === q.id)))) continue;
         this.addPart(p, changed.has(p.id), studio?.parts[p.id]?.opacity);
@@ -814,7 +843,7 @@ export class Engine {
     if (!this.firstFit && build) {
       // Partial assemblies grow while loading. Fit them until the user takes control of the camera.
       this.firstFit = !!ed.build || !!ed.loadingPreview?.cached;
-      if (build.parts.length && !this.restoredView) this.cam.setStdView('iso', this.fitBox());
+      if (this.parts.size && !this.restoredView) this.cam.setStdView('iso', this.fitBox());
     }
     this.cam.sceneRadius = Math.max(200, this.sceneBox.isEmpty() ? 200 : this.sceneBox.getBoundingSphere(new THREE.Sphere()).radius * 2);
     this.syncHighlights();
@@ -832,6 +861,7 @@ export class Engine {
 
   fitBox(): THREE.Box3 {
     const b = this.sceneBox.clone();
+    if (this.motion) b.expandByObject(this.moving);
     if (b.isEmpty()) {
       const s = this.defaultPlaneSize() / 2;
       b.set(new THREE.Vector3(-s, -s, -s), new THREE.Vector3(s, s, s));
@@ -903,7 +933,7 @@ export class Engine {
     return c;
   }
 
-  private addPart(p: PartMesh, faded: boolean, opacity = 1) {
+  private addPart(p: PartMesh, faded: boolean, opacity = 1, context = false) {
     // pick ids: faces, edges, vertices (in this order)
     const nFaces = p.faceRanges.length / 2;
     const faceBase = this.registry.size;
@@ -939,11 +969,12 @@ export class Engine {
     );
     const group = new THREE.Group();
     group.add(mesh, edges);
-    this.partsGroup.add(group);
+    (context ? this.contextParts : this.partsGroup).add(group);
     // vertices (pick only)
     const pickMats = [makePickMaterial({ polygonOffset: 2 }), makePickMaterial(), makePickMaterial({ points: 9 })];
     const picks = [new THREE.Mesh(geo, pickMats[0]), new THREE.LineSegments(eg, pickMats[1]), new THREE.Points(vg, pickMats[2])];
-    this.pickParts.add(...picks);
+    for (const pick of picks) pick.userData.partId = p.id;
+    (context ? this.pickContext : this.pickParts).add(...picks);
     // the geometry kept (see partGeos): the objects go, their buffers stay
     if (this.partGeos.get(p.id)?.geo === geo) for (const o of [mesh, edges, ...picks]) o.userData.sharedGeometry = true;
     this.parts.set(p.id, { data: p, group, mesh, material, edges, faceBase, edgeBase, vertexBase, pickMats });
@@ -1241,11 +1272,13 @@ export class Engine {
   syncHighlights() {
     this.clearGroup(this.highlightGroup);
     const ed = useEditor.getState();
+    this.syncMotion();
     const seen = new Set<string>();
     // a row of a list under the pointer (a dialog's field, the instances…): its items stand out, the other selected fade
     const list = ed.hoverList?.length ? ed.hoverList : null;
     const focus = list ? new Set(list.map(refKey)) : null;
     for (const r of this.selectedRefs()) {
+      if (r.kind === 'part' && this.motion?.ids.has(r.partId)) continue;
       const k = refKey(r);
       if (seen.has(k)) continue;
       seen.add(k);
@@ -1253,7 +1286,7 @@ export class Engine {
       this.addHighlight(r, COLORS.selected, focus ? 'faint' : undefined);
     }
     if (list) for (const r of list) this.addHighlight(r, COLORS.hover, 'strong');
-    else if (ed.hover && !seen.has(refKey(ed.hover))) this.addHighlight(ed.hover, COLORS.hover);
+    else if (ed.hover && !seen.has(refKey(ed.hover)) && !('partId' in ed.hover && this.motion?.ids.has(ed.hover.partId))) this.addHighlight(ed.hover, COLORS.hover);
     if (ed.hoverFeatures?.length && !ed.editing) {
       this.addFeatureHighlight(new Set(ed.hoverFeatures), COLORS.hover);
       this.addSketchHover(new Set(ed.hoverFeatures));
@@ -1277,7 +1310,43 @@ export class Engine {
     ];
   }
 
+  /** Preview with the existing GPU buffers. Clones borrow both geometry and materials. */
+  private syncMotion() {
+    const previous = this.motion;
+    const motion = this.motion = this.viewOnly ? undefined : studioMotion();
+    if (!previous && !motion) return;
+    if (!motion) this.snapMarker.visible = false;
+    if (!previous || !motion || previous.params.parts !== motion.params.parts || previous.params.copy !== motion.params.copy) {
+      this.moving.clear();
+      for (const [id, part] of this.parts) {
+        const selected = motion?.ids.has(id);
+        part.group.visible = !selected || !!motion?.params.copy;
+        if (selected) this.moving.add(part.group.clone());
+      }
+    }
+    this.moving.matrixAutoUpdate = false;
+    if (motion) this.moving.matrix.copy(motion.matrix);
+    this.moving.matrixWorldNeedsUpdate = true;
+    for (const obj of this.pickParts.children) {
+      if (motion && !motion.params.copy && motion.ids.has(obj.userData.partId)) {
+        obj.matrixAutoUpdate = false;
+        obj.matrix.copy(motion.matrix);
+        obj.matrixWorldNeedsUpdate = true;
+      } else if (!obj.matrixAutoUpdate) {
+        obj.matrixAutoUpdate = true;
+        obj.updateMatrix();
+      }
+    }
+  }
+
   private syncTriad() {
+    if (this.motion) {
+      const { id, to } = this.motion;
+      if (this.triad?.id !== id) this.closeTriadInput();
+      this.triad = { id, frame: { o: to.origin, axes: TRIAD_AXES }, hover: this.triad?.hover ?? null };
+      this.drawTriad();
+      return;
+    }
     const asm = activeAssembly(useDoc.getState().doc);
     if (asm && explodeActive()) {
       // exploded view: a triad at the centre of the selected instances drags the next explode step
@@ -1348,11 +1417,44 @@ export class Engine {
   private moveTriadTo(x: number, y: number): boolean {
     if (!this.triad) return false;
     if (this.pickTriad(x, y)?.kind === 'center') {
+      if (this.motion) {
+        setStudioPivot(this.motion);
+        return true;
+      }
       this.triadPin = null;
       this.syncTriad();
       return true;
     }
     const ref = this.pickRef(x, y);
+    if (this.motion) {
+      const m = this.motion;
+      const toSource = m.matrix.clone().invert();
+      if (ref && 'partId' in ref) {
+        const moved = m.ids.has(ref.partId) && !m.params.copy;
+        const candidates = this.mateCandidates(ref);
+        let best: Vec3 | undefined;
+        let distance = Infinity;
+        for (const c of candidates) {
+          const world = new THREE.Vector3(...c.pos);
+          if (moved) world.applyMatrix4(m.matrix);
+          const pos = world.clone().project(this.cam.camera);
+          const dist = Math.hypot((pos.x + 1) * this.width / 2 - x, (1 - pos.y) * this.height / 2 - y);
+          if (dist < distance) {
+            distance = dist;
+            best = world.applyMatrix4(toSource).toArray();
+          }
+        }
+        if (best && distance <= 12) {
+          setStudioPivot(m, best);
+          return true;
+        }
+      }
+      const hit = this.raycastParts(x, y);
+      const ray = this.mouseRay(x, y);
+      const at = hit?.toArray() ?? rayPlane(ray.p, ray.d, m.to.origin, this.cam.camera.getWorldDirection(new THREE.Vector3()).toArray());
+      if (at) setStudioPivot(m, new THREE.Vector3(...at).applyMatrix4(toSource).toArray());
+      return true;
+    }
     const asm = activeAssembly(useDoc.getState().doc);
     const inst = asm && findInstance(asm, useAssembly.getState().sources, this.triad.id);
     if (!ref || !inst) return false;
@@ -1396,6 +1498,10 @@ export class Engine {
       }
       this.closeTriadInput();
       const s = triadStep(handle, v, frame);
+      if (this.motion && this.motion.id === id) {
+        applyStudioStep(this.motion, s.delta, s.angle, s.axis);
+        return;
+      }
       if (!assemblyDragStart(id)) return;
       assemblyDragMove(s.delta, s.angle, s.axis, frame.o);
       assemblyDragEnd();
@@ -1437,6 +1543,7 @@ export class Engine {
     const { o: c, axes } = this.triad.frame;
     const { p, d } = this.mouseRay(x, y);
     const grab: TriadGrab = { handle, id: this.triad.id, frame: this.triad.frame, started: false, angle: 0, explode: this.triad.explode };
+    grab.motion = this.motion;
     if (handle.kind === 'arrow') grab.t0 = closestOnAxis(p, d, c, axes[handle.axis]) ?? undefined;
     if (handle.kind === 'ring') {
       const hit = rayPlane(p, d, c, axes[handle.axis]);
@@ -1446,8 +1553,8 @@ export class Engine {
   }
 
   /** Drag with a triad handle: along the arrow's axis, about the arc's axis, or freely in the view plane. */
-  private dragTriad(tr: TriadGrab, x: number, y: number, x0: number, y0: number): boolean {
-    if (!tr.started) tr.started = tr.explode ? true : assemblyDragStart(tr.id);
+  private dragTriad(tr: TriadGrab, x: number, y: number, x0: number, y0: number, noSnap: boolean): boolean {
+    if (!tr.started) tr.started = tr.explode || tr.motion ? true : assemblyDragStart(tr.id);
     if (!tr.started) return false;
     const { o: c, axes } = tr.frame;
     const { p, d } = this.mouseRay(x, y);
@@ -1473,7 +1580,25 @@ export class Engine {
     } else {
       const v = this.cam.camera.getWorldDirection(new THREE.Vector3());
       axis = [v.x, v.y, v.z];
-      delta = this.viewPlaneDelta(x0, y0, x, y, new THREE.Vector3(...c));
+      delta = this.viewPlaneDelta(x0, y0, x, y, new THREE.Vector3(...(tr.anchor ?? c)));
+    }
+    if (tr.motion) {
+      const m = tr.motion;
+      if (this.motion?.id !== m.id) return false;
+      this.snapMarker.visible = false;
+      if (h.kind === 'center' && !noSnap) {
+        tr.snaps ??= new SnapGrid([...this.parts.values()].filter((p) => !m.ids.has(p.data.id) || m.params.copy || this.down?.ctrl)
+          .map((p) => p.data), this.cam.camera, this.width, this.height);
+        const target = tr.snaps.nearest(x, y);
+        if (target) {
+          delta = v3.sub(target, tr.anchor ?? c);
+          this.snapMarker.position.set(...target);
+          this.snapMarker.visible = true;
+        }
+      }
+      applyStudioStep(m, delta, angle, axis, this.down?.ctrl);
+      this.requestRender();
+      return true;
     }
     if (tr.explode) {
       // exploded view: the drag is the next step
@@ -2081,6 +2206,19 @@ export class Engine {
       this.down.triad = this.grabTriad(handle, x, y) ?? undefined;
       return;
     }
+    const ed = useEditor.getState();
+    if (e.button === 0 && !e.altKey && (!ed.editing || this.motion) && activeStudio(useDoc.getState().doc) && !useDoc.getState().readOnly) {
+      const ids = this.motion ? [...this.motion.ids] : partIds(ed.selection);
+      if (ids.length || this.down.ctrl) {
+        const ref = this.pickRef(x, y, ['part']);
+        const hit = this.raycastPart(x, y);
+        if (hit && this.motion && hit.object.parent?.parent === this.moving) {
+          this.down.studioDrag = { ids, anchor: hit.point.toArray() };
+        } else if (hit && ref?.kind === 'part' && (ids.includes(ref.partId) || (!ed.editing && this.down.ctrl))) {
+          this.down.studioDrag = { ids: ids.includes(ref.partId) ? ids : [ref.partId], anchor: hit.point.toArray() };
+        }
+      }
+    }
     if (e.button === 0 && !e.altKey && !this.sketchEditor.active && !assemblyHandsOff() && activeAssembly(useDoc.getState().doc)) {
       // assembly: a part can be dragged (it moves as far as its mates allow)
       const ref = this.pickRef(x, y, this.activeAccepts());
@@ -2136,8 +2274,16 @@ export class Engine {
         this.cam.pan(dx, dy);
       }
       else if (d.button === 0 && this.sketchEditor.active) this.sketchEditor.onPointerDrag(x, y, e);
-      else if (d.button === 0 && d.triad) {
-        if (this.dragTriad(d.triad, x, y, d.x, d.y)) this.applyCursor('grabbing');
+      else if (d.button === 0 && (d.triad || d.studioDrag)) {
+        if (d.studioDrag) {
+          if (!this.motion) startMotion('free', d.studioDrag.ids);
+          if (this.motion) {
+            d.triad = this.grabTriad({ kind: 'center' }, d.x, d.y) ?? undefined;
+            if (d.triad) d.triad.anchor = d.studioDrag.anchor;
+          }
+          d.studioDrag = undefined;
+        }
+        if (d.triad && this.dragTriad(d.triad, x, y, d.x, d.y, e.shiftKey)) this.applyCursor('grabbing');
         else d.triad = undefined;
       } else if (d.button === 0 && d.part) {
         if (!d.part.started) d.part.started = assemblyDragStart(d.part.id);
@@ -2329,7 +2475,10 @@ export class Engine {
     if (d.moved && d.button !== 0) this.applyCursor(this.cursorWanted);
     const { x, y } = this.localPos(e);
     if (d.part?.started || d.triad) {
-      if (d.triad?.explode) {
+      if (d.triad?.motion && d.triad.started) {
+        this.snapMarker.visible = false;
+        this.requestRender();
+      } else if (d.triad?.explode) {
         // exploded view: the dragged step joins the view
         if (d.triad.started) explodeCommit();
       } else if (d.part?.started || d.triad?.started) assemblyDragEnd();
@@ -2368,6 +2517,15 @@ export class Engine {
       const { x, y } = this.localPos(e);
       this.sketchEditor.onDoubleClick(x, y);
       return;
+    }
+    const ed = useEditor.getState();
+    if (!this.viewOnly && !ed.editing && e.button === 0 && activeStudio(useDoc.getState().doc)) {
+      const { x, y } = this.localPos(e);
+      const part = this.pickRef(x, y, ['part']);
+      if (part?.kind === 'part') {
+        const others = e.shiftKey ? ed.selection.filter((r) => r.kind === 'part' && r.partId !== part.partId) : [];
+        ed.setSelection([...others, part]);
+      }
     }
     if (e.button === 1) this.cam.fit(this.fitBox());
   }
@@ -2463,7 +2621,13 @@ export class Engine {
       if (!ed.selection.some((r) => sameRef(r, ref))) ed.setSelection([ref]);
       const planar = (ref.kind === 'face' && ref.sig.type === 'PLANE') || ref.kind === 'plane';
       if (planar) {
-        items.push({ label: t('New sketch'), icon: 'sketch', shortcut: 'Shift+S', action: () => ed.startFeature('sketch') });
+        if (activeAssembly(useDoc.getState().doc)) {
+          if (ref.kind === 'face') items.push({
+            label: t('Create part here'), icon: 'sketch',
+            disabled: ed.building || useDoc.getState().readOnly || assemblyHandsOff(),
+            action: () => startContext(ref.partId, ref),
+          });
+        } else items.push({ label: t('New sketch'), icon: 'sketch', shortcut: 'Shift+S', action: () => ed.startFeature('sketch') });
         items.push({
           label: t('View normal to'), icon: 'viewNormal', shortcut: 'N',
           action: () => {
@@ -2518,12 +2682,18 @@ export class Engine {
   }
 
   raycastParts(x: number, y: number): THREE.Vector3 | null {
+    return this.raycastPart(x, y)?.point ?? null;
+  }
+
+  private raycastPart(x: number, y: number) {
     const rc = new THREE.Raycaster();
     const ndc = new THREE.Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
     rc.setFromCamera(ndc, this.cam.camera);
-    const meshes = [...this.parts.values()].map((p) => p.mesh);
+    const meshes = [...this.parts.values()].filter((p) => p.group.visible).map((p) => p.mesh);
+    this.moving.updateMatrixWorld(true);
+    this.moving.traverse((obj) => { if (obj instanceof THREE.Mesh) meshes.push(obj); });
     const hits = rc.intersectObjects(meshes, false);
-    return hits[0]?.point ?? null;
+    return hits[0];
   }
 
   private runView(cmd: import('../store/editorStore').ViewCommand) {

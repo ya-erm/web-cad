@@ -4,6 +4,8 @@ The Agent API lets you create and modify WebCAD models programmatically, with de
 
 ## Features {#features}
 
+- [Transform](transform) supports translation and rotation (`mode: "free"`), planar face alignment (`mode: "align"`) and copying (`copy: true`).
+
 - Operations: variables, sketches from shapes (rectangles, circles, lines, arcs, slots, polygons, points), extrude, revolve, fillets, chamfers, shells, holes (including [ISO standard](hole#standard) tapped ones), patterns (along a [curve](curve-pattern) too), mirror, [ribs](rib), [face edits](move-face), Boolean operations, planes, mate connectors, section view, and any other features with "raw" parameters.
 - [Assemblies](assembly): create an assembly tab, insert parts and sub-assemblies ([flexible](assembly-subassemblies#flexible) ones too), place and fix instances, mate them (faces and edges found with the same queries), group them, add mate relations, make [exploded views](assembly-exploded) (instances moved and turned step by step). One call can build the parts and then assemble them.
 - [Mate animation](assembly-motion#animate) as a query: where the moving instances are (placement and bounding box) at each frame of a mate's motion — say, to check that parts do not run into each other. The document does not change.
