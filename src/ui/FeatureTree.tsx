@@ -15,6 +15,7 @@ import { linkKey, updateLinks, useLinkStatus } from '../store/linkedSources';
 import { featureLink } from '../core/links';
 import { Icon } from './icons';
 import { featureIcon } from './FeatureDialog';
+import { deleteSelectedParts } from './deleteParts';
 import { t, tName } from '../i18n';
 
 /** Features shown in the graphics area besides parts (an eye to hide them): a Derived feature — with its sketches. */
@@ -112,7 +113,11 @@ export function FeatureTree() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showDefault, setShowDefault] = useState(true);
   const [dragRollback, setDragRollback] = useState<number | null>(null);
-  const [sel, setSel] = useState<string[]>([]);
+  const [sel, setFeatureSelection] = useState<string[]>([]);
+  const setSel = (ids: string[]) => {
+    if (ids.length && ed().selection.some((r) => r.kind === 'part')) ed().clearSelection();
+    setFeatureSelection(ids);
+  };
   const [anchor, setAnchor] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; kind: 'before' | 'folder' } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -135,11 +140,19 @@ export function FeatureTree() {
         return;
       }
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      deleteSelectedRef.current();
+      if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (useEditor.getState().contextMenu || document.querySelector('.modal-backdrop')) return;
+      if (selRef.current.length) {
+        e.preventDefault();
+        deleteSelectedRef.current();
+      } else if (deleteSelectedParts()) e.preventDefault();
     };
-    // clicking in the graphics area ends the feature-list selection
+    // Only one list can own Delete, even when a part and its creating feature are clicked in succession.
     const onDown = (e: PointerEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.('.graphics')) setSel([]);
+      if ((e.target as HTMLElement | null)?.closest?.('.graphics, .panel-section.parts .tree-item')) {
+        setFeatureSelection([]);
+        setAnchor(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('pointerdown', onDown, true);

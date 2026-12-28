@@ -13,7 +13,7 @@ Shortcuts are bound to physical keys, so they also work with the Russian keyboar
 | `Enter` | Accept the feature dialog |
 | `Shift+Enter` | Accept the dialog and immediately start the same feature |
 | `Space` | Clear the selection |
-| `Del`, `Backspace` | Delete the features selected in the feature list |
+| `Del`, `Backspace` | [Delete selected parts](delete-part) or delete selected features in the feature list |
 | `Shift+N` | Rename the feature selected in the feature list |
 | `Alt+C` (`Option+C`) | Go to the **Search tools** field |
 | `Shift+/` (`?`) | Open this list of shortcuts |
@@ -103,7 +103,7 @@ Select the entities first, then press the key. For details, see [Constraints](sk
 |---|---|
 | `I` | [Insert](assembly#create) parts from a Part Studio |
 | `J`, `M` | New [mate](assembly-mates#mates) |
-| `Del` | Delete the selected instances |
+| `Del`, `Backspace` | Delete the selected instances |
 
 ## Help {#help}
 

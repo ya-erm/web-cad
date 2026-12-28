@@ -4,6 +4,8 @@ Removes parts from the model starting at this point in the history. It is a feat
 
 **Toolbar:** **Delete part** · also the **Delete part** command in the context menu of the [Parts list](parts).
 
+Select one or more rows in the [Parts list](parts) and press `Del` or `Backspace`. This adds one feature for all selected parts. Selecting only a face, edge, or vertex does not delete the part.
+
 ## Steps {#steps}
 
 1. Click **Delete part**.

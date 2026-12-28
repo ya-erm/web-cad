@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEditor, sameRef } from '../store/editorStore';
 import { activeStudio, useDoc, withStudio } from '../store/docStore';
-import { uid } from '../core/ids';
-import { defaultParams, nextFeatureName } from '../core/features';
-import type { Feature, FeatureParamsMap } from '../core/types';
+import { deleteParts } from './deleteParts';
 import type { PartMesh } from '../kernel/protocol';
 import { Icon } from './icons';
 import { t } from '../i18n';
@@ -63,19 +61,6 @@ export function PartsList() {
     }
   }, [build, partToReveal, revealId]);
 
-  /** A feature of the Part Studio, inserted at the rollback bar. */
-  const insertFeature = <T extends 'deletePart'>(type: T, params: FeatureParamsMap[T]) => {
-    if (!studio) return;
-    const f = { id: uid('f'), type, name: nextFeatureName(studio.features, type), params };
-    useDoc.getState().update((d) =>
-      withStudio(d, (s) => {
-        const at = s.rollback ?? s.features.length;
-        s.features.splice(at, 0, f as Feature);
-        if (s.rollback !== null) s.rollback++;
-      }),
-    );
-  };
-
   const menu = (e: React.MouseEvent, id: string, hidden: boolean) => {
     e.preventDefault();
     const ref = { kind: 'part' as const, partId: id };
@@ -119,15 +104,15 @@ export function PartsList() {
         ? [
             {
               label: t(composites.length > 1 ? 'Dissolve composite parts' : 'Dissolve composite part'), icon: 'compositePart',
-              action: () => insertFeature('deletePart', { parts: composites.map((partId) => ({ kind: 'part' as const, partId })), dissolve: true }),
+              action: () => deleteParts(composites, true),
             },
           ]
         : []),
       {
         // one Delete part feature for all of them
         label: t(many ? 'Delete parts' : 'Delete part'), icon: 'deletePart',
-        danger: true,
-        action: () => insertFeature('deletePart', { ...defaultParams('deletePart'), parts: ids.map((partId) => ({ kind: 'part' as const, partId })) }),
+        danger: true, shortcut: 'Del',
+        action: () => deleteParts(ids),
       },
     ];
     useEditor.setState({
