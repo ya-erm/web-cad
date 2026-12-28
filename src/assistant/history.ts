@@ -8,7 +8,7 @@ import type { SavedPreview } from './changes';
 export interface Message { seq?: number; who: 'user' | 'assistant' | 'system'; text: string; label?: string; preview?: SavedPreview }
 interface Scope { document: string; workspace: string }
 interface Page {
-  dialogs: { id: string; title: string; status?:string }[];
+  dialogs: { id: string; title: string; status?:string; documentName?:string; lastMessageAt?:number|null }[];
   job?: Job;
   thread: string;
   messages: Message[];
@@ -78,7 +78,7 @@ export function useHistory(user: string, localId: string, workspace: string | un
       }));
       return true;
     } catch {
-      if (!signal.aborted) warn(tr('Не удалось синхронизировать диалоги.', 'Could not sync chats.'));
+      if (!signal.aborted) warn(tr('Не удалось синхронизировать чаты.', 'Could not sync chats.'));
       return false;
     } finally {
       if (!signal.aborted) setLoading(false);

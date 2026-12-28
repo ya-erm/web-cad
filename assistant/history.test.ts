@@ -50,6 +50,7 @@ it('isolates conversations, paginates and never restores a removed chat on migra
     const first = db.open('one', scope);
     first.history(batch);
     first.history(batch);
+    expect(first.history({action:'list'}).dialogs[0].lastMessageAt).toBeNull();
     for (let n = 0; n < 62; n++) first.append('assistant', String(n));
     db.close();
     db = openHistory(file);
@@ -59,7 +60,7 @@ it('isolates conversations, paginates and never restores a removed chat on migra
     const chat = db.open('one', scope);
     expect(chat.context()).toHaveLength(10);
     const page = chat.history(read);
-    expect(page.dialogs).toEqual([{ id:'legacy-1', title:'Title' }]);
+    expect(page.dialogs).toEqual([{ id:'legacy-1', title:'Title', lastMessageAt:expect.any(Number) }]);
     expect(page.messages).toHaveLength(60);
     expect(page.more).toBe(true);
     expect(chat.history({ ...read, before:page.messages[0].seq }).messages.map((m:{text:string}) => m.text))

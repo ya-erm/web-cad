@@ -21,11 +21,9 @@
   display:inline-block; min-width:16px; padding:0 4px; border-radius:10px;
   background:#138453; color:white; font:600 11px/16px system-ui; text-align:center;
 }
-.ai-back { display:inline-flex; align-items:center; gap:3px; border:none; border-radius:5px;
-  background:transparent; color:var(--accent); padding:6px 6px 6px 2px; font:inherit; cursor:pointer }
+.ai-back { display:inline-flex; flex:none; align-items:center; gap:2px; border:none; border-radius:5px;
+  background:transparent; color:var(--accent); padding:0 6px 0 3px; height:28px; font:inherit; cursor:pointer }
 .ai-back:hover { background:var(--accent-soft) }
-.ai-back + strong { border-left:1px solid var(--border); padding-left:10px; white-space:nowrap;
-  overflow:hidden; text-overflow:ellipsis; min-width:0 }
 .ai-history .ai-new { width:100%; justify-content:center; margin-bottom:12px }
 .ai[hidden] { display:none }
 .ai {
@@ -43,8 +41,10 @@
 }
 .ai > .panel-resizer { left:-4px; right:auto }
 .ai header, .ai-tools, .ai-context, .ai fieldset, .ai-dialog { display:flex; align-items:center; gap:6px }
-.ai header { border-bottom:1px solid var(--border); padding:6px 10px }
-.ai header strong { flex:1; font-size:14px; padding-left:4px }
+.ai header { border-bottom:1px solid var(--border); padding:6px }
+.ai header .icon-btn { flex:none; width:28px; height:28px }
+.ai header strong { flex:1; min-width:0; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.ai header strong:first-child { padding-left:8px }
 .ai h3 { margin:5px 0 8px; font-size:15px }
 .ai p { margin:0 0 14px; color:var(--text-2) }
 .ai-log, .ai-history { overflow:auto; flex:1; padding:14px; overscroll-behavior:contain }
@@ -61,6 +61,9 @@
 .ai-welcome button:hover, .ai-dialog > button:first-child:hover { background:var(--hover); border-color:var(--border-strong) }
 .ai-dialog { align-items:stretch; padding:4px 0 }
 .ai-dialog > button:first-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; min-height:38px }
+.ai-dialog .ai-dialog-meta { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:3px }
+.ai-dialog-meta span { overflow:hidden; text-overflow:ellipsis }
+.ai-dialog-meta time { flex:none; font-variant-numeric:tabular-nums }
 .ai-history .danger {
   flex:0 0 38px; height:auto; border-radius:6px; color:var(--danger);
   border-color:color-mix(in srgb, var(--danger) 28%, white);

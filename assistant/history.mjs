@@ -27,7 +27,7 @@ export function openHistory(file) {
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS messages (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, thread TEXT NOT NULL,
-      uid TEXT NOT NULL, who TEXT NOT NULL, body TEXT NOT NULL, label TEXT,
+      uid TEXT NOT NULL, who TEXT NOT NULL, body TEXT NOT NULL, label TEXT, sentAt INTEGER,
       UNIQUE(scope, thread, uid)
     );
     CREATE INDEX IF NOT EXISTS timeline ON messages(scope, thread, seq);
@@ -36,15 +36,18 @@ export function openHistory(file) {
     );
     CREATE TABLE IF NOT EXISTS deleted (scope TEXT, thread TEXT, PRIMARY KEY(scope, thread));
   `);
+  // Existing messages and undated imports must not acquire the migration date.
+  if (!db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'sentAt'))
+    db.exec('ALTER TABLE messages ADD COLUMN sentAt INTEGER');
   const removed = db.prepare('SELECT 1 FROM deleted WHERE scope=? AND thread=?');
-  const insert = db.prepare('INSERT INTO messages(scope,thread,uid,who,body,label) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING');
+  const insert = db.prepare('INSERT INTO messages(scope,thread,uid,who,body,label,sentAt) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING');
   const recent = db.prepare(`SELECT seq,who,body AS text,label FROM messages
     WHERE scope=? AND thread=? AND seq<? ORDER BY seq DESC LIMIT ?`);
   const preview = db.prepare('SELECT payload FROM previews WHERE seq=?');
   const savePreview = db.prepare('INSERT OR IGNORE INTO previews(seq,payload) SELECT seq,? FROM messages WHERE scope=? AND thread=? AND uid=? AND who=\'system\'');
-  const list = db.prepare(`SELECT m.thread AS id,substr(m.body,1,100) AS title FROM messages m
+  const list = db.prepare(`SELECT m.thread AS id,substr(m.body,1,100) AS title,latest.sentAt AS lastMessageAt FROM messages m
     JOIN (SELECT min(seq) AS first,max(seq) AS last FROM messages WHERE scope=? GROUP BY thread) t
-    ON m.seq=t.first ORDER BY t.last DESC`);
+    ON m.seq=t.first JOIN messages latest ON latest.seq=t.last ORDER BY t.last DESC`);
   function transaction(fn) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -59,11 +62,11 @@ export function openHistory(file) {
   function open(user, { document, workspace, thread }) {
     if (!valid(document, 256) || !valid(workspace, 256) || (thread != null && !valid(thread, 100))) throw Error('Invalid scope');
     const scope = JSON.stringify([user,document,workspace]);
-    function append(who, text, label, uid = randomUUID()) {
+    function append(who, text, label, uid = randomUUID(), sentAt = Date.now()) {
       if (!thread || !['user','assistant','system'].includes(who) || !valid(text, 131072) ||
           (label != null && !valid(label, 4096)) || !valid(uid, 100)) throw Error('Invalid message');
       if (removed.get(scope, thread)) return false;
-      insert.run(scope, thread, uid, who, text, label ?? null);
+      insert.run(scope, thread, uid, who, text, label ?? null, sentAt);
       return true;
     }
     return {
@@ -99,7 +102,7 @@ export function openHistory(file) {
           transaction(() => {
             for (const {who,text,label,id} of input.messages) {
               if (!valid(id, 100)) throw Error('Missing message id');
-              append(who, text, label, id);
+              append(who, text, label, id, null);
             }
           });
         } else if (input.action === 'note') {

@@ -35,6 +35,8 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     UPDATE jobs SET status='queued' WHERE status IN ('running','checking');
   `);
   const get = db.prepare('SELECT * FROM jobs WHERE owner=? AND id=?');
+  const latestJobs = db.prepare(`SELECT thread,documentName,created,updated,status FROM jobs
+    WHERE rowid IN (SELECT max(rowid) FROM jobs WHERE scope=? GROUP BY thread)`);
   const byThread = db.prepare("SELECT * FROM jobs WHERE scope=? AND thread=? AND status IN ('queued','running','checking','pending','applying') ORDER BY created DESC LIMIT 1");
   let running, stopped=false, timer;
   const tick = () => {
@@ -218,9 +220,15 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
       }
       const page=dialog.history(input);
       if (page.dialogs) {
-        const open=db.prepare("SELECT thread,status FROM jobs WHERE scope=? AND status IN ('queued','running','checking','pending','applying')").all(scope);
-        const map=new Map(open.map(j=>[j.thread,j.status]));
-        for (const d of page.dialogs) d.status=map.get(d.id);
+        const map=new Map(latestJobs.all(scope).map(j=>[j.thread,j]));
+        for (const d of page.dialogs) {
+          const job=map.get(d.id);
+          if (!job) continue;
+          if (job.documentName && job.documentName!=='undefined') d.documentName=job.documentName;
+          if (active.includes(job.status) || job.status==='pending' || job.status==='applying') d.status=job.status;
+          // Older chats only have job times. Queuing and cancellation don't add a reply.
+          d.lastMessageAt ??= active.includes(job.status) || job.status==='cancelled' ? job.created : job.updated;
+        }
         if (page.thread && !input.before) {
           const job=byThread.get(scope,page.thread);
           if (job) page.job=publicJob(job);

@@ -38,7 +38,9 @@ Type a change and click **Revise** or press Enter to request another proposal. T
 
 ## Document chats
 
-Click **‹ Chats** at the top of a chat to return to the list. It shows which chats are waiting for a reply or your review. The cross closes the entire panel. Opening the panel always brings up the list. You can type a draft and switch chats during a request.
+Above each chat title you can see the document name at the time of the last request and the local date and time of the last message. If the name was not saved, the current document name appears. Older chats use the last recorded task time when available. Unsent drafts without messages have no date.
+
+The header shows the open chat’s title. Click **‹ Chats** to return to the list. It shows which chats are waiting for a reply or your review. The cross closes the entire panel. Opening the panel always brings up the list. You can type a draft and switch chats during a request.
 
 Once the server accepts a task you can close the browser. The assistant continues checking the model and saves the answer and proposal in this chat. Click **Stop** to interrupt a running task. Unsent drafts stay in the open editor only.
 

@@ -2,6 +2,8 @@ export interface Session {
   key: string;
   thread: string;
   title?: string;
+  lastMessageAt?: number | null;
+  documentName?: string;
   status?: string;
   draft?: boolean;
   pending?: boolean;

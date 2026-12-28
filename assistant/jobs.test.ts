@@ -124,16 +124,21 @@ it('restores a checked job on a fresh machine, isolates accounts and resolves ex
     expect((await post('history',token,read)).status).toBe(401);
     token=await session();
     const page=async()=> (await post('history',token,read)).json();
+    const list=async()=> (await (await post('history',token,{...conversation,action:'list'})).json()).dialogs;
+    const [pending]=await list();
+    expect(pending).toMatchObject({id:'thread',documentName:'demo',lastMessageAt:expect.any(Number),status:'pending'});
     expect((await page()).job).toMatchObject({id,status:'pending',ops:[{op:'sketch'}],preview,digest,answer:'private answer'});
     const claim={action:'claim',id,conversation,claim:randomUUID(),digest};
     expect((await post('jobs',token,{...claim,digest:'wrong'})).status).toBe(409);
     expect((await post('jobs',token,claim)).status).toBe(200);
     expect((await post('jobs',token,claim)).status).toBe(200);
+    expect((await list())[0].lastMessageAt).toBe(pending.lastMessageAt);
     expect((await post('jobs',token,{...claim,claim:randomUUID()})).status).toBe(409);
     const resolve={...claim,action:'resolve',decision:'applied',text:'Applied',preview:{status:'applied'}};
     for(let i=0;i<2;i++) expect((await post('jobs',token,resolve)).status).toBe(200);
     expect((await post('jobs',token,claim)).status).toBe(409);
     const result=await page();
+    expect(result.dialogs[0].lastMessageAt).toBeGreaterThan(pending.lastMessageAt);
     expect(result.job).toBeUndefined();
     expect(result.messages.map(m=>m.text)).toEqual(['private request','private answer','Applied']);
     expect(result.messages[2].preview).toMatchObject(preview);
@@ -150,6 +155,36 @@ it('restores a checked job on a fresh machine, isolates accounts and resolves ex
     await expect(cloud.save(manifest.state)).rejects.toThrow('conflict');
   } finally {
     if(server.listening) await stop();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it('shows the last job document and legacy time only within the same chat and account',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-list-'));
+  const file=join(dir,'old.sqlite');
+  const previous=openHistory(file);
+  const chat={document:'d',workspace:'main',thread:'t'};
+  previous.open('a',chat).append('user','First question');
+  previous.db.exec('ALTER TABLE messages DROP COLUMN sentAt');
+  previous.close();
+  const history=openHistory(file);
+  const tasks=jobs({history});
+  try {
+    const list=()=>tasks.history('a',{...chat,action:'list'}).dialogs[0];
+    expect(list()).toMatchObject({title:'First question',lastMessageAt:null});
+    const insert=history.db.prepare(`INSERT INTO jobs
+      (id,owner,scope,thread,documentName,created,updated,status,mode)
+      VALUES (?,?,?,'t',?,?,?,'answered','ask')`);
+    for (const [owner,name,time] of [['a','Old',10],['a','New',30],['b','Private',50]] as const)
+      insert.run(name,owner,JSON.stringify([owner,'d','main']),name,time,time+1);
+    expect(list()).toMatchObject({documentName:'New',lastMessageAt:31});
+    const thread=history.open('a',chat);
+    thread.append('assistant','Reply',null,'unique',80);
+    thread.append('assistant','Reply',null,'unique',90);
+    expect(list()).toMatchObject({documentName:'New',lastMessageAt:80,title:'First question'});
+  } finally {
+    tasks.close();
+    history.close();
     rmSync(dir,{recursive:true,force:true});
   }
 });
