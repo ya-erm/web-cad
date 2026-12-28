@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { unlink, writeFile } from 'node:fs/promises';
+import { appendFile, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 
@@ -35,7 +35,22 @@ export async function codex({ image, ...input }, signal, status) {
   }
 }
 
+export async function recordActivity(start_ms, status, usage, path = '/data/codex-activity.jsonl') {
+  const counters = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
+  const record = {
+    id: randomUUID().replaceAll('-', ''), start_ms, end_ms: Date.now(), status,
+    usage: usage ? Object.fromEntries(counters.filter(k => Number.isSafeInteger(usage[k]) && usage[k] >= 0)
+      .map(k => [k, usage[k]])) : null,
+  };
+  try {
+    await appendFile(path, JSON.stringify(record) + '\n', { mode: 0o600 });
+  } catch {
+    console.warn('Codex activity record unavailable');
+  }
+}
+
 async function run(input, signal, status, attachments) {
+  const started = Date.now();
   const child = spawn('codex', [
     'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--no-subagents', '--no-read-memories',
     ...['shell_tool', 'unified_exec', 'apps', 'in_app_browser', 'code_mode', 'code_mode_host'].flatMap(f => ['--disable', f]),
@@ -49,7 +64,7 @@ async function run(input, signal, status, attachments) {
   });
   child.stdin.on('error', () => {});
   child.stdin.end(instructions + JSON.stringify(input));
-  let result, usage, size = 0;
+  let result, usage, size = 0, completed = false;
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       if ((size += line.length) > 524288) throw Error('oversize');
@@ -63,8 +78,12 @@ async function run(input, signal, status, attachments) {
     const plan = JSON.parse(operations);
     if (typeof answer !== 'string' || !Array.isArray(plan) || (!answer.trim() && plan[0]?.op !== 'inspect')) throw Error('format');
     const ops = input.mode === 'edit' || plan.every(item => item?.op === 'inspect') ? plan : [];
+    completed = true;
     return { answer, ops, tokens: usage.input_tokens + usage.output_tokens };
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
+    const outcome = signal.aborted ? (signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled')
+      : completed ? 'completed' : 'failed';
+    await recordActivity(started, outcome, usage);
   }
 }
