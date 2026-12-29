@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../ui/icons';
 import { PreviewCard } from './PreviewCard';
@@ -42,8 +42,11 @@ function Task({task:t}:{task:ReviewTask}) {
 type Props={user:string;author:string;target:ReviewTarget;close:()=>void};
 export function Review({user,author,target,close}:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
+  const transcript=useRef<HTMLElement>(null);
+  const anchor=useRef<{post:HTMLElement;top:number} | null>(null);
   const [cursor,move]=useState(target);
   const [page,setPage]=useState<ReviewPage>();
+  const [loading,setLoading]=useState(true);
   const [error,warn]=useState('');
   useEffect(()=>{
     const el=dialog.current!;
@@ -53,31 +56,69 @@ export function Review({user,author,target,close}:Props) {
   useEffect(()=>{
     const controller=new AbortController();
     void review(user,cursor,controller.signal).then(data=>{
-      if (!controller.signal.aborted) setPage(data);
+      if (controller.signal.aborted) return;
+      // Measure at response time so scrolling during a slow request is respected.
+      const post=transcript.current?.querySelector<HTMLElement>('.ai-post');
+      if (cursor.before && post) anchor.current={post,top:post.getBoundingClientRect().top};
+      setPage(current=>{
+        if (current && cursor.before) return {...current,earlier:data.earlier,messages:[...data.messages,...current.messages]};
+        if (current && cursor.after) return {...current,later:data.later,messages:[...current.messages,...data.messages]};
+        return data;
+      });
     }).catch(err=>{
       if (!controller.signal.aborted) warn(err.message==='404'?tr('Чат или задание удалены.','Chat or task deleted.'):failure(err));
-    });
+    }).finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
   },[user,cursor]);
-  const load=(next:ReviewTarget)=>{
-    setPage(undefined);
-    warn('');
-    move(next);
-  };
+  useLayoutEffect(()=>{
+    const el=transcript.current;
+    if (!el) return;
+    const old=anchor.current;
+    if (old) {
+      el.scrollTop+=old.post.getBoundingClientRect().top-old.top;
+      anchor.current=null;
+    } else if (!cursor.after && !cursor.before) {
+      el.scrollTop=target.id ? 0 : el.scrollHeight;
+    }
+  },[page,cursor,target]);
+  useEffect(()=>{
+    const el=transcript.current;
+    if (!el || !page || loading || error || (!page.earlier && !page.later)) return;
+    const observer=new IntersectionObserver(entries=>{
+      const edge=entries.find(entry=>entry.isIntersecting);
+      if (!edge) return;
+      observer.disconnect();
+      setLoading(true);
+      move(edge.target===el.firstElementChild
+        ? {...target,before:page.messages[0].seq}
+        : {...target,after:page.messages.at(-1)!.seq});
+    },{root:el,rootMargin:'120px 0px'});
+    if (page.earlier) observer.observe(el.firstElementChild!);
+    if (page.later) observer.observe(el.lastElementChild!);
+    return ()=>observer.disconnect();
+  },[page,loading,error,target]);
   const title=tr('Чат','Chat')+' · '+author;
   return createPortal(<dialog ref={dialog} className="ai-inspector" aria-label={title}
+    onClick={e=>{
+      if (e.target!==e.currentTarget) return;
+      const rect=e.currentTarget.getBoundingClientRect();
+      if (e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom) close();
+    }}
     onCancel={e=>{if (e.target===e.currentTarget) {e.preventDefault();close();}}}>
     <header>
       <strong>{title}</strong>
-      <button className="btn small" disabled={!page && !error} onClick={()=>load({...cursor})}>
-        {error?tr('Повторить','Retry'):tr('Обновить','Refresh')}
+      <button className="btn small" disabled={loading} onClick={()=>{
+        setLoading(true);
+        warn('');
+        move(error ? {...cursor} : {...target});
+      }}>
+        {error?tr('Повторить','Retry'):loading?tr('Загрузка…','Loading…'):tr('Обновить','Refresh')}
       </button>
       <button className="icon-btn danger" aria-label={tr('Закрыть','Close')} onClick={close}><Icon name="close" size={18}/></button>
     </header>
-    {error ? <p role="alert">{error}</p> : !page ? <p role="status">{tr('Загружаю чат…','Loading chat…')}</p> :
-      <section className="ai-transcript">
-        {page.earlier && <button className="btn small" onClick={()=>load({...target,before:page.messages[0].seq})}>
-          {tr('Предыдущие сообщения','Earlier messages')}</button>}
+    {error && <p role="alert">{error}</p>}
+    {page && <section ref={transcript} className="ai-transcript" aria-busy={loading}>
+        <div className="ai-scroll-edge" aria-hidden="true"/>
         {page.messages.map((m,i)=>{
           const selected=m.task?.id!=null && m.task.id===target.id;
           const correction=m.who==='user' && page.messages[i-1]?.preview?.status==='revised';
@@ -95,8 +136,7 @@ export function Review({user,author,target,close}:Props) {
             {m.preview && <PreviewCard preview={m.preview} caption={m.preview.caption}/>}
           </article>;
         })}
-        {page.later && <button className="btn small" onClick={()=>load({...target,after:page.messages.at(-1)!.seq})}>
-          {tr('Следующие сообщения','Later messages')}</button>}
+        <div className="ai-scroll-edge" aria-hidden="true"/>
       </section>}
   </dialog>,document.body);
 }

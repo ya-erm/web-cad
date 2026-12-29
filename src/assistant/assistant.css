@@ -239,8 +239,8 @@
 .ai-inspector > header strong { flex:1; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .ai-inspector > p, .ai-transcript { padding:16px 20px }
 .ai-transcript { overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain; container-type:inline-size }
-.ai-transcript > button { display:block; margin:auto }
-.ai-post + .ai-post, .ai-transcript > button + article, .ai-post + button { margin-top:18px }
+.ai-scroll-edge { height:1px }
+.ai-post + .ai-post { margin-top:18px }
 .ai-byline { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin-bottom:6px }
 .ai-byline span, .ai-byline time, .ai-trace, .ai-post small { color:var(--text-2); font-size:12px }
 .ai-byline time { margin-left:auto; font-variant-numeric:tabular-nums }
