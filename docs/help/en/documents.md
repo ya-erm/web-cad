@@ -110,7 +110,7 @@ Reorder tabs by dragging in the bottom strip or in **All tabs**. With a mouse, d
 
 You can save the whole document (all tabs, feature history, settings, [versions](versions#file), its card's picture) to a file and open it in another browser or on another computer:
 
-1. In the open document, click **Export** at the top right, choose the **WebCAD project** tab, select `.webcad` or `.webcad.json`, and click **Export**.
+1. In the open document, click **Export** at the top right, choose the **WebCAD** tab, select `.webcad` or `.webcad.json`, and click **Export**.
 2. On the **Documents** page, click **Import project** and select that file.
 
 > **Tip.** Project files are an easy way to make a backup: local documents are stored in this browser, see [Offline use and storage](offline). To have the files kept up to date by themselves, work in a [folder on your computer](#folder).

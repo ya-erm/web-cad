@@ -849,6 +849,7 @@ const RU: Record<string, string> = {
   Standard: 'Стандарт',
   Custom: 'Свой',
   Size: 'Размер',
+  px: 'пикс.',
   Fit: 'Посадка',
   Clearance: 'Под крепёж',
   Tapped: 'Резьбовое',

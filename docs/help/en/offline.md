@@ -36,7 +36,7 @@ On iPhone and iPad, the interface respects the safe areas for the system status 
 
 ## Backups and transfer {#backup}
 
-- **Export** on the **WebCAD project** tab saves the whole document to a `.webcad.json` file.
+- **Export** on the **WebCAD** tab saves the whole document to a `.webcad.json` file.
 - **Import project** on the documents page opens such a file in any browser.
 - In Chrome and Edge, documents can live in a [folder on your computer](documents#folder): their `.webcad.json` files are updated on every save.
 - To use the geometry in other programs, save it as STEP — see [Import and export](import-export).

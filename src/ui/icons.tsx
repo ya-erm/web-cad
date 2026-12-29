@@ -1038,6 +1038,13 @@ const ICONS = {
       <path d="M3 10 H21" {...THIN} />
     </>
   ),
+  image: (
+    <>
+      <rect x="2.5" y="4" width="19" height="16" rx="2" />
+      <circle cx="8" cy="9" r="1.5" />
+      <path d="M3 17l5-4 3.5 3 5-6 5 6" />
+    </>
+  ),
   document: (
     <>
       <path d={DOC_OUTLINE} fill={WHITE} />

@@ -9,6 +9,8 @@ width: 460
 
 ## Save the model view as PNG {#export-png}
 
+**Size** shows the output width and height in pixels. The values depend on the graphics area and the display’s pixel density, and update when you resize the window.
+
 In a Part Studio or assembly, set the camera and [object visibility](view-controls). Click **Export → PNG** at the top right. Choose **As shown**, **White** or **Transparent** for the background and click **Export**.
 
 The image covers the entire graphics area, including visible pinned dimensions and their visible contours. Selecting parts does not crop the image. Editor panels, the view cube and selection highlights are omitted.
@@ -22,7 +24,7 @@ The image covers the entire graphics area, including visible pinned dimensions a
 
 To export one part directly from the Part Studio graphics area, right-click its face, edge, or vertex and choose **Export part**.
 
-The **WebCAD project** tab saves the whole document as `.webcad` or `.webcad.json`. See [Project files](documents#project-files).
+The **WebCAD** tab saves the whole document as `.webcad` or `.webcad.json`. See [Project files](documents#project-files).
 
 | Format | What is saved |
 |---|---|

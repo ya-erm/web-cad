@@ -2248,11 +2248,12 @@ body.panel-resizing-y * {
   background: var(--accent);
   color: #fff;
 }
-/* Export: parts or the WebCAD project, as two big tabs at the top of the dialog */
+/* Export destination tabs */
 .segmented.export-what {
   margin-bottom: 4px;
 }
 .segmented.export-what button {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: center;

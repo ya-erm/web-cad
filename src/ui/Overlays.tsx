@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { LengthUnit } from '../core/types';
 import { useEditor } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
@@ -287,6 +287,24 @@ function exportPrefs(): { kind: ExportKind; res: string; unit: 'mm' | 'in' } {
   };
 }
 
+function PngSize() {
+  const [size, setSize] = useState('');
+  useLayoutEffect(() => {
+    // Export copies the backing buffer, which can be larger than the CSS viewport.
+    const canvas = getEngine()?.renderer.domElement;
+    if (!canvas) return;
+    const update = () => setSize(`${canvas.width} × ${canvas.height}`);
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(canvas, { attributeFilter: ['width', 'height'] });
+    return () => observer.disconnect();
+  }, []);
+  return <div className="fd-row">
+    <label htmlFor="png-size">{t('Size')}</label>
+    <output id="png-size">{size ? size + ' ' + t('px') : '—'}</output>
+  </div>;
+}
+
 export function ExportDialog() {
   const open = useEditor((s) => s.exportOpen);
   const build = useEditor((s) => s.build);
@@ -389,12 +407,15 @@ export function ExportDialog() {
             <button className={project || png ? '' : 'on'} onClick={() => { setProjectFor(null); setPngFor(null); }}>
               <Icon name={asm ? 'assembly' : 'partItem'} size={16} /> {asm ? t('Assembly') : t('Parts')}
             </button>
-            <button className={png ? 'on' : ''} onClick={() => { setProjectFor(null); setPngFor(open); }}>PNG</button>
+            <button className={png ? 'on' : ''} onClick={() => { setProjectFor(null); setPngFor(open); }}>
+              <Icon name="image" size={16} /> PNG
+            </button>
             <button className={project ? 'on' : ''} onClick={() => setProjectFor(open)}>
-              <Icon name="document" size={16} /> {t('WebCAD project')}
+              <Icon name="document" size={16} /> WebCAD
             </button>
           </div>}
           {png ? <>
+            <PngSize />
             <div className="fd-row">
               <label>{t('Background')}</label>
               <div className="fd-control">
