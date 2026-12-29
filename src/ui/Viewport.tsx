@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Engine } from '../viewport/engine';
+import { PinnedDimensions } from './PinnedDimensions';
 import { getEngine, setEngine } from '../viewport/engineRef';
 import { useEditor, type SectionState } from '../store/editorStore';
 import { useDoc } from '../store/docStore';
@@ -131,6 +132,10 @@ export function Viewport() {
   const touchNavigation = useEditor((s) => s.touchNavigation);
   const sketchActive = useEditor((s) => !!s.sketch);
   const perspective = useEditor((s) => s.perspective);
+  const showConnectors = useEditor((s) => s.showConnectors);
+  const showOrigin = useEditor((s) => s.showOrigin);
+  const showDimensions = useEditor((s) => s.showDimensions);
+  const edgeOpacity = useEditor((s) => s.edgeOpacity);
   const section = useEditor((s) => s.section);
   const [menu, setMenu] = useState(false);
   useEffect(() => {
@@ -147,6 +152,7 @@ export function Viewport() {
   return (
     <>
       <div className="viewport" ref={ref} />
+      <PinnedDimensions />
       <ContextTools />
       <div className="view-menu">
         <button className="icon-btn" title={`${t('Zoom to fit')} (F)`} onClick={() => view({ kind: 'fit' })}>
@@ -168,6 +174,24 @@ export function Viewport() {
           </button>
           {menu && (
             <div className="dropdown" onMouseLeave={() => setMenu(false)}>
+              <label className="dropdown-item">
+                <input type="checkbox" checked={showConnectors} onChange={() => useEditor.setState({ showConnectors: !showConnectors })} />
+                {t('Show mate connectors')}
+              </label>
+              <label className="dropdown-item">
+                <input type="checkbox" checked={showOrigin} onChange={() => useEditor.setState({ showOrigin: !showOrigin })} />
+                {t('Show origin')}
+              </label>
+              <label className="dropdown-item">
+                <input type="checkbox" checked={showDimensions} onChange={() => useEditor.setState({ showDimensions: !showDimensions })} />
+                {t('Show pinned dimensions')}
+              </label>
+              <label className="edge-opacity">
+                {t('Edge contrast')} <output>{Math.round(edgeOpacity * 100)}%</output>
+                <input type="range" min={0} max={100} value={Math.round(edgeOpacity * 100)}
+                  onChange={(e) => useEditor.setState({ edgeOpacity: e.target.valueAsNumber / 100 })} />
+              </label>
+              <div className="dropdown-sep" />
               {(
                 [
                   ['front', 'Front', 'Shift+1'],

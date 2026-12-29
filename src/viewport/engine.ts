@@ -482,8 +482,13 @@ export class Engine {
       useContextEdit.subscribe(() => this.syncBuild()),
       useEditor.subscribe((s, p) => {
         this.pickContext.visible = s.sketch?.tool === 'use';
-        if (s.build !== p.build || s.loadingPreview !== p.loadingPreview || s.showPlanes !== p.showPlanes || s.showSketches !== p.showSketches) this.syncBuild();
+        if (s.build !== p.build || s.loadingPreview !== p.loadingPreview || s.showPlanes !== p.showPlanes ||
+          s.showSketches !== p.showSketches || s.showConnectors !== p.showConnectors || s.showOrigin !== p.showOrigin) this.syncBuild();
         else if (s.editing?.featureId !== p.editing?.featureId) this.syncBuild();
+        if (s.edgeOpacity !== p.edgeOpacity) {
+          for (const { edges } of this.parts.values()) this.styleEdges(edges);
+          this.requestRender();
+        }
         if (
           s.selection !== p.selection ||
           s.hover !== p.hover ||
@@ -651,6 +656,8 @@ export class Engine {
     this.render();
   };
 
+  readonly renderListeners = new Set<() => void>();
+
   private render() {
     const camera = this.cam.camera;
     this.headlight.position.copy(camera.position);
@@ -668,6 +675,7 @@ export class Engine {
     this.renderer.render(this.scene, camera);
     this.labels.render(this.scene, camera);
     this.viewCube.sync(this.cam.quat);
+    for (const listener of this.renderListeners) listener();
   }
 
   /** Plane names are written on the planes: seen from the back of a plane, its name is mirrored to read right. */
@@ -820,7 +828,7 @@ export class Engine {
         // also a plane for sketches / view normal (its XY plane)
         this.planeFrames.set(m.featureId, { frame: m.frame, size: 0 });
         this.mateFrames.set(m.featureId, m.frame);
-        if (hidden.has(m.featureId) || m.featureId === editingId) continue;
+        if (!ed.showConnectors || hidden.has(m.featureId) || m.featureId === editingId) continue;
         this.addMate(m.featureId, m.frame);
       }
       this.curveSegs.clear();
@@ -853,7 +861,7 @@ export class Engine {
         this.partGeos.delete(id);
       }
     // the origin triad (an eye in the feature list hides it, and then it is not picked either)
-    const showOrigin = !hidden.has('origin');
+    const showOrigin = ed.showOrigin && !hidden.has('origin');
     for (const o of [this.scene.getObjectByName('origin'), this.pickScene.getObjectByName('origin-pick')]) if (o) o.visible = showOrigin;
     // default planes
     const size = this.defaultPlaneSize();
@@ -980,6 +988,8 @@ export class Engine {
       new THREE.LineBasicMaterial({ color: COLORS.partEdge, transparent: faded, opacity: faded ? 0.35 : 1 }),
     );
     const group = new THREE.Group();
+    edges.userData.baseOpacity = faded ? 0.35 : 1;
+    this.styleEdges(edges);
     group.add(mesh, edges);
     (context ? this.contextParts : this.partsGroup).add(group);
     // vertices (pick only)
@@ -990,6 +1000,16 @@ export class Engine {
     // the geometry kept (see partGeos): the objects go, their buffers stay
     if (this.partGeos.get(p.id)?.geo === geo) for (const o of [mesh, edges, ...picks]) o.userData.sharedGeometry = true;
     this.parts.set(p.id, { data: p, group, mesh, material, edges, faceBase, edgeBase, vertexBase, pickMats });
+  }
+
+  private styleEdges(edges: THREE.LineSegments) {
+    const mat = edges.material as THREE.Material;
+    mat.opacity = edges.userData.baseOpacity * useEditor.getState().edgeOpacity;
+    edges.visible = mat.opacity > 0;
+    if (mat.transparent !== (mat.opacity < 1)) {
+      mat.transparent = mat.opacity < 1;
+      mat.needsUpdate = true;
+    }
   }
 
   /**
@@ -1914,7 +1934,7 @@ export class Engine {
       case 'plane': {
         const mate = this.mateFrames.get(r.planeId);
         if (mate) {
-          g.add(mateTriad(mate, color));
+          if (useEditor.getState().showConnectors) g.add(mateTriad(mate, color));
           return;
         }
         const f = this.planeFrame(r.planeId);

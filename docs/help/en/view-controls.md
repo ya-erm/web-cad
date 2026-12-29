@@ -63,6 +63,10 @@ Buttons below the view cube:
 
 The **Views** menu:
 
+For a clean screenshot, open the menu below the cube and clear **Show mate connectors** and **Show origin**. Lower **Edge contrast** to soften the lines between faces. At 0% edges disappear but remain selectable. Restore 100% and enable the checkboxes to return to the default view. Objects hidden in the tree stay hidden.
+
+Use **Show pinned dimensions** to hide or restore all [dimensions on the model](measure). These view settings last until the page reloads.
+
 | Item | Keys |
 |---|---|
 | **Front**, **Back**, **Left**, **Right**, **Top**, **Bottom** | `Shift+1` … `Shift+6` |

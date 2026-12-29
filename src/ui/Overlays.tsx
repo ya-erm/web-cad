@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LengthUnit } from '../core/types';
 import { useEditor } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
+import { dimensionPoints, pinDimension } from './PinnedDimensions';
 import { activeAssembly, activeStudio, activeTab, useDoc } from '../store/docStore';
 import type { MeasureResult } from '../kernel/protocol';
 import { formatNumber, LENGTH_FACTOR } from '../core/expr';
@@ -140,7 +141,7 @@ export type Measured = Omit<MeasureResult, 'type' | 'reqId'>;
  * until another is picked, again for each new `selection`) and the centre of mass (marked on the model while under
  * the cursor). `mass` formats a mass row (as the parts' materials have it); `top` and `bottom` — rows of their own.
  */
-export function MeasureRows({ res, units, selection, mass, top, bottom }: { res: Measured; units: LengthUnit; selection: unknown; mass?: (v: number) => string; top?: ReactNode; bottom?: ReactNode }) {
+export function MeasureRows({ res, units, selection, mass, top, bottom, onPin }: { res: Measured; units: LengthUnit; selection: unknown; mass?: (v: number) => string; top?: ReactNode; bottom?: ReactNode; onPin?: (label: string) => void }) {
   // the distance drawn on the model (minimum by default; a click on a row picks another)
   const [shown, setShown] = useState('min');
   useEffect(() => setShown('min'), [selection]);
@@ -183,7 +184,10 @@ export function MeasureRows({ res, units, selection, mass, top, bottom }: { res:
           onClick={it.line ? () => setShown(it.line!) : undefined}
         >
           <span>{t(it.label)}</span>
-          <span>{fmt(it.value, it.kind)}</span>
+          <span>{fmt(it.value, it.kind)}
+            {onPin && dimensionPoints(res, it) && <button className="pin-dimension" title={t('Pin dimension')}
+              onClick={e => { e.stopPropagation(); onPin(it.label); }}>+</button>}
+          </span>
         </div>
       ))}
       {bottom}
@@ -198,6 +202,7 @@ export function MeasureRows({ res, units, selection, mass, top, bottom }: { res:
 }
 
 export function MeasurePanel() {
+  const readOnly = useDoc(s => s.readOnly);
   const selection = useEditor((s) => s.selection);
   const editing = useEditor((s) => s.editing);
   const build = useEditor((s) => s.build);
@@ -232,6 +237,7 @@ export function MeasurePanel() {
       units={doc.units.length}
       selection={selection}
       mass={mass}
+      onPin={readOnly ? undefined : label => pinDimension(selection, label)}
       top={
         onePart && (
           <div className="mrow mline" title={t('Change the material')} onClick={() => useEditor.setState({ materialOpen: { partIds: [onePart] } })}>

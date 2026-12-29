@@ -56,6 +56,11 @@ describe('kernel', () => {
     expect(res.statuses.e1).toEqual({ ok: true });
     expect(res.parts.length).toBe(1);
     const m = b.measure([{ kind: 'part', partId: res.parts[0].id }]);
+    const part = res.parts[0];
+    const index = part.edges.findIndex(e => e.radius === 5);
+    const rim = b.measure([{ kind: 'edge', partId: part.id, index, sig: edgeSig(part.edges[index]) }]);
+    expect(rim.edgeAnchor).toEqual(part.edges[index].center);
+    expect(rim.items.find(i => i.label === 'Diameter')?.value).toBeCloseTo(10);
     const vol = m.items.find((i) => i.label === 'Volume')!.value;
     expect(vol).toBeCloseTo(40 * 20 * 10 - Math.PI * 25 * 10, 1);
     // face → edge adjacency (sketch "Use" of a face): the top face is bounded by 4 lines and the hole circle

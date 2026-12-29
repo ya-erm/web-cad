@@ -333,6 +333,8 @@ export interface MeasureResult {
   /** `line` — the row is a distance whose segment is in `lines` under that key (shown when the row is picked). */
   items: { label: string; value: number; kind: 'length' | 'area' | 'volume' | 'angle' | 'number' | 'mass'; line?: string }[];
   points?: [Vec3, Vec3];
+  /** Leader anchor for single-edge dimensions, including circles. */
+  edgeAnchor?: Vec3;
   /** The segments of the distances: minimum, maximum, centre to centre. */
   lines?: { key: string; points: [Vec3, Vec3] }[];
   /** Several parts: each one's volume, mm³ (their total mass by their materials). */

@@ -950,7 +950,15 @@ export interface FeatureFolder {
   collapsed?: boolean;
 }
 
+export interface PinnedDimension {
+  id: string;
+  refs: SelRef[];
+  label: string;
+  offset: [number, number];
+}
+
 export interface PartStudioTab {
+  pinnedDimensions?: PinnedDimension[];
   id: string;
   type: 'partStudio';
   name: string;
@@ -1098,6 +1106,7 @@ export interface MateLimits {
 }
 
 export interface AssemblyTab {
+  pinnedDimensions?: PinnedDimension[];
   id: string;
   type: 'assembly';
   name: string;

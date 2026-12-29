@@ -206,6 +206,10 @@ export interface EditorState {
   sketchPattern: SketchPatternState | null;
   sketchTransform: SketchTransformState | null;
   showPlanes: boolean;
+  showConnectors: boolean;
+  showOrigin: boolean;
+  showDimensions: boolean;
+  edgeOpacity: number;
   showSketches: boolean;
   viewCmd: { id: number; cmd: ViewCommand } | null;
   measure: MeasureResult | null;
@@ -414,6 +418,10 @@ export const useEditor = create<EditorState>()((set, get) => ({
   sketchPattern: null,
   sketchTransform: null,
   showPlanes: true,
+  showConnectors: true,
+  showOrigin: true,
+  showDimensions: true,
+  edgeOpacity: 1,
   showSketches: true,
   viewCmd: null,
   measure: null,
