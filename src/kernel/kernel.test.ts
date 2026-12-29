@@ -60,6 +60,8 @@ describe('kernel', () => {
     const index = part.edges.findIndex(e => e.radius === 5);
     const rim = b.measure([{ kind: 'edge', partId: part.id, index, sig: edgeSig(part.edges[index]) }]);
     expect(rim.edgeAnchor).toEqual(part.edges[index].center);
+    const saved = b.measure([{ kind: 'edge', partId: part.id, index: -1, sig: edgeSig(part.edges[index]) }]);
+    expect(saved.resolvedRefs).toMatchObject([{ kind: 'edge', partId: part.id, index }]);
     expect(rim.items.find(i => i.label === 'Diameter')?.value).toBeCloseTo(10);
     const vol = m.items.find((i) => i.label === 'Volume')!.value;
     expect(vol).toBeCloseTo(40 * 20 * 10 - Math.PI * 25 * 10, 1);

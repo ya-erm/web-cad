@@ -58,6 +58,10 @@ export function resolveEdge(st: BuildState, ref: SelRef) {
 }
 
 export function resolveVertex(st: BuildState, ref: SelRef): Vec3 {
+  return resolveVertexInfo(st, ref).point;
+}
+
+export function resolveVertexInfo(st: BuildState, ref: SelRef) {
   if (ref.kind !== 'vertex') fail('Expected a vertex');
   const part = getPart(st, ref.partId);
   const topo = topologyOf(part.shape);
@@ -73,7 +77,7 @@ export function resolveVertex(st: BuildState, ref: SelRef): Vec3 {
     }
   });
   if (best < 0 || bd > 4) fail('Referenced vertex could not be found');
-  return topo.vertices[best];
+  return { point: topo.vertices[best], index: best };
 }
 
 /** Parts referenced directly or through one of their faces/edges/vertices; an open composite — its bodies. */

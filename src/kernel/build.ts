@@ -35,7 +35,7 @@ import type {
 import { VIEW_AXES, type ViewAxes } from '../core/drawingViews';
 import { halfSpace } from './faceOps';
 import { trackFaceOrigins } from './faceOrigins';
-import { resolveAxis, resolveCurveEdges, resolveEdge, resolveFace, resolveParts, resolvePlaneRef, resolvePoint, resolveVertex } from './refs';
+import { resolveAxis, resolveCurveEdges, resolveEdge, resolveFace, resolveParts, resolvePlaneRef, resolvePoint, resolveVertex, resolveVertexInfo } from './refs';
 import { edgeSig, faceSig, vertexSig } from './sigs';
 import { angleBetween, centerDistance, maxDistance, type Center, type Direction } from './measure';
 import { cloneState, emptyState, openComposite, partShape, type BuildState, type ThreadState } from './state';
@@ -377,6 +377,7 @@ export class StudioBuilder {
     const st = this.current;
     const items: MeasureResult['items'] = [];
     let edgeAnchor: Vec3 | undefined;
+    const resolvedRefs = refs.slice();
     const shapes: R.AnyShape[] = [];
     // per selection: its centre or axis, and its direction (a line's, a plane's normal) — for two of them
     const centers: (Center | null)[] = [];
@@ -448,14 +449,16 @@ export class StudioBuilder {
           surf.delete();
         }
       } else if (r.kind === 'face') {
-        const { face, info } = resolveFace(st, r);
+        const { face, info, index } = resolveFace(st, r);
+        resolvedRefs[perRef.length] = { ...r, index };
         shapes.push(face);
         if (refs.length === 1) {
           items.push({ label: 'Area', value: info.area, kind: 'area' });
           if (info.radius) items.push({ label: 'Radius', value: info.radius, kind: 'length' });
         }
       } else if (r.kind === 'edge') {
-        const { edge, info } = resolveEdge(st, r);
+        const { edge, info, index } = resolveEdge(st, r);
+        resolvedRefs[perRef.length] = { ...r, index };
         shapes.push(edge);
         if (refs.length === 1) {
           edgeAnchor = info.center;
@@ -466,7 +469,9 @@ export class StudioBuilder {
           }
         }
       } else if (r.kind === 'vertex' || r.kind === 'origin') {
-        const p = resolvePoint(st, r);
+        const vertex = r.kind === 'vertex' ? resolveVertexInfo(st, r) : null;
+        if (r.kind === 'vertex' && vertex) resolvedRefs[perRef.length] = { ...r, index: vertex.index };
+        const p = vertex?.point ?? resolvePoint(st, r);
         shapes.push(R.makeVertex(p));
         if (refs.length === 1) {
           items.push({ label: 'X', value: p[0], kind: 'length' });
@@ -538,7 +543,7 @@ export class StudioBuilder {
       }
       items.push({ label: 'Total volume', value: vol, kind: 'volume' });
     }
-    return { items, points, lines, volumes, centerOfMass, edgeAnchor };
+    return { items, points, lines, volumes, centerOfMass, edgeAnchor, resolvedRefs };
   }
 
   /**
