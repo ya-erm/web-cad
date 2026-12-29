@@ -9,6 +9,8 @@ width: 460
 
 ## Save the model view as PNG {#export-png}
 
+The preview below the background options shows the complete PNG scaled to fit. The checkerboard indicates transparency and is omitted from the file.
+
 **Size** shows the output width and height in pixels. The values depend on the graphics area and the display’s pixel density, and update when you resize the window.
 
 In a Part Studio or assembly, set the camera and [object visibility](view-controls). Click **Export → PNG** at the top right. Choose **As shown**, **White** or **Transparent** for the background and click **Export**.

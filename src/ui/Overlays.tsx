@@ -287,22 +287,54 @@ function exportPrefs(): { kind: ExportKind; res: string; unit: 'mm' | 'in' } {
   };
 }
 
-function PngSize() {
-  const [size, setSize] = useState('');
+type PngBackground = 'view' | 'white' | 'transparent';
+
+function usePngPreview(active: boolean, background: PngBackground) {
+  const build = useEditor(s => active && !s.building ? s.build : null);
+  const [attempt, retry] = useState(0);
+  const [preview, setPreview] = useState<{ size: string; blob?: Blob; url?: string; failed?: boolean }>({ size: '' });
   useLayoutEffect(() => {
-    // Export copies the backing buffer, which can be larger than the CSS viewport.
-    const canvas = getEngine()?.renderer.domElement;
-    if (!canvas) return;
-    const update = () => setSize(`${canvas.width} × ${canvas.height}`);
+    if (!active || !build) {
+      setPreview({ size: '' });
+      return;
+    }
+    const engine = getEngine();
+    if (!engine) {
+      setPreview({ size: '', failed: true });
+      return;
+    }
+    const canvas = engine.renderer.domElement;
+    let generation = 0;
+    let timer: number;
+    let url: string | undefined;
+    const update = () => {
+      const current = ++generation;
+      const size = `${canvas.width} × ${canvas.height} ${t('px')}`;
+      setPreview({ size });
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        try {
+          const blob = await engine.exportPng(background);
+          if (current !== generation) return;
+          if (url) URL.revokeObjectURL(url);
+          url = URL.createObjectURL(blob);
+          setPreview({ size, blob, url });
+        } catch {
+          if (current === generation) setPreview({ size, failed: true });
+        }
+      }, 100);
+    };
     update();
     const observer = new MutationObserver(update);
     observer.observe(canvas, { attributeFilter: ['width', 'height'] });
-    return () => observer.disconnect();
-  }, []);
-  return <div className="fd-row">
-    <label htmlFor="png-size">{t('Size')}</label>
-    <output id="png-size">{size ? size + ' ' + t('px') : '—'}</output>
-  </div>;
+    return () => {
+      generation++;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [active, build, background, attempt]);
+  return { ...preview, retry: () => retry(n => n + 1) };
 }
 
 export function ExportDialog() {
@@ -320,7 +352,9 @@ export function ExportDialog() {
   // the "WebCAD project" tab, chosen for this opening of the dialog only: it opens on the geometry
   const [projectFor, setProjectFor] = useState<object | null>(null);
   const [pngFor, setPngFor] = useState<object | null>(null);
-  const [background, setBackground] = useState<'view' | 'white' | 'transparent'>('view');
+  const [background, setBackground] = useState<PngBackground>('view');
+  const png = !!open && pngFor === open && projectFor !== open && !!(studio || asm);
+  const preview = usePngPreview(png, background);
   const [projectFormat, setProjectFormat] = useState<typeof ARCHIVE_EXT | typeof JSON_EXT>(ARCHIVE_EXT);
   if (!open || !doc) return null;
   const close = () => useEditor.setState({ exportOpen: null });
@@ -336,23 +370,13 @@ export function ExportDialog() {
     : asm ? instances : (build?.parts ?? []).filter((p) => (partIds.length ? partIds.includes(p.id) : !p.hidden));
   // the whole document for WebCAD (tabs, feature history), not geometry for other programs
   const project = !instanceId && (projectFor === open || (!studio && !asm));
-  const png = !instanceId && !project && pngFor === open;
-  const canExport = png ? !!build && !building : project || (parts.length > 0 && (!instanceId || (!!build && !building)));
+  const canExport = png ? !!preview.blob && !building : project || (parts.length > 0 && (!instanceId || (!!build && !building)));
   const run = async () => {
     if (!canExport) return;
     if (png) {
-      setBusy(true);
-      try {
-        const engine = getEngine();
-        if (!engine) throw new Error(t('Could not create PNG'));
-        const blob = await engine.exportPng(background);
-        download(blob, safeName(doc.name + ' — ' + activeTab(doc)?.name) + '.png', 'image/png');
-        close();
-      } catch (e) {
-        useEditor.getState().showToast(String((e as Error).message ?? e), 'error');
-      } finally {
-        setBusy(false);
-      }
+      if (!preview.blob) return;
+      download(preview.blob, safeName(doc.name + ' — ' + activeTab(doc)?.name) + '.png', 'image/png');
+      close();
       return;
     }
     if (project) {
@@ -415,7 +439,10 @@ export function ExportDialog() {
             </button>
           </div>}
           {png ? <>
-            <PngSize />
+            <div className="fd-row">
+              <label htmlFor="png-size">{t('Size')}</label>
+              <output id="png-size">{preview.size || '—'}</output>
+            </div>
             <div className="fd-row">
               <label>{t('Background')}</label>
               <div className="fd-control">
@@ -427,7 +454,11 @@ export function ExportDialog() {
                 </div>
               </div>
             </div>
-            <div className="fd-hint">{t('The entire current view with visible pinned dimensions, without editor controls.')}</div>
+            <div className="png-preview">
+              {preview.url ? <img src={preview.url} alt={t('PNG preview')} className={background} /> :
+                preview.failed ? <>{t('Could not create PNG')} <button className="btn" onClick={preview.retry}>{t('Try again')}</button></> :
+                <span className="spinner" role="status" aria-label={t('Loading…')} />}
+            </div>
           </> : project ? (
             <>
               <div className="fd-row">

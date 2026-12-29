@@ -1296,7 +1296,7 @@ const RU: Record<string, string> = {
   White: 'Белый',
   Transparent: 'Прозрачный',
   'Could not create PNG': 'Не удалось создать PNG',
-  'The entire current view with visible pinned dimensions, without editor controls.': 'Весь текущий вид с видимыми закреплёнными размерами, без элементов управления редактора.',
+  'PNG preview': 'Предпросмотр PNG',
   'Edge contrast': 'Контраст рёбер',
   'Pin dimension': 'Закрепить размер',
   'Remove dimension': 'Удалить размер',
