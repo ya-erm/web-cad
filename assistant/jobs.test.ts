@@ -17,17 +17,17 @@ it('restores isolated CLI threads by account, chat origin and target, and forget
   let cloud=checkpoint(store,file);
   let last:string|undefined;
   const start=()=>jobs({history,save:()=>cloud.save({grants:{}}),role:()=>'edit',charge:()=>({tokens:0}),
-    legacyBusy:()=>false,generate:async(_,signal,status,doc,session)=>{
+    legacyBusy:()=>false,generate:async(input,_signal,_status,_doc,session)=>{
       last=session.previous?.threadId;
-      session.save({threadId:last ?? current,path:'private-path',rollout:Buffer.from('private bytes'),total:{input_tokens:9}});
+      if (!input.image) session.save({threadId:last ?? current,path:'private-path',rollout:Buffer.from('private bytes'),total:{input_tokens:9}});
       return {answer:'OK',ops:[],tokens:11};
     }});
   let tasks=start(), current='';
   const chat={thread:'chat',document:'first',workspace:'main'};
-  const run=async(user='a',conversation=chat,target=chat)=>{
+  const run=async(user='a',conversation=chat,target=chat,image?:string)=>{
     current=randomUUID();
     const receipt=await tasks.handle(user,{action:'submit',id:current,conversation,target,doc:{tabs:[{}]},digest:'f'.repeat(64),
-      mode:'ask',message:'test',context:{}});
+      mode:'ask',message:'test',context:{},image});
     await vi.waitFor(()=>expect(tasks.metrics().recent.find(t=>t.id===receipt.id)?.status).toBe('answered'));
     expect(JSON.stringify(tasks.metrics())).not.toContain('private-path');
     return current;
@@ -43,6 +43,8 @@ it('restores isolated CLI threads by account, chat origin and target, and forget
     tasks=start();
     await run();
     expect(last).toBe(first);
+    await run('a',chat,chat,'temporary');expect(last).toBe(first);
+    await run();expect(last).toBe(first);
     await run('b');expect(last).toBeUndefined();
     await run('a',{...chat,thread:'new'});expect(last).toBeUndefined();
     await run('a',{...chat,document:'other'});expect(last).toBeUndefined();
@@ -173,6 +175,20 @@ it('restores a checked job on a fresh machine, isolates accounts and resolves ex
     const [pending]=await list();
     expect(pending).toMatchObject({id:'thread',documentName:'demo',lastMessageAt:expect.any(Number),status:'pending'});
     expect((await page()).job).toMatchObject({id,status:'pending',ops:[{op:'sketch'}],preview,digest,answer:'private answer'});
+    const review={action:'review',owner,id};
+    expect((await post('admin',token,review)).status).toBe(401);
+    expect((await post('admin',ticket('admin',other),review)).status).toBe(403);
+    expect((await post('admin',ticket('admin'),{...review,owner:other})).status).toBe(404);
+    const onceOnly=ticket('admin');
+    const details=await (await post('admin',onceOnly,review)).json();
+    expect((await post('admin',onceOnly,review)).status).toBe(401);
+    expect(details.messages).toMatchObject([
+      {text:'private request',task:{id,status:'pending',trace:[{call:1,outcome:'inspect',tokens:17},{call:2,outcome:'proposal',tokens:17}]}},
+      {text:'private answer',preview},
+    ]);
+    expect(JSON.stringify(details)).not.toContain(digest);
+    expect(JSON.stringify(details)).not.toContain('measured');
+    expect(JSON.stringify(details)).not.toContain('"ops"');
     const claim={action:'claim',id,conversation,claim:randomUUID(),digest};
     expect((await post('jobs',token,{...claim,digest:'wrong'})).status).toBe(409);
     expect((await post('jobs',token,claim)).status).toBe(200);
@@ -193,6 +209,10 @@ it('restores a checked job on a fresh machine, isolates accounts and resolves ex
     const stats=await (await post('admin',admin)).json();
     expect((await post('admin',admin)).status).toBe(401);
     expect(JSON.stringify(stats)).not.toContain('private');
+    const chat={action:'review',owner,anchor:stats.metrics.chats[0].anchor};
+    const archived=await (await post('admin',ticket('admin'),chat)).json();
+    expect(archived.messages[1].preview).toBeUndefined();
+    expect(archived.messages[2].preview).toMatchObject({...preview,status:'applied'});
     expect(stats.metrics.recent[0]).toMatchObject({id,status:'applied',tokens:34,iterations:2,calls:2});
     expect(stats.metrics.totals[0]).toMatchObject({owner,activeDays:1,failures:0,pending:0,iterations:2});
     expect(stats.metrics.messages[0]).toMatchObject({owner,chats:1,documents:1,sent:1,replies:1,applied:1});
@@ -202,6 +222,31 @@ it('restores a checked job on a fresh machine, isolates accounts and resolves ex
     if(server.listening) await stop();
     rmSync(dir,{recursive:true,force:true});
   }
+});
+
+it('pages reviews in both directions, isolating old chats by account, scope and deletion',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'webcad-pages-'));
+  const history=openHistory(join(dir,'review.sqlite'));
+  const tasks=jobs({history});
+  const chat={document:'model',workspace:'main',thread:'same'};
+  try {
+    const dialog=history.open('other',chat);
+    for (let i=1;i<=44;i++) dialog.append('user','request '+i);
+    history.open('other',{...chat,workspace:'branch'}).append('user','another workspace');
+    history.open('me',chat).append('user','another account');
+    const {anchor,owner}=tasks.metrics().chats.find(c=>c.messages===44);
+    expect(()=>tasks.review({anchor,owner:'me'})).toThrow();
+    const last=tasks.review({owner,anchor});
+    expect(last.messages).toHaveLength(20);
+    expect(last.messages.at(-1).text).toBe('request 44');
+    expect(last.later).toBe(false);
+    const prev=tasks.review({owner,anchor,before:last.messages[0].seq});
+    expect(prev.messages).toHaveLength(20);
+    expect(tasks.review({owner,anchor,after:prev.messages.at(-1).seq})).toEqual(last);
+    expect(tasks.review({owner,anchor,before:prev.messages[0].seq}).messages).toHaveLength(4);
+    tasks.history(owner,{...chat,action:'delete'});
+    expect(()=>tasks.review({anchor,owner})).toThrow();
+  } finally { tasks.close();history.close();rmSync(dir,{recursive:true,force:true}); }
 });
 
 it('shows the last job document and legacy time only within the same chat and account',()=>{
@@ -301,6 +346,7 @@ it('continues one conversation in another model but only claims its proposal in 
     const sheet={status:'applied',drawing:true,image:'data:image/jpeg;base64,/9j/AA=='};
     await tasks.handle('me',{...claim,action:'resolve',decision:'applied',text:'Applied',preview:sheet});
     expect(tasks.history('me',read).messages.at(-1).preview).toMatchObject(sheet);
+    expect(tasks.review({owner:'me',id}).messages.at(-1).preview).toMatchObject(sheet);
   } finally {
     tasks.close();
     history.close();

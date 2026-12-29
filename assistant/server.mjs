@@ -87,12 +87,6 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       if (purpose==='logout') { sessions.delete(auth.slice(8));return finish(200); }
       if (purpose === 'access') return finish(200, { role, admin });
       const day = new Date().toISOString().slice(0, 10);
-      if (purpose === 'admin') {
-        const metrics=tasks.metrics();
-        if (state.day && state.day!==day) for (const [owner,u] of Object.entries(state.usage))
-          metrics.days.unshift({owner,day:state.day,...u});
-        return finish(200,{day,grants:state.grants,usage:state.day===day ? state.usage : {},metrics});
-      }
       if (role === 'off') return finish(403);
       let size = 0;
       const chunks = [];
@@ -103,10 +97,21 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       const bytes = Buffer.concat(chunks);
       const json = ['chat','jobs'].includes(purpose) && req.headers['content-type'] === 'application/gzip'
         ? gunzipSync(bytes, { maxOutputLength: purpose==='jobs' ? 32*1024*1024 : 480000 }) : bytes;
-      const input = JSON.parse(json.toString());
+      const input = purpose==='admin' && !json.length ? {} : JSON.parse(json.toString());
       await durable;
       if (session && !sessions.has(auth.slice(8))) return finish(401);
       if (role!==roleOf(id)) return finish(403);
+      if (purpose === 'admin') {
+        if (input.action==='review') {
+          if (!uuid.test(input.owner)) return finish(400);
+          return finish(200,tasks.review(input));
+        }
+        if (input.action!=null) return finish(400);
+        const metrics=tasks.metrics();
+        if (state.day && state.day!==day) for (const [owner,u] of Object.entries(state.usage))
+          metrics.days.unshift({owner,day:state.day,...u});
+        return finish(200,{day,grants:state.grants,usage:state.day===day ? state.usage : {},metrics});
+      }
       if (purpose==='jobs') return finish(200,await tasks.handle(id,input));
       if (purpose === 'history') {
         const result=tasks.history(id,input);

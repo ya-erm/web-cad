@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { directory, grant, type Role } from './client';
 import { failure, tr } from './locale';
 import { jobLabel } from './tasks';
+import { Review, type ReviewTarget } from './Review';
 import { AccountButton } from '../ui/AccountButton';
 import { useCloudSync } from '../cloud/syncState';
 import './assistant.css';
@@ -24,12 +25,15 @@ type Directory = Awaited<ReturnType<typeof directory>>;
 const date = (n:number)=>new Date(n).toLocaleString(tr('ru-RU','en-US'),{dateStyle:'short',timeStyle:'short'});
 const num = (v:number)=>v.toLocaleString(tr('ru-RU','en-US'));
 
-function Activity({data}:{data:Directory}) {
+function Activity({data,user}:{data:Directory;user:string}) {
+  const [target,open]=useState<ReviewTarget>();
   const [owner, setOwner] = useState('');
   const [query, search] = useState('');
   const {metrics, users} = data;
   const name = (id:string)=>users.find(u=>u.id===id)?.displayName || id;
   const matches = (row:{owner:string})=>!owner || row.owner===owner;
+  const chats=(metrics.chats ?? []).filter(matches).filter(c=>
+    [c.documentName,name(c.owner)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const tasks = metrics.recent.filter(matches).filter(t=>
     [t.documentName,t.document,t.workspace,t.id,jobLabel(t.status)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const totals = metrics.totals.filter(matches);
@@ -40,6 +44,7 @@ function Activity({data}:{data:Directory}) {
     revoked:tr('Доступ отозван','Access revoked'),
   };
   return <>
+    {target && <Review user={user} target={target} author={name(target.owner)} close={()=>open(undefined)}/>}
     <div className="ai-filter">
       <select aria-label={tr('Пользователь','User')} value={owner} onChange={e=>setOwner(e.target.value)}>
         <option value="">{tr('Все пользователи','All users')}</option>
@@ -58,8 +63,8 @@ function Activity({data}:{data:Directory}) {
     <div className="ai-table"><table>
       <thead><tr>{[tr('Начало','Started'),tr('Пользователь','User'),tr('Документ','Document'),tr('Статус','Status'),
         tr('Итерации','Iterations'),tr('Вызовы','Calls'),tr('Токены','Tokens'),tr('Время','Duration')].map(h=><th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{tasks.map(t=><tr key={t.owner+t.id}>
-        <td title={t.id}>{date(t.created)}</td><td title={t.owner}>{name(t.owner)}</td>
+      <tbody>{tasks.map(t=><tr className="ai-open-row" key={t.owner+t.id} onClick={()=>open({owner:t.owner,id:t.id})}>
+        <td title={t.id}><button type="button" aria-label={tr('Открыть задание','Open task')+' '+date(t.created)}>{date(t.created)}</button></td><td title={t.owner}>{name(t.owner)}</td>
         <td title={t.document+' · '+t.workspace}>{t.documentName}</td>
         <td className={'ai-state-'+t.status}>{jobLabel(t.status)}{t.error && errors[t.error] && <small>{errors[t.error]}</small>}</td>
         <td>{t.iterations}</td><td>{t.calls}</td><td>{num(t.tokens)}</td><td>{num(Math.round(t.duration/100)/10)} {tr('с','s')}</td>
@@ -68,6 +73,15 @@ function Activity({data}:{data:Directory}) {
     {!tasks.length && <p>{tr('Нет заданий','No tasks')}</p>}
     <p>{tr('В таблице до 200 последних заданий. Время включает проверку геометрии. Сообщения учитываются и в старых диалогах.',
       'Up to 200 recent tasks. Duration includes geometry checks. Message totals include earlier chats.')}</p>
+    <details><summary>{tr('Чаты','Chats')} · {chats.length}</summary>
+      <table><thead><tr><th>{tr('Чат','Chat')}</th><th>{tr('Пользователь','User')}</th>
+        <th>{tr('Последний документ','Last document')}</th><th>{tr('Сообщения','Messages')}</th>
+        <th>{tr('Последнее сообщение','Last message')}</th></tr></thead>
+        <tbody>{chats.map(c=><tr className="ai-open-row" key={c.anchor} onClick={()=>open({owner:c.owner,anchor:c.anchor})}>
+          <td><button type="button">{tr('Открыть чат','Open chat')}</button></td><td>{name(c.owner)}</td>
+          <td>{c.documentName || '—'}</td><td>{num(c.messages)}</td><td>{c.updated ? date(c.updated) : '—'}</td>
+        </tr>)}</tbody></table>
+    </details>
     <details><summary>{tr('Вызовы по дням · UTC','Daily calls · UTC')}</summary>
       <table><thead><tr><th>{tr('Дата','Date')}</th><th>{tr('Пользователь','User')}</th><th>{tr('Вызовы','Calls')}</th><th>{tr('Токены','Tokens')}</th></tr></thead>
       <tbody>{[...Object.entries(data.usage).map(([owner,row])=>({owner,...row,day:data.day})),
@@ -159,7 +173,7 @@ export function Admin({ user }: { user: string }) {
       <button className="btn" disabled={busy} onClick={()=>refresh(v=>v+1)}>{tr('Обновить','Refresh')}</button></div>
     {!data && !error && '…'}
     {data && <>
-    <Activity data={data}/>
+    <Activity data={data} user={user}/>
     <h3>{tr('Пользователи и доступ', 'Users and access')}</h3>
     <p>{tr('Запросы используют лимиты вашей подписки Codex. Статистика за сутки по UTC.', 'Requests count against your Codex plan. Usage is shown per UTC day.')}</p>
     <input type="search" placeholder={tr('Имя или ID', 'Name or ID')} value={filter} onChange={e => filterBy(e.target.value)} />

@@ -32,7 +32,7 @@ export async function codex({ image, ...input }, signal, status, documentId, ses
   const file = '/tmp/' + randomUUID() + '.jpg';
   await writeFile(file, Buffer.from(image.split(',')[1], 'base64'), { mode: 0o600, flag: 'wx' });
   try {
-    return await run(input, signal, status, ['--image', file], documentId);
+    return await run(input, signal, status, ['--image', file], documentId, session);
   } finally {
     await unlink(file);
   }
@@ -103,7 +103,7 @@ async function invoke(input,signal,status,attachments,documentId,home,session,pr
     'exec', '--ignore-user-config', '--ignore-rules', ...(session ? [] : ['--ephemeral']), ...(previous ? [] : ['--no-subagents','--no-read-memories']),
     ...['multi_agent','multi_agent_v2','memories','shell_tool', 'unified_exec', 'apps', 'in_app_browser', 'code_mode', 'code_mode_host'].flatMap(f => ['--disable', f]),
     '--web-search', 'disabled', '--sandbox', 'read-only', '--skip-git-repo-check', '--effort', 'medium',
-    '--output-schema', fileURLToPath(new URL('./answer.json', import.meta.url)), '--json', ...attachments, ...(previous ? ['resume',previous.threadId] : []), '-',
+    '--output-schema', fileURLToPath(new URL('./answer.json', import.meta.url)), '--json', ...(previous ? ['resume',previous.threadId] : []), ...attachments, '-',
   ], { cwd: '/tmp', env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, CODEX_HOME: home },
     stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
   const done = new Promise(resolve => {
@@ -133,14 +133,16 @@ async function invoke(input,signal,status,attachments,documentId,home,session,pr
     const plan = JSON.parse(operations);
     if (typeof answer !== 'string' || !Array.isArray(plan) || (!answer.trim() && plan[0]?.op !== 'inspect')) throw Error('format');
     const ops = input.mode === 'edit' || plan.every(item => item?.op === 'inspect') ? plan : [];
-    if (session && threadId) {
+    // Image turns run on a temporary fork. Keep only the last text checkpoint.
+    if (session && threadId && !attachments.length) {
       const path=(await readdir(home,{recursive:true})).find(p=>rolloutPath.exec(p)?.[1]===threadId);
       const bytes=path && await readFile(join(home,path));
       if (bytes?.length && bytes.length<=limit)
         session.save({threadId,path,rollout:gzipSync(bytes),total});
     }
     completed = true;
-    return { answer, ops, tokens: usage.input_tokens + usage.output_tokens };
+    return { answer, ops, tokens: usage.input_tokens + usage.output_tokens,
+      ...(session && {resumed:!!previous && threadId===previous.threadId}) };
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
     await done;

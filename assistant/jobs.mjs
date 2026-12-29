@@ -48,6 +48,8 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
   // document/workspace without copying messages or moving earlier proposals.
   if (!db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='targetScope'))
     db.exec('ALTER TABLE jobs ADD COLUMN targetScope TEXT');
+  if (!db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='trace'))
+    db.exec('ALTER TABLE jobs ADD COLUMN trace TEXT');
   const get = db.prepare('SELECT * FROM jobs WHERE owner=? AND id=?');
   const latestJobs = db.prepare(`SELECT thread,documentName,created,updated,status,targetScope FROM jobs
     WHERE rowid IN (SELECT max(rowid) FROM jobs WHERE scope=? GROUP BY thread)`);
@@ -87,6 +89,11 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
   }
   function stop(job,reason) {
     if (running?.owner===job.owner && running.id===job.id) running.controller.abort();
+    const trace=JSON.parse(job.trace || '[]');
+    if (['running','checking'].includes(trace.at(-1)?.outcome)) {
+      Object.assign(trace.at(-1),{outcome:reason,duration:job.duration+Date.now()-job.updated-trace.at(-1).start});
+      db.prepare('UPDATE jobs SET trace=? WHERE owner=? AND id=?').run(JSON.stringify(trace),job.owner,job.id);
+    }
     finish(job,'cancelled',reason);
   }
   async function work() {
@@ -104,6 +111,13 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     const dialog=history.open(owner,conversation);
     const address=[job.scope,job.thread,job.targetScope ?? job.scope];
     const feedback=input.feedback || [];
+    const trace=JSON.parse(job.trace || '[]');
+    const step=(outcome,extra={})=>{
+      const entry=trace.at(-1);
+      if (!entry || entry.call!==job.calls) return;
+      Object.assign(entry,extra,{outcome,duration:job.duration+Date.now()-started-entry.start});
+      db.prepare('UPDATE jobs SET trace=? WHERE owner=? AND id=?').run(JSON.stringify(trace),owner,id);
+    };
     const check=()=>{
       signal.throwIfAborted();
       if (!allowed(owner,mode)) throw Error('revoked');
@@ -123,6 +137,8 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
           const usage=charge(owner);
           if (!usage) throw Error('quota');
           job.calls++;
+          trace.push({call:job.calls,start:job.duration+Date.now()-started});
+          step('running');
           await progress('running');
           const previous=db.prepare('SELECT * FROM codex_sessions WHERE scope=? AND thread=? AND target=?').get(...address);
           if (previous) previous.total=JSON.parse(previous.totals);
@@ -134,13 +150,14 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
           if (saved) {
             db.prepare('INSERT OR REPLACE INTO codex_sessions VALUES(?,?,?,?,?,?,?)')
               .run(...address,saved.threadId,saved.path,saved.rollout,JSON.stringify(saved.total));
-          } else if (previous) {
+          } else if (previous && !image) {
             db.prepare('DELETE FROM codex_sessions WHERE scope=? AND thread=? AND target=?').run(...address);
           }
           usage.tokens+=output.tokens;
           job.tokens+=output.tokens;
           job.iterations++;
           input.generated=output;
+          step('checking',{tokens:output.tokens,resumed:output.resumed});
           await progress('checking');
         }
         const {answer,ops}=input.generated;
@@ -151,6 +168,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
           geometry=await render({doc,draft,refs,ops,language:context.interfaceLanguage},signal);
           check();
           if (geometry.error || query) {
+            step(geometry.error ? 'invalid' : 'inspect');
             if (job.iterations>=4) throw Error('validation');
             feedback.push(geometry.feedback || JSON.stringify({failed:ops,error:geometry.error}).slice(0,16000));
             input.feedback=feedback;
@@ -160,6 +178,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
           if (!geometry.preview) throw Error('geometry_unavailable');
         }
         const result={answer,ops:edits ? ops : [],digest,refs,tab:doc.activeTab,preview:geometry?.preview,review:geometry?.review};
+        step(edits ? 'proposal' : 'answer');
         transaction(()=>{
           if (!dialog.append('assistant',answer,null,'reply-'+id)) throw Error('deleted');
           finish(job,edits ? 'pending' : 'answered',null,result);
@@ -169,6 +188,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     } catch(e) {
       if (!signal.aborted) {
         const error=['validation','quota','revoked','geometry_unavailable'].includes(e.message) ? e.message : 'generation';
+        if (['running','checking'].includes(trace.at(-1)?.outcome)) step(error);
         finish(job,'failed',error);
         const ru=context.interfaceLanguage==='ru';
         const note= error==='quota' ? (ru?'Исчерпан лимит запросов.':'Request limit reached.') :
@@ -256,7 +276,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     busy:()=>!!running,
     close() { stopped=true;clearTimeout(timer);running?.controller.abort(); },
     revoke(user) {
-      for (const row of db.prepare("SELECT owner,id FROM jobs WHERE owner=? AND status IN ('queued','running','checking')").all(user)) stop(row,'revoked');
+      for (const row of db.prepare("SELECT owner,id,trace,duration,updated FROM jobs WHERE owner=? AND status IN ('queued','running','checking')").all(user)) stop(row,'revoked');
     },
     history(user,input) {
       const dialog=history.open(user,input);
@@ -287,10 +307,55 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
       }
       return page;
     },
+    // Owner-only, one bounded page at a time. The anchor is either the
+    // selected job's request or the last message of a chat (including imports).
+    review({owner,id,anchor,before,after}) {
+      if ((before!=null && after!=null) || (id!=null && anchor!=null) ||
+          [before,after,anchor].some(n=>n!=null && (!Number.isSafeInteger(n) || n<1))) fail(400);
+      const base=id!=null
+        ? db.prepare(`SELECT m.scope,m.thread,m.seq FROM jobs j JOIN messages m
+            ON m.scope=j.scope AND m.thread=j.thread AND m.uid=j.id
+            WHERE j.owner=? AND j.id=? AND m.who='user'`).get(owner,id)
+        : db.prepare("SELECT scope,thread,seq FROM messages WHERE json_extract(scope,'$[0]')=? AND seq=?").get(owner,anchor);
+      if (!base) fail(404);
+      const {scope,thread,seq}=base;
+      const reverse=before!=null || (after==null && id==null);
+      const filter=before!=null?'seq<?':after!=null?'seq>?':reverse?'seq<=?':'seq>=?';
+      const messages=db.prepare(`SELECT seq,uid,who,body AS text,label,sentAt,payload
+        FROM messages LEFT JOIN previews USING(seq) WHERE scope=? AND thread=? AND ${filter}
+        ORDER BY seq ${reverse?'DESC':'ASC'} LIMIT 20`).all(scope,thread,before ?? after ?? seq);
+      if (!messages.length) fail(404);
+      if (reverse) messages.reverse();
+      const task=db.prepare(`SELECT id,documentName,mode,status,error,iterations,calls,tokens,duration,trace
+        FROM jobs WHERE owner=? AND scope=? AND thread=? AND id=?`);
+      const pending=db.prepare(`SELECT json_extract(result,'$.preview') preview FROM jobs
+        WHERE owner=? AND scope=? AND thread=? AND id=? AND status IN ('pending','applying')`);
+      return {
+        earlier:!!db.prepare('SELECT 1 FROM messages WHERE scope=? AND thread=? AND seq<? LIMIT 1').get(scope,thread,messages[0].seq),
+        later:!!db.prepare('SELECT 1 FROM messages WHERE scope=? AND thread=? AND seq>? LIMIT 1').get(scope,thread,messages.at(-1).seq),
+        messages:messages.map(({uid,payload,...m})=>{
+          if (m.who==='user') {
+            const job=task.get(owner,scope,thread,uid);
+            if (job) m.task={...job,trace:JSON.parse(job.trace || '[]')};
+          }
+          if (m.who==='assistant' && uid.startsWith('reply-'))
+            payload=pending.get(owner,scope,thread,uid.slice(6))?.preview;
+          if (payload) m.preview=JSON.parse(payload);
+          return m;
+        }),
+      };
+    },
     metrics() {
       const recent=db.prepare('SELECT '+summary+' FROM jobs ORDER BY created DESC LIMIT 200').all();
       return {
         recent:recent.map(({scope,...j})=>({...j,document:JSON.parse(scope)[1],workspace:JSON.parse(scope)[2]})),
+        chats:db.prepare(`WITH threads AS (
+          SELECT scope,thread,max(seq) anchor,count(*) messages FROM messages GROUP BY scope,thread
+        ) SELECT json_extract(t.scope,'$[0]') owner,t.anchor,t.messages,m.sentAt,j.documentName,
+            coalesce(m.sentAt,j.updated) updated
+          FROM threads t JOIN messages m ON m.seq=t.anchor
+          LEFT JOIN jobs j ON j.rowid=(SELECT max(rowid) FROM jobs WHERE scope=t.scope AND thread=t.thread)
+          ORDER BY t.anchor DESC`).all(),
         // Aggregate before limiting the activity feed. An occasional user's
         // last job can be much older than the 200 most recent jobs overall.
         totals:db.prepare(`SELECT owner, COUNT(*) tasks, SUM(iterations) iterations,

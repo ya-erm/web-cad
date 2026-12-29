@@ -224,6 +224,37 @@
 .ai-stats dl div { display:flex; justify-content:space-between; gap:8px; margin-top:4px }
 .ai-stats dd { font-weight:600; font-variant-numeric:tabular-nums }
 .ai-user-docs { overflow:auto; font-size:13px }
+.ai-open-row { cursor:pointer }
+.ai-open-row:hover, .ai-open-row:focus-within { background:var(--hover) }
+.ai-open-row button { font:inherit; color:var(--accent); border:0; background:none; cursor:pointer; padding:0 }
+.ai-open-row button:hover { text-decoration:underline }
+.ai-inspector {
+  width:min(680px,94vw); max-height:88dvh; margin:auto; padding:0; border:1px solid var(--border);
+  border-radius:12px; background:white; color:var(--text); font:inherit; font-size:14px;
+  line-height:1.5; user-select:text; overflow:hidden; box-shadow:0 12px 40px #15284033;
+}
+.ai-inspector[open] { display:flex; flex-direction:column }
+.ai-inspector::backdrop { background:#14284252 }
+.ai-inspector > header { display:flex; gap:12px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--border) }
+.ai-inspector > header strong { flex:1; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ai-inspector > p, .ai-transcript { padding:16px 20px }
+.ai-transcript { overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain; container-type:inline-size }
+.ai-transcript > button { display:block; margin:auto }
+.ai-post + .ai-post, .ai-transcript > button + article, .ai-post + button { margin-top:18px }
+.ai-byline { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin-bottom:6px }
+.ai-byline span, .ai-byline time, .ai-trace, .ai-post small { color:var(--text-2); font-size:12px }
+.ai-byline time { margin-left:auto; font-variant-numeric:tabular-nums }
+.ai-post-text { white-space:pre-wrap }
+.ai-post.user .ai-post-text { padding:10px 12px; border-radius:9px; background:var(--accent-soft) }
+.ai-post-text.chosen { box-shadow:inset 3px 0 var(--accent) }
+.ai-inspector .ai-thumbnail { position:relative; max-width:440px }
+.ai-inspector .ai-card { margin:8px 0 }
+.ai-trace { margin-top:6px; font-variant-numeric:tabular-nums }
+.ai-trace summary { cursor:pointer }
+.ai-trace summary:hover { color:var(--accent) }
+.ai-trace .ai-state-failed { color:var(--danger) }
+.ai-trace .ai-state-applied, .ai-trace .ai-state-answered { color:#117444 }
+.ai-trace div { margin:4px 0 0 12px }
 @media (max-width:540px) {
   .ai-dashboard .ai-admin { padding:14px }
   .ai-admin h2 { font-size:18px }

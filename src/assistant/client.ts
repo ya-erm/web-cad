@@ -1,6 +1,6 @@
 import { useCloudSync } from '../cloud/syncState';
 import type { SelRef } from '../core/types';
-import type { Preview } from './changes';
+import type { Preview, SavedPreview } from './changes';
 import type { Scope } from './chatScope';
 
 const service = 'https://vm.ya-erm.ru/webcad-ai/';
@@ -14,6 +14,7 @@ export interface Job {
 type Users = { id:string; displayName:string };
 type Usage = { owner:string; day:string; requests:number; tokens:number };
 export interface Metrics {
+  chats?:{owner:string;anchor:number;messages:number;updated?:number;documentName?:string}[];
   totals:{owner:string;tasks:number;iterations:number;calls:number;tokens:number;first:number;last:number;
     activeDays:number;failures:number;pending:number;cancelled:number;avgDuration:number|null}[];
   messages:{owner:string;messages:number;workspaces:number;documents:number;chats:number;sent:number;replies:number;
@@ -102,6 +103,19 @@ export async function access(user: string, signal?: AbortSignal): Promise<Access
 }
 export async function historyRequest(user: string, body: unknown, signal?: AbortSignal) {
   return (await request(user, 'history', body, signal)).response.json();
+}
+export type ReviewTarget={owner:string;id?:string;anchor?:number;before?:number;after?:number};
+export type ReviewTask=Pick<Metrics['recent'][number],'id'|'documentName'|'mode'|'status'|'iterations'|'calls'|'tokens'|'duration'|'error'> & {
+  trace:{call:number;duration:number;tokens?:number;outcome:string;resumed?:boolean}[];
+};
+export type ReviewPage={earlier:boolean;later:boolean;messages:{
+  seq:number;who:'user'|'assistant'|'system';text:string;label?:string;sentAt?:number;task?:ReviewTask;
+  preview?:Preview & Partial<SavedPreview>;
+}[]};
+export async function review(user:string,target:ReviewTarget,signal:AbortSignal):Promise<ReviewPage> {
+  const page=await (await request(user,'admin',{action:'review',...target},signal)).response.json();
+  if (!Array.isArray(page.messages)) throw Error('404');
+  return page;
 }
 export async function directory(user: string) {
   const { response, users } = await request(user, 'admin', {});
