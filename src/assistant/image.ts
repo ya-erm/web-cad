@@ -1,9 +1,9 @@
-export async function downsample(url: string) {
+export async function downsample(url: string, widths = [960, 720, 480, 320]) {
   const img = new Image();
   img.src = url;
   await img.decode();
   const canvas = document.createElement('canvas');
-  for (const width of [960, 720, 480, 320]) {
+  for (const width of widths) {
     const scale = Math.min(1, width / Math.max(img.width, img.height));
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));

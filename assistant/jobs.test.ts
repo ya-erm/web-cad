@@ -252,6 +252,9 @@ it('continues one conversation in another model but only claims its proposal in 
     await expect(tasks.handle('me',claim)).rejects.toMatchObject({status:409});
     await expect(tasks.handle('me',{...claim,target:{...target,workspace:'main'}})).rejects.toMatchObject({status:409});
     await expect(tasks.handle('me',{...claim,target})).resolves.toEqual({status:'applying'});
+    const sheet={status:'applied',drawing:true,image:'data:image/jpeg;base64,/9j/AA=='};
+    await tasks.handle('me',{...claim,action:'resolve',decision:'applied',text:'Applied',preview:sheet});
+    expect(tasks.history('me',read).messages.at(-1).preview).toMatchObject(sheet);
   } finally {
     tasks.close();
     history.close();

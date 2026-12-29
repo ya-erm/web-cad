@@ -30,6 +30,8 @@ You can ask to delete a Part Studio, assembly or drawing tab. The assistant show
 
 ## Preview and revisions
 
+When creating or editing a drawing, the preview shows the sheet with its views, dimensions and title block. Click the sheet to enlarge it. Click again or press Esc to close it. The snapshot stays in the chat after you apply or discard the change.
+
 New and modified parts keep their colors in the thumbnail. Unchanged parts appear light gray. Under **Operations** or **Parts**, hover over a row or focus it with Tab. A corresponding body in the preview lights up in orange. A red silhouette shows the previous position of a removed part. Pause over the row to see its parameters.
 
 Interactive highlighting is available while reviewing a proposal. History keeps a snapshot with unchanged parts dimmed. **Parts** shows dimensions and model colors. The assistant numbers copies of named parts. It can add the final length to the name of a generic straight pipe.

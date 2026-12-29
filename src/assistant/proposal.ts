@@ -15,6 +15,7 @@ import { pipePlan } from './pipes';
 import { LENGTH_FACTOR } from '../core/expr';
 import { tr } from './locale';
 import { thumbnail, type Highlight } from './preview';
+import { drawingThumbnail, proposalSources } from './drawingPreview';
 import { commandEntry, quantity, studioChanges, type Preview } from './changes';
 import { tName } from '../i18n';
 import { nameCopies } from './naming';
@@ -70,9 +71,11 @@ export async function prepare(doc: CadDocument, editing: Editing | null, input: 
   const ops = pipe?.ops ?? (create && steps.length === 1 ? [] :
     validateOps(tab, create ? steps.slice(1) : steps, create ? [] : refs));
   const builds = new Map<string,BuildResult>();
+  const drawingSource = proposalSources(browserHost.drawingSource);
   const properties: { studio:string; part:string }[] = [];
   const { doc: next, report } = await runDocumentOps(base, ops, {
     ...browserHost,
+    drawingSource,
     kernel(d, studio) {
       const engine = browserHost.kernel(d, studio);
       return { ...engine, onPartProperties(part) { properties.push({ studio:studio.id,part }); }, async build(features) {
@@ -90,6 +93,16 @@ export async function prepare(doc: CadDocument, editing: Editing | null, input: 
   let highlight: Highlight | undefined;
   let pictured: string | undefined;
   if (create) preview.notice = tr('Новый документ «','New document “') + base.name + tr('»','”');
+  const sheet = report.drawing && next.tabs.find(t => t.type==='drawing' && t.name===report.drawing?.name);
+  if (sheet?.type==='drawing') {
+    preview.drawing = true;
+    try {
+      preview.image = await drawingThumbnail(next,sheet,drawingSource(next));
+    } catch {
+      // A failed rasterization should not prevent reviewing the commands.
+      preview.notice = [preview.notice, tr('Не удалось показать лист чертежа.', 'Could not display the drawing sheet.')].filter(Boolean).join(' ');
+    }
+  }
   for (const [id,build] of builds) {
     const studio = studioById(next,id);
     if (!studio) continue;
@@ -101,7 +114,7 @@ export async function prepare(doc: CadDocument, editing: Editing | null, input: 
     const changes = studioChanges(before ?? undefined,studio,original,build,base.units.length);
     preview.operations.push(...changes.operations);
     preview.parts.push(...changes.parts);
-    if (id === next.activeTab || (!builds.has(next.activeTab) && !preview.image)) {
+    if (!preview.drawing && (id === next.activeTab || (!builds.has(next.activeTab) && !preview.image))) {
       try {
         const result = thumbnail(changes);
         if (result) {

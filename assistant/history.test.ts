@@ -16,7 +16,7 @@ it('archives preview images with their decision, outside the prompt and scoped t
     const card = { image:'data:image/jpeg;base64,/9j/AA==', operations:[{ name:'Отвод 2',icon:'transform' }],
       parts:[{ name:'Отвод 2',color:'#aaddcc' }] };
     for (const status of ['discarded','revised','applied']) {
-      const note = { action:'note', id:status, text:status, preview:{ ...card, status } };
+      const note = { action:'note', id:status, text:status, preview:{ ...card, status, drawing:status==='applied' } };
       thread.history(note);
       thread.history(note);
     }
@@ -28,7 +28,7 @@ it('archives preview images with their decision, outside the prompt and scoped t
     const messages = restored.history(read).messages;
     expect(messages).toHaveLength(4);
     expect(messages[1].preview).toEqual({ ...card,status:'discarded' });
-    expect(messages[3].preview.status).toBe('applied');
+    expect(messages[3].preview).toMatchObject({status:'applied', drawing:true, image:card.image});
     expect(db.open('other',scope).history(read).messages).toEqual([]);
     expect(restored.history({action:'list'}).messages).toEqual([]);
     restored.history({action:'delete'});

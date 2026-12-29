@@ -250,7 +250,9 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
     const description = [...card.operations,...card.parts].map(e => [e.name,e.value].filter(Boolean).join(' · '));
     const summary = [statusText(status),caption, ...description].filter(Boolean).join('\n').slice(0,6000);
     setStatus(tr('Сохраняю…','Saving…'));
-    await jobRequest(user,{action:'resolve',id:job.id,conversation,claim:saved.claim,decision:status,text:summary,preview:{status,caption}});
+    // Older pending drawing jobs have no server thumbnail. Keep the sheet just rebuilt in the editor.
+    const sheet = card.drawing && !job.preview?.image ? {image:card.image,drawing:true} : {};
+    await jobRequest(user,{action:'resolve',id:job.id,conversation,claim:saved.claim,decision:status,text:summary,preview:{status,caption,...sheet}});
     saved.clear();
     history.clearJob();
     propose(null);

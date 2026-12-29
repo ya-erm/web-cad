@@ -228,7 +228,8 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
       if (decision==='applied' && role(user)!=='edit') fail(403);
       if (preview?.status!==decision) fail(400);
       const {preview:original}=JSON.parse(row.result);
-      history.open(user,c).history({action:'note',id:'decision-'+id,text,preview:{...original,status:decision,caption:preview.caption}});
+      const sheet = !original.image && preview.drawing===true && preview.image ? {image:preview.image,drawing:true} : {};
+      history.open(user,c).history({action:'note',id:'decision-'+id,text,preview:{...original,...sheet,status:decision,caption:preview.caption}});
       db.prepare('UPDATE jobs SET status=?,updated=?,result=NULL,claim=NULL WHERE owner=? AND id=?').run(decision,Date.now(),user,id);
     } else fail(400);
     await save();

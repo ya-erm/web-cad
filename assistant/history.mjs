@@ -14,7 +14,7 @@ function snapshot(card) {
         (color && !/^#[a-f0-9]{6}$/i.test(color))) throw Error('Invalid row');
     return { name, detail, value, icon, color, change };
   });
-  return JSON.stringify({ status:card.status, image:card.image, notice:card.notice, caption:card.caption,
+  return JSON.stringify({ status:card.status, image:card.image, drawing:card.drawing===true || undefined, notice:card.notice, caption:card.caption,
     operations:rows(card.operations), parts:rows(card.parts) });
 }
 

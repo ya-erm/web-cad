@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Highlight } from './preview';
 import { Icon, ICON_NAMES } from '../ui/icons';
 import type { Entry, Preview, SavedPreview } from './changes';
@@ -32,6 +32,23 @@ function Rows({ title, entries, open, show }: { title: string; entries: Entry[];
 }
 
 
+function DrawingImage({ image, archived }: { image: string; archived: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const label = tr('Предпросмотр чертежа','Drawing preview');
+  return <>
+    <button className="ai-sheet" aria-label={tr('Увеличить чертёж','Enlarge drawing')}
+      onClick={() => { setExpanded(true); dialog.current?.showModal(); }}>
+      <img src={image} alt={label} loading={archived ? 'lazy' : 'eager'}/>
+    </button>
+    <dialog className="ai-sheet-view" ref={dialog} aria-label={label} onClose={() => setExpanded(false)}
+      onClick={() => dialog.current?.close()}>
+      <button className="icon-btn" aria-label={tr('Закрыть','Close')}><Icon name="close" size={18}/></button>
+      {expanded && <img src={image} alt={label}/>}
+    </dialog>
+  </>;
+}
+
 export function PreviewCard({ preview, highlight, children, caption }: {
   highlight?: Highlight;
   preview: Preview & { status?: SavedPreview['status'] }; children?: ReactNode; caption?: string;
@@ -51,7 +68,8 @@ export function PreviewCard({ preview, highlight, children, caption }: {
       <strong>{statusText(status)}</strong>
     </div>
     {notice && <div className="ai-notice">{notice}</div>}
-    {image && <div className="ai-thumbnail">
+    {image && preview.drawing && <DrawingImage image={image} archived={!!status}/>}
+    {image && !preview.drawing && <div className="ai-thumbnail">
       <img src={image} width={600} height={320} loading={status ? 'lazy' : 'eager'}
         alt={tr('Предпросмотр модели','Model preview')}/>
       {highlight && <canvas ref={overlay} width={600} height={320} aria-hidden="true"/>}

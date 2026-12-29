@@ -19,6 +19,7 @@ export interface Entry {
 }
 export interface Preview {
   image?: string;
+  drawing?: boolean;
   operations: Entry[];
   parts: Entry[];
   notice?: string;
