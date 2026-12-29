@@ -9,6 +9,51 @@ import { checkpoint } from './cloud.mjs';
 import { jobs } from './jobs.mjs';
 import { openHistory } from './history.mjs';
 
+it('restores isolated CLI threads by account, chat origin and target, and forgets all targets on deletion',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'cli-resume-'));
+  const file=join(dir,'state');
+  let history=openHistory(file+'.sqlite');
+  const store=storage();
+  let cloud=checkpoint(store,file);
+  let last:string|undefined;
+  const start=()=>jobs({history,save:()=>cloud.save({grants:{}}),role:()=>'edit',charge:()=>({tokens:0}),
+    legacyBusy:()=>false,generate:async(_,signal,status,doc,session)=>{
+      last=session.previous?.threadId;
+      session.save({threadId:last ?? current,path:'private-path',rollout:Buffer.from('private bytes'),total:{input_tokens:9}});
+      return {answer:'OK',ops:[],tokens:11};
+    }});
+  let tasks=start(), current='';
+  const chat={thread:'chat',document:'first',workspace:'main'};
+  const run=async(user='a',conversation=chat,target=chat)=>{
+    current=randomUUID();
+    const receipt=await tasks.handle(user,{action:'submit',id:current,conversation,target,doc:{tabs:[{}]},digest:'f'.repeat(64),
+      mode:'ask',message:'test',context:{}});
+    await vi.waitFor(()=>expect(tasks.metrics().recent.find(t=>t.id===receipt.id)?.status).toBe('answered'));
+    expect(JSON.stringify(tasks.metrics())).not.toContain('private-path');
+    return current;
+  };
+  try {
+    const first=await run();
+    expect(last).toBeUndefined();
+    tasks.close();history.close();
+    const fresh=join(dir,'restored');
+    cloud=checkpoint(store,fresh);
+    await cloud.restore();
+    history=openHistory(fresh+'.sqlite');
+    tasks=start();
+    await run();
+    expect(last).toBe(first);
+    await run('b');expect(last).toBeUndefined();
+    await run('a',{...chat,thread:'new'});expect(last).toBeUndefined();
+    await run('a',{...chat,document:'other'});expect(last).toBeUndefined();
+    await run('a',chat,{...chat,document:'other'});expect(last).toBeUndefined();
+    await run('a',chat,{...chat,workspace:'branch'});expect(last).toBeUndefined();
+    await run();expect(last).toBe(first);
+    tasks.history('a',{...chat,action:'delete'});
+    expect(history.db.prepare('SELECT count(*) n FROM codex_sessions').get().n).toBe(3);
+  } finally {tasks.close();history.close();rmSync(dir,{recursive:true,force:true});}
+});
+
 function storage() {
   const records=new Map<string,{bytes:Buffer;etag:string}>();
   return {
@@ -243,6 +288,7 @@ it('continues one conversation in another model but only claims its proposal in 
     const read={...conversation,action:'read',allDocuments:true};
     await vi.waitFor(()=>expect(tasks.history('me',read).job).toMatchObject({status:'pending',target}));
     expect(generate.mock.calls[0][0]).toMatchObject({context:{document:'Second'},history:[{text:'first'}]});
+    expect(generate.mock.calls[0].at(3)).toBe('B');
     expect(tasks.history('me',{...read,allDocuments:false}).job).toBeUndefined();
     expect(tasks.history('me',{...target,allDocuments:true,action:'list'}).dialogs).toMatchObject([
       {id:'one',document:'A',title:'first',target,documentName:'Second'}]);

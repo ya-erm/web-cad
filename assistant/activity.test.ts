@@ -2,7 +2,30 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
-import { recordActivity } from './codex.mjs';
+import { recordActivity, turnUsage } from './codex.mjs';
+
+it('reports only the current invocation of a resumed conversation',()=>{
+  const a={input_tokens:21182,cached_input_tokens:0,output_tokens:19,reasoning_output_tokens:0};
+  const b={input_tokens:55794,cached_input_tokens:21179,output_tokens:44,reasoning_output_tokens:0};
+  expect(turnUsage(a)).toEqual(a);
+  expect(turnUsage(b,a)).toEqual({input_tokens:34612,cached_input_tokens:21179,output_tokens:25,reasoning_output_tokens:0});
+});
+
+it('groups renamed documents without exposing IDs or conflating documents with the same title',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'assistant-project-'));
+  try {
+    const file=join(dir,'events');
+    for (const [name,id] of [['A','internal-first'],['B','internal-first'],['B','internal-second'],['A','   '],['A',undefined]])
+      await recordActivity(123,'completed',{output_tokens:2},file,name,id);
+    const data=readFileSync(file,'utf8');
+    expect(data).not.toContain('internal-');
+    const [a,b,c,d,e]=data.trim().split('\n').map(line=>JSON.parse(line));
+    expect(a.project_id).toMatch(/^[a-f0-9]{64}$/);
+    expect(b).toMatchObject({project_id:a.project_id,title:'B',usage:{output_tokens:2}});
+    expect(c.project_id).not.toEqual(a.project_id);
+    for(const row of [d,e]) expect(row).not.toHaveProperty('project_id');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
 
 it('writes a single-line document title on all outcomes and omits missing or sensitive names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'assistant-title-'));

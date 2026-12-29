@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { appendFile, unlink, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { appendFile, unlink, writeFile, mkdir, mkdtemp, symlink, readdir, readFile, rm } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 
 const local = new URL('./agent-api.md', import.meta.url);
@@ -20,17 +22,17 @@ ${manual.split('\n').filter(line => line.startsWith('await webcad.cloud')).join(
 - When context.connectPipe exists and the user requests connecting the two selected ends with standard 90-degree elbows and straight pipe, use the single {"op":"connectPipe"} operation. This expands to two transformed copies of the matching bend and length-adjusted straight copies (lengthsMm), computed from ring centres. Do not use minimum rim distance for pipe spacing.
 WebCAD browser reference:
 ${reference}
-The chat can span multiple documents. The current context.document, active tab and selection are the target for this request. Earlier messages may describe other models. Do not assume their IDs or selections still apply. When explicitly asked to bring parts from a different document into the current Part Studio, use derived with the source document and studio names and the requested parts. Ask for a missing source name if ambiguous.
+The current model snapshot, mode and feedback supersede all previous turns. Never repeat earlier edits unless requested. The chat can span multiple documents. The current context.document, active tab and selection are the target for this request. Earlier messages may describe other models. Do not assume their IDs or selections still apply. When explicitly asked to bring parts from a different document into the current Part Studio, use derived with the source document and studio names and the requested parts. Ask for a missing source name if ambiguous.
 Input JSON follows:\n`;
 
-export async function codex({ image, ...input }, signal, status) {
-  if (!image) return run(input, signal, status, []);
+export async function codex({ image, ...input }, signal, status, documentId, session) {
+  if (!image) return run(input, signal, status, [], documentId, session);
   if (typeof image !== 'string' || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(image) || image.length > 92000)
     throw Error('invalid image');
   const file = '/tmp/' + randomUUID() + '.jpg';
   await writeFile(file, Buffer.from(image.split(',')[1], 'base64'), { mode: 0o600, flag: 'wx' });
   try {
-    return await run(input, signal, status, ['--image', file]);
+    return await run(input, signal, status, ['--image', file], documentId);
   } finally {
     await unlink(file);
   }
@@ -47,11 +49,12 @@ function activityTitle(name) {
   return Array.from(text).slice(0,120).join('').trimEnd();
 }
 
-export async function recordActivity(start_ms, status, usage, path = activityPath, documentName) {
-  const counters = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
+export async function recordActivity(start_ms, status, usage, path = activityPath, documentName, documentId) {
   const record = {
     id: randomUUID().replaceAll('-', ''), start_ms, end_ms: Date.now(), status,
     title: activityTitle(documentName),
+    project_id: typeof documentId==='string' && documentId.trim()
+      ? createHash('sha256').update('webcad:document:').update(documentId).digest('hex') : undefined,
     usage: usage ? Object.fromEntries(counters.filter(k => Number.isSafeInteger(usage[k]) && usage[k] >= 0)
       .map(k => [k, usage[k]])) : null,
   };
@@ -62,41 +65,87 @@ export async function recordActivity(start_ms, status, usage, path = activityPat
   }
 }
 
-async function run(input, signal, status, attachments) {
+const counters = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
+export function turnUsage(total, previous) {
+  if (!total || !previous) return total;
+  return Object.fromEntries(counters.filter(k=>Number.isSafeInteger(total[k])).map(k=>
+    [k, Math.max(0,total[k] - (previous[k] ?? 0))]));
+}
+
+const limit = 8 * 1024 * 1024;
+const rolloutPath = /^sessions\/\d{4}\/\d\d\/\d\d\/rollout-[0-9T:-]+-([0-9a-f]{8}-(?:[a-f0-9]{4}-){3}[0-9a-f]{12})\.jsonl$/;
+async function run(input, signal, status, attachments, documentId, session) {
+  // Only one server-selected transcript is visible, even when switching back
+  // to a different document within this chat. Never persist the CLI home.
+  const home = await mkdtemp('/tmp/webcad-');
+  try {
+    await symlink('/home/cli/.codex/auth.json',join(home,'auth.json'));
+    const saved=session?.previous;
+    let previous;
+    if (saved?.threadId && rolloutPath.exec(saved.path)?.[1]===saved.threadId) {
+      try {
+        const bytes=gunzipSync(saved.rollout,{maxOutputLength:limit});
+        const file=join(home,saved.path);
+        await mkdir(dirname(file),{recursive:true,mode:0o700});
+        await writeFile(file,bytes,{mode:0o600,flag:'wx'});
+        previous=saved;
+      } catch { /* Discard an unreadable checkpoint. Use the WebCAD chat history. */ }
+    }
+    return await invoke(input,signal,status,attachments,documentId,home,session,previous);
+  } finally {
+    await rm(home,{force:true,recursive:true});
+  }
+}
+
+async function invoke(input,signal,status,attachments,documentId,home,session,previous) {
   const started = Date.now();
   const child = spawn('codex', [
-    'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--no-subagents', '--no-read-memories',
-    ...['shell_tool', 'unified_exec', 'apps', 'in_app_browser', 'code_mode', 'code_mode_host'].flatMap(f => ['--disable', f]),
+    'exec', '--ignore-user-config', '--ignore-rules', ...(session ? [] : ['--ephemeral']), ...(previous ? [] : ['--no-subagents','--no-read-memories']),
+    ...['multi_agent','multi_agent_v2','memories','shell_tool', 'unified_exec', 'apps', 'in_app_browser', 'code_mode', 'code_mode_host'].flatMap(f => ['--disable', f]),
     '--web-search', 'disabled', '--sandbox', 'read-only', '--skip-git-repo-check', '--effort', 'medium',
-    '--output-schema', fileURLToPath(new URL('./answer.json', import.meta.url)), '--json', ...attachments, '-',
-  ], { cwd: '/tmp', env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/home/cli', CODEX_HOME: '/home/cli/.codex' },
+    '--output-schema', fileURLToPath(new URL('./answer.json', import.meta.url)), '--json', ...attachments, ...(previous ? ['resume',previous.threadId] : []), '-',
+  ], { cwd: '/tmp', env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, CODEX_HOME: home },
     stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
   const done = new Promise(resolve => {
     child.on('error', () => resolve(false));
     child.on('close', code => resolve(code === 0));
   });
   child.stdin.on('error', () => {});
-  child.stdin.end(instructions + JSON.stringify(input));
-  let result, usage, size = 0, completed = false;
+  // The reference is already in the resumed thread. Refresh the actual model,
+  // permissions, decisions and selection on every invocation.
+  child.stdin.end((previous ? instructions.replace(reference,'Use the WebCAD reference supplied earlier.') : instructions)
+    + JSON.stringify(input));
+  let result, usage, total, threadId, size = 0, completed = false;
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       if ((size += line.length) > 524288) throw Error('oversize');
       const event = JSON.parse(line);
+      if (event.type === 'thread.started') threadId=event.thread_id;
       if (event.type === 'turn.started') status('thinking');
       if (event.item?.type === 'agent_message' && event.type === 'item.completed') result = event.item.text;
-      if (event.type === 'turn.completed') usage = event.usage;
+      if (event.type === 'turn.completed') {
+        total=event.usage;
+        usage=turnUsage(total,threadId && threadId===previous?.threadId ? previous.total : undefined);
+      }
     }
     if (!await done || !result || !usage) throw Error('incomplete');
     const { answer, operations } = JSON.parse(result);
     const plan = JSON.parse(operations);
     if (typeof answer !== 'string' || !Array.isArray(plan) || (!answer.trim() && plan[0]?.op !== 'inspect')) throw Error('format');
     const ops = input.mode === 'edit' || plan.every(item => item?.op === 'inspect') ? plan : [];
+    if (session && threadId) {
+      const path=(await readdir(home,{recursive:true})).find(p=>rolloutPath.exec(p)?.[1]===threadId);
+      const bytes=path && await readFile(join(home,path));
+      if (bytes?.length && bytes.length<=limit)
+        session.save({threadId,path,rollout:gzipSync(bytes),total});
+    }
     completed = true;
     return { answer, ops, tokens: usage.input_tokens + usage.output_tokens };
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
+    await done;
     const outcome = signal.aborted ? (signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled')
       : completed ? 'completed' : 'failed';
-    await recordActivity(started, outcome, usage, activityPath, input.context?.document);
+    await recordActivity(started, outcome, usage, activityPath, input.context?.document, documentId);
   }
 }

@@ -34,6 +34,10 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     );
     CREATE INDEX IF NOT EXISTS job_scope ON jobs(scope,thread,status);
     CREATE INDEX IF NOT EXISTS job_queue ON jobs(status,created);
+    CREATE TABLE IF NOT EXISTS codex_sessions (
+      scope TEXT, thread TEXT, target TEXT, threadId TEXT, path TEXT, rollout BLOB, totals TEXT,
+      PRIMARY KEY(scope,thread,target)
+    );
     CREATE INDEX IF NOT EXISTS message_owner ON messages(json_extract(scope,'$[0]'),scope,thread);
     CREATE TABLE IF NOT EXISTS daily_usage (
       day TEXT NOT NULL, owner TEXT NOT NULL, requests INTEGER, tokens INTEGER, PRIMARY KEY(day,owner)
@@ -98,6 +102,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
     const input=JSON.parse(job.input);
     const {conversation,doc,draft,refs,context,mode,message,image,digest} = input;
     const dialog=history.open(owner,conversation);
+    const address=[job.scope,job.thread,job.targetScope ?? job.scope];
     const feedback=input.feedback || [];
     const check=()=>{
       signal.throwIfAborted();
@@ -119,9 +124,19 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
           if (!usage) throw Error('quota');
           job.calls++;
           await progress('running');
+          const previous=db.prepare('SELECT * FROM codex_sessions WHERE scope=? AND thread=? AND target=?').get(...address);
+          if (previous) previous.total=JSON.parse(previous.totals);
+          let saved;
           const output=await generate({context,mode,message,image,feedback,history:input.history,finalAttempt:job.iterations===3},
-            AbortSignal.any([signal,AbortSignal.timeout(180000)]),()=>{});
+            AbortSignal.any([signal,AbortSignal.timeout(180000)]),()=>{},input.target?.document ?? conversation.document,
+            {previous,save:record=>{saved=record;}});
           check();
+          if (saved) {
+            db.prepare('INSERT OR REPLACE INTO codex_sessions VALUES(?,?,?,?,?,?,?)')
+              .run(...address,saved.threadId,saved.path,saved.rollout,JSON.stringify(saved.total));
+          } else if (previous) {
+            db.prepare('DELETE FROM codex_sessions WHERE scope=? AND thread=? AND target=?').run(...address);
+          }
           usage.tokens+=output.tokens;
           job.tokens+=output.tokens;
           job.iterations++;
@@ -256,6 +271,7 @@ export function jobs({history,save,role,charge,generate,render=geometry,legacyBu
         const job=byThread.get(scope,input.thread);
         if (job && (active.includes(job.status) || job.status==='applying')) fail(409);
         const result=dialog.history(input);
+        db.prepare('DELETE FROM codex_sessions WHERE scope=? AND thread=?').run(scope,input.thread);
         db.prepare('DELETE FROM jobs WHERE scope=? AND thread=?').run(scope,input.thread);
         return result;
       }
