@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../ui/icons';
 import { PreviewCard } from './PreviewCard';
+import { Answer } from './Answer';
 import { review, type ReviewPage, type ReviewTarget, type ReviewTask } from './client';
 import { failure, tr } from './locale';
 import { jobLabel } from './tasks';
@@ -131,7 +132,9 @@ export function Review({user,author,target,close}:Props) {
               {m.sentAt && <time>{new Date(m.sentAt).toLocaleString(tr('ru-RU','en-US'))}</time>}
             </div>
             {m.label && <small>{m.label}</small>}
-            {(!m.preview || m.who!=='system') && <div className={'ai-post-text'+(selected?' chosen':'')}>{m.text}</div>}
+            {(!m.preview || m.who!=='system') && <div className={'ai-post-text'+(selected?' chosen':'')}>
+              {m.who==='assistant' ? <Answer text={m.text}/> : m.text}
+            </div>}
             {m.task && <Task task={m.task}/>}
             {m.preview && <PreviewCard preview={m.preview} caption={m.preview.caption}/>}
           </article>;

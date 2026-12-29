@@ -10,6 +10,8 @@ Select a face, edge, tree feature, sketch dimension, assembly instance or drawin
 
 For example, select an extrusion and ask “Change the depth to 8 mm”. Enter sends a message and Shift+Enter adds a line. The cube captures the current model view. The plus by the input attaches a JPEG, PNG or WebP. Click the thumbnail to remove it.
 
+For information from the web, try “Find the dimensions of the SKF 6202-2Z bearing in the manufacturer's catalog.” The assistant can also search when the task requires missing public information. Source links open in a new tab. To work only with the model, ask it to skip web search.
+
 The assistant uses the [Agent API](agent-api). Ask it to measure geometry, create a document, add a Part Studio, copy and rotate parts, assemble them or create a drawing. It can query the model and retry a failed build.
 
 For a U-shaped connection select two matching annular end faces pointing in the same direction. Ask for copies of standard 90° elbows and straight pipe. If matching separate parts exist in the current Part Studio and the axes are sufficiently far apart, the assistant can copy them and adjust the lengths of the straight sections. Check for interference with other parts.

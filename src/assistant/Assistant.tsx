@@ -18,6 +18,7 @@ import { downsample } from './image';
 import { failure, tr } from './locale';
 import { prepare, type Proposal } from './proposal';
 import { PreviewCard } from './PreviewCard';
+import { Answer } from './Answer';
 import { statusText, type SavedPreview } from './changes';
 import { activityOf, openSession, sameSession, updateSession, type Session } from './sessions';
 import { groupDialogs, sameScope, type Scope } from './chatScope';
@@ -398,7 +399,8 @@ function Chat({user,doc,access: rights,sessionKey,initial,initialTitle,visible,a
         </div>}
         {messages.map((m,i) => <article key={i} className={'ai-' + m.who}>
           {m.label && <small>{m.label}</small>}
-          {m.preview ? <PreviewCard preview={m.preview} caption={m.preview.caption}/> : m.text}
+          {m.preview ? <PreviewCard preview={m.preview} caption={m.preview.caption}/> :
+            m.who==='assistant' ? <Answer text={m.text}/> : m.text}
         </article>)}
         {proposal && <PreviewCard preview={proposal.preview} highlight={proposal.highlight}>
           <button className="btn primary" disabled={wrongTarget || busy || !!retry || !canEdit || building || tab.id!==proposal.job.tab}

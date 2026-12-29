@@ -1,4 +1,5 @@
 .ai-stars { flex:none }
+.ai-source { color:var(--accent); overflow-wrap:anywhere; text-underline-offset:2px }
 .ai-status { display:flex; align-items:baseline; gap:5px; padding:4px 0 }
 .ai-status span { display:inline-flex; gap:3px; color:var(--accent) }
 .ai-status i { width:4px; height:4px; border-radius:50%; background:currentColor }
