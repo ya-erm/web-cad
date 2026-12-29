@@ -147,7 +147,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       status('starting');
       const timer = setInterval(() => status('working'), 12000);
       try {
-        const result = await generate(prompt, AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]), status);
+        const result = await generate(prompt, AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]), status, conversation?.document);
         if (controller.signal.aborted) throw Error('cancelled');
         if (dialog && result.ops[0]?.op !== 'inspect' && !dialog.append('assistant', result.answer)) throw Error('Deleted thread');
         usage.tokens += result.tokens;
