@@ -87,6 +87,17 @@ function Dimension({ pin, index, build, tabId, units }: {
   // The span is axis-aligned for ΔX/Y/Z, but both leaders must reach the original geometry.
   const anchors = pin.label.startsWith('Δ') ? result?.points : points;
   const refs = result?.resolvedRefs ?? pin.refs;
+  const showContours = useEditor(s => s.showDimensionContours);
+  const section = useEditor(s => s.section);
+  const hasPoints = !!points;
+  useEffect(() => {
+    if (showContours && hasPoints) return getEngine()?.showDimensionContours(build.parts, refs);
+  }, [showContours, hasPoints, build, refs, section]);
+  const sources = refs.flatMap(r => {
+    if (r.kind !== 'face' && r.kind !== 'edge') return [];
+    const part = build.parts.find(p => p.id === r.partId);
+    return part ? [part.name + ' · ' + t(r.kind === 'face' ? 'Face' : 'Edge') + ' ' + (r.index + 1)] : [];
+  });
   useEffect(() => () => {
     const editor = useEditor.getState();
     if (editor.hoverList === refs) editor.setListHover(null);
@@ -143,13 +154,13 @@ function Dimension({ pin, index, build, tabId, units }: {
   const prefix = pin.label === 'Diameter' ? '⌀' : pin.label === 'Radius' ? 'R' :
     pin.label.startsWith('Δ') ? pin.label + ' ' : '';
   return <>
-    {points && <svg ref={overlay} className="dimension-lines" aria-hidden="true">
+    {points && <svg ref={overlay} className={'dimension-lines' + (showContours && sources.length ? ' with-contours' : '')} aria-hidden="true">
       <path ref={leaders} />
       <path ref={arrows} fill="currentColor" stroke="none" />
       <circle ref={first} r="3.5" />
       {points.length === 2 && <circle ref={second} r="3.5" />}
     </svg>}
-    <div className="pinned-dimension dim-label" ref={label} title={t(pin.label)}
+    <div className="pinned-dimension dim-label" ref={label} data-tip={sources.length ? t(pin.label) + ' · ' + sources.join(' ↔ ') : t(pin.label)}
       onPointerEnter={() => { if (points) useEditor.getState().setListHover(refs); }}
       onPointerLeave={() => {
         const editor = useEditor.getState();

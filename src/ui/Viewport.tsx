@@ -135,6 +135,7 @@ export function Viewport() {
   const showConnectors = useEditor((s) => s.showConnectors);
   const showOrigin = useEditor((s) => s.showOrigin);
   const showDimensions = useEditor((s) => s.showDimensions);
+  const showContours = useEditor(s => s.showDimensionContours);
   const edgeOpacity = useEditor((s) => s.edgeOpacity);
   const section = useEditor((s) => s.section);
   const [menu, setMenu] = useState(false);
@@ -185,6 +186,11 @@ export function Viewport() {
               <label className="dropdown-item">
                 <input type="checkbox" checked={showDimensions} onChange={() => useEditor.setState({ showDimensions: !showDimensions })} />
                 {t('Show pinned dimensions')}
+              </label>
+              <label className="dropdown-item">
+                <input type="checkbox" checked={showContours} disabled={!showDimensions}
+                  onChange={() => useEditor.setState({ showDimensionContours: !showContours })} />
+                {t('Show dimension contours')}
               </label>
               <label className="edge-opacity">
                 {t('Edge contrast')} <output>{Math.round(edgeOpacity * 100)}%</output>

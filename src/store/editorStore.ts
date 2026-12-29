@@ -209,6 +209,7 @@ export interface EditorState {
   showConnectors: boolean;
   showOrigin: boolean;
   showDimensions: boolean;
+  showDimensionContours: boolean;
   edgeOpacity: number;
   showSketches: boolean;
   viewCmd: { id: number; cmd: ViewCommand } | null;
@@ -421,6 +422,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
   showConnectors: true,
   showOrigin: true,
   showDimensions: true,
+  showDimensionContours: true,
   edgeOpacity: 1,
   showSketches: true,
   viewCmd: null,

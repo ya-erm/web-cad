@@ -8,6 +8,8 @@ Drag a label to position it outside the part. Dimensions are saved on the tab an
 
 As in a sketch, arrows mark the dimension limits and extension lines lead to the measurement points. For ΔX, ΔY and ΔZ the dimension line follows the chosen axis. Hover over the value to highlight the original faces, edges or vertices.
 
+Blue outlines mark the selected edge or the boundaries of a selected face. Solid segments are visible and dashed segments lie behind a surface. Hover over the value to see the part names. Turn off **Views → Show dimension contours** to keep only the dimensions.
+
 ## Measure panel
 
 There is no separate measure tool: select entities in the graphics area (or a part in the [parts list](parts)), and a panel with the results appears in the bottom-right corner of the graphics area. The panel is hidden while a feature dialog or a sketch is open.

@@ -1287,6 +1287,7 @@ const RU: Record<string, string> = {
   'Show mate connectors': 'Показывать соединители',
   'Show origin': 'Показывать начало координат',
   'Show pinned dimensions': 'Показывать закреплённые размеры',
+  'Show dimension contours': 'Показывать контуры привязок',
   'Edge contrast': 'Контраст рёбер',
   'Pin dimension': 'Закрепить размер',
   'Remove dimension': 'Удалить размер',

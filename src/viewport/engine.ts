@@ -2,7 +2,7 @@
 // handles navigation, hover/selection picking and forwards sketch editing to SketchEditor.
 
 import * as THREE from 'three';
-import { partEdges } from './partEdges';
+import { dimensionContours, partEdges } from './partEdges';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import type { Draft } from 'immer';
 import type { MateConnectorRef, MateInference, PlaneFrame, SelRef, SkEntity, Vec3 } from '../core/types';
@@ -585,6 +585,41 @@ export class Engine {
   }
 
   private measureObj: THREE.Object3D | null = null;
+
+  /** Two depth passes distinguish geometry seen directly from geometry behind another part. */
+  showDimensionContours(parts: PartMesh[], refs: SelRef[]) {
+    const segments = dimensionContours(parts, refs);
+    if (!segments.length) return;
+    const group = new THREE.Group();
+    const dashed: ReturnType<typeof lineMaterial>[] = [];
+    for (const hidden of [true, false]) {
+      for (const halo of [true, false]) {
+        const mat = lineMaterial(halo ? 0xffffff : 0x006b92, halo ? 3.5 : 1.8, {
+          dashed: hidden, opacity: halo ? 0.78 : 0.98,
+        });
+        mat.depthWrite = false;
+        mat.depthFunc = hidden ? THREE.GreaterDepth : THREE.LessEqualDepth;
+        mat.clippingPlanes = this.sectionPlanes();
+        if (hidden) dashed.push(mat);
+        const stroke = fatSegments(segments, mat);
+        stroke.renderOrder = halo ? 7 : 8;
+        group.add(stroke);
+      }
+    }
+    const scale = () => {
+      for (const mat of dashed) mat.dashScale = 0.5 / this.cam.pixelSize;
+    };
+    scale();
+    this.renderListeners.add(scale);
+    this.scene.add(group);
+    this.requestRender();
+    return () => {
+      this.renderListeners.delete(scale);
+      this.scene.remove(group);
+      disposeObject(group);
+      this.requestRender();
+    };
+  }
   private massCenterObj: THREE.Object3D | null = null;
 
   /** The measure panel's distance: a dashed segment over the model with dots at its ends (none — taken away). */
