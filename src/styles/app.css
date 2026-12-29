@@ -2713,15 +2713,12 @@ body.panel-resizing-y * {
   }
 }
 
-.dimension-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #28649b; stroke-width: 1.25 }
-.dimension-lines circle { fill: #185387; stroke: white; stroke-width: 1.5 }
-.dimension-lines:has(+ .pinned-dimension:hover) { stroke-width: 2; stroke: #064b8f }
-.dimension-lines:has(+ .pinned-dimension:hover) circle { r: 5px }
+.dimension-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; color: #1b1f23; stroke: currentColor; stroke-width: 1; filter: drop-shadow(0 0 1px white) }
+.dimension-lines circle { fill: currentColor; stroke: white; stroke-width: 1.25; r: 2.5px }
+.dimension-lines:has(+ .pinned-dimension:hover) { stroke-width: 1.5; color: #b77900 }
+.dimension-lines:has(+ .pinned-dimension:hover) circle { r: 4px }
 .pinned-dimension {
-  position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
-  padding: 3px 7px; border: 1px solid #9ebad3; border-radius: 4px;
-  background: white; color: #164875; font-size: 12px; font-weight: 500;
-  cursor: move; touch-action: none; user-select: none;
+  position: absolute; transform: translate(-50%, -50%); touch-action: none;
 }
 .pinned-dimension button, .pin-dimension {
   background: #e4effa; color: #185387; cursor: pointer; border: none;

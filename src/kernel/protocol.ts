@@ -335,6 +335,7 @@ export interface MeasureResult {
   points?: [Vec3, Vec3];
   /** Leader anchor for single-edge dimensions, including circles. */
   edgeAnchor?: Vec3;
+  straightEdge?: [Vec3, Vec3];
   /** Current topology indices for highlighting saved measurements after a rebuild. */
   resolvedRefs?: SelRef[];
   /** The segments of the distances: minimum, maximum, centre to centre. */

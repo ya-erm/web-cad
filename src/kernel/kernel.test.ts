@@ -60,6 +60,11 @@ describe('kernel', () => {
     const index = part.edges.findIndex(e => e.radius === 5);
     const rim = b.measure([{ kind: 'edge', partId: part.id, index, sig: edgeSig(part.edges[index]) }]);
     expect(rim.edgeAnchor).toEqual(part.edges[index].center);
+    expect(rim.straightEdge).toBeUndefined();
+    const line = part.edges.findIndex(e => e.dir);
+    const edge = part.edges[line];
+    expect(b.measure([{ kind: 'edge', partId: part.id, index: line, sig: edgeSig(edge) }]).straightEdge)
+      .toEqual([edge.start, edge.end]);
     const saved = b.measure([{ kind: 'edge', partId: part.id, index: -1, sig: edgeSig(part.edges[index]) }]);
     expect(saved.resolvedRefs).toMatchObject([{ kind: 'edge', partId: part.id, index }]);
     expect(rim.items.find(i => i.label === 'Diameter')?.value).toBeCloseTo(10);

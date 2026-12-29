@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Vector3 } from 'three';
 import { formatNumber, LENGTH_FACTOR } from '../core/expr';
 import { uid } from '../core/ids';
-import type { LengthUnit, PinnedDimension, SelRef, Vec3 } from '../core/types';
+import type { LengthUnit, PinnedDimension, SelRef, Vec2, Vec3 } from '../core/types';
+import { arrowTriangle, clipOutside, linear, type DimGeom } from '../sketch/dimensions';
 import { t } from '../i18n';
 import type { BuildResult, MeasureResult } from '../kernel/protocol';
 import { activeTab, useDoc } from '../store/docStore';
@@ -10,11 +11,12 @@ import { useEditor } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
 import { getEngine } from '../viewport/engineRef';
 
-type Measurement = Pick<MeasureResult, 'items' | 'lines' | 'points' | 'edgeAnchor' | 'resolvedRefs'>;
+type Measurement = Pick<MeasureResult, 'items' | 'lines' | 'points' | 'edgeAnchor' | 'straightEdge' | 'resolvedRefs'>;
 
 export function dimensionPoints(res: Measurement, item: Measurement['items'][number]): Vec3[] | undefined {
   if (item.kind !== 'length') return;
   if (item.line) return res.lines?.find(l => l.key === item.line)?.points;
+  if (res.straightEdge && item.label === 'Length') return res.straightEdge;
   if (res.edgeAnchor) return [res.edgeAnchor];
   const axis = ['ΔX', 'ΔY', 'ΔZ'].indexOf(item.label);
   if (axis >= 0 && res.points) {
@@ -66,7 +68,7 @@ function Dimension({ pin, index, build, tabId, units }: {
   const start = useRef<[number, number] | null>(null);
   const overlay = useRef<SVGSVGElement>(null);
   const leaders = useRef<SVGPathElement>(null);
-  const span = useRef<SVGPathElement>(null);
+  const arrows = useRef<SVGPathElement>(null);
   const first = useRef<SVGCircleElement>(null);
   const second = useRef<SVGCircleElement>(null);
   const label = useRef<HTMLDivElement>(null);
@@ -95,6 +97,7 @@ function Dimension({ pin, index, build, tabId, units }: {
     const el = label.current;
     const svg = overlay.current;
     if (!engine || !el || !svg || !points || !anchors) return;
+    const halfWidth = el.offsetWidth / 2 + 3;
     const place = () => {
       const w = engine.container.clientWidth, h = engine.container.clientHeight;
       const project = (point: Vec3) => {
@@ -112,26 +115,41 @@ function Dimension({ pin, index, build, tabId, units }: {
       el.style.top = y + 'px';
       first.current?.setAttribute('transform', `translate(${a.x} ${a.y})`);
       second.current?.setAttribute('transform', `translate(${end.x} ${end.y})`);
-      const left = `${a.x + dx} ${a.y + dy}`, right = `${b.x + dx} ${b.y + dy}`;
-      leaders.current?.setAttribute('d', `M${a.x} ${a.y}L${left}` +
-        (points.length === 2 ? `M${end.x} ${end.y}L${right}` : ''));
-      span.current?.setAttribute('d', `M${left}L${right}`);
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const geom: DimGeom = length > 1
+        ? linear([a.x, a.y], [b.x, b.y], [(b.x - a.x) / length, (b.y - a.y) / length], [x, y], 1, [end.x, end.y])
+        : { segs: [a.x, a.y, x, y], arrows: [{ tip: [a.x, a.y], dir: [a.x - x, a.y - y] }], label: [x, y] };
+      if (length <= 1 && Math.hypot(end.x - a.x, end.y - a.y) > 1) {
+        geom.segs.push(end.x, end.y, x, y);
+        geom.arrows.push({ tip: [end.x, end.y], dir: [end.x - x, end.y - y] });
+      }
+      const gap: Vec2[] = [[x - halfWidth, y - 9], [x + halfWidth, y - 9], [x + halfWidth, y + 9], [x - halfWidth, y + 9]];
+      let path = '';
+      const s = geom.segs;
+      for (let i = 0; i < s.length; i += 4) {
+        for (const [p, q] of clipOutside([s[i], s[i + 1]], [s[i + 2], s[i + 3]], gap)) path += `M${p}L${q}`;
+      }
+      leaders.current?.setAttribute('d', path);
+      arrows.current?.setAttribute('d', geom.arrows.map(({ tip, dir }) => {
+        const t = arrowTriangle(tip, dir, 11);
+        return `M${t[0]} ${t[1]}L${t[3]} ${t[4]}L${t[6]} ${t[7]}Z`;
+      }).join(''));
     };
     place();
     engine.renderListeners.add(place);
     return () => { engine.renderListeners.delete(place); };
-  }, [points, anchors, dx, dy]);
+  }, [points, anchors, dx, dy, units]);
   if (result === undefined) return null;
   const prefix = pin.label === 'Diameter' ? '⌀' : pin.label === 'Radius' ? 'R' :
     pin.label.startsWith('Δ') ? pin.label + ' ' : '';
   return <>
     {points && <svg ref={overlay} className="dimension-lines" aria-hidden="true">
-      <path ref={leaders} strokeDasharray={points.length === 2 ? '5 3' : undefined} />
-      {points.length === 2 && <path ref={span} />}
+      <path ref={leaders} />
+      <path ref={arrows} fill="currentColor" stroke="none" />
       <circle ref={first} r="3.5" />
       {points.length === 2 && <circle ref={second} r="3.5" />}
     </svg>}
-    <div className="pinned-dimension" ref={label} title={t(pin.label)}
+    <div className="pinned-dimension dim-label" ref={label} title={t(pin.label)}
       onPointerEnter={() => { if (points) useEditor.getState().setListHover(refs); }}
       onPointerLeave={() => {
         const editor = useEditor.getState();

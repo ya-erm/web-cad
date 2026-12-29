@@ -6,7 +6,7 @@ In a Part Studio or assembly, select an edge for its length, radius or diameter.
 
 Drag a label to position it outside the part. Dimensions are saved on the tab and recomputed from their geometry. A lost reference displays **Missing reference**. Hover over a label and click **×** to remove it. To temporarily hide all labels, turn off **Views → Show pinned dimensions**.
 
-Dots mark the measurement points on the model. Dashed lines connect them to the solid dimension line. For ΔX, ΔY and ΔZ the dimension line follows the chosen axis. Hover over the label to highlight the original faces, edges or vertices.
+As in a sketch, arrows mark the dimension limits and extension lines lead to the measurement points. For ΔX, ΔY and ΔZ the dimension line follows the chosen axis. Hover over the value to highlight the original faces, edges or vertices.
 
 ## Measure panel
 

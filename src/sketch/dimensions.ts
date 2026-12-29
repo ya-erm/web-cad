@@ -34,7 +34,7 @@ function radiusOf(e: { type: string }, map: EntityMap, id: string): { c: Vec2; r
 }
 
 /** Linear dimension between a and b along direction `axis` (unit), label near `L`. */
-function linear(a: Vec2, b: Vec2, axis: Vec2, L: Vec2, px: number): DimGeom {
+export function linear(a: Vec2, b: Vec2, axis: Vec2, L: Vec2, px: number, endAnchor = b): DimGeom {
   const n = perp(axis);
   // offset of the dimension line from a along n, through L
   const off = dot(sub(L, a), n);
@@ -53,7 +53,7 @@ function linear(a: Vec2, b: Vec2, axis: Vec2, L: Vec2, px: number): DimGeom {
     segs.push(start[0], start[1], end[0], end[1]);
   };
   extLine(a, A);
-  extLine(b, B);
+  extLine(endAnchor, B);
   // dimension line spans A..B and extends to the label if outside
   const t = (p: Vec2) => dot(sub(p, A), axis);
   const tB = t(B);
@@ -71,6 +71,41 @@ function linear(a: Vec2, b: Vec2, axis: Vec2, L: Vec2, px: number): DimGeom {
     { tip: B, dir: inside ? dirAB : mul(dirAB, -1) },
   ];
   return { segs, arrows, label: P(tL) };
+}
+
+/** Parts of segment ab outside the convex polygon (Cyrus–Beck). */
+export function clipOutside(a: Vec2, b: Vec2, poly: Vec2[]): [Vec2, Vec2][] {
+  const d: Vec2 = [b[0] - a[0], b[1] - a[1]];
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    area += p[0] * q[1] - q[0] * p[1];
+  }
+  const s = area >= 0 ? 1 : -1;
+  let t0 = 0;
+  let t1 = 1;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    // outward normal of edge p→q
+    const n: Vec2 = [s * (q[1] - p[1]), -s * (q[0] - p[0])];
+    const num = n[0] * (p[0] - a[0]) + n[1] * (p[1] - a[1]);
+    const den = n[0] * d[0] + n[1] * d[1];
+    if (Math.abs(den) < 1e-15) {
+      if (num < 0) return [[a, b]];
+      continue;
+    }
+    const t = num / den;
+    if (den > 0) t1 = Math.min(t1, t);
+    else t0 = Math.max(t0, t);
+    if (t0 >= t1) return [[a, b]];
+  }
+  const P = (t: number): Vec2 => [a[0] + d[0] * t, a[1] + d[1] * t];
+  const out: [Vec2, Vec2][] = [];
+  if (t0 > 1e-9) out.push([a, P(t0)]);
+  if (t1 < 1 - 1e-9) out.push([P(t1), b]);
+  return out;
 }
 
 /** Default label position for a new dimension. */

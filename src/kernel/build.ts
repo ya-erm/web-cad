@@ -377,6 +377,7 @@ export class StudioBuilder {
     const st = this.current;
     const items: MeasureResult['items'] = [];
     let edgeAnchor: Vec3 | undefined;
+    let straightEdge: [Vec3, Vec3] | undefined;
     const resolvedRefs = refs.slice();
     const shapes: R.AnyShape[] = [];
     // per selection: its centre or axis, and its direction (a line's, a plane's normal) — for two of them
@@ -462,6 +463,7 @@ export class StudioBuilder {
         shapes.push(edge);
         if (refs.length === 1) {
           edgeAnchor = info.center;
+          if (info.dir) straightEdge = [info.start, info.end];
           items.push({ label: 'Length', value: info.length, kind: 'length' });
           if (info.radius) {
             items.push({ label: 'Radius', value: info.radius, kind: 'length' });
@@ -543,7 +545,7 @@ export class StudioBuilder {
       }
       items.push({ label: 'Total volume', value: vol, kind: 'volume' });
     }
-    return { items, points, lines, volumes, centerOfMass, edgeAnchor, resolvedRefs };
+    return { items, points, lines, volumes, centerOfMass, edgeAnchor, straightEdge, resolvedRefs };
   }
 
   /**
