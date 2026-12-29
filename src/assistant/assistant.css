@@ -240,7 +240,15 @@
 .ai-inspector > header strong { flex:1; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .ai-inspector > p, .ai-transcript { padding:16px 20px }
 .ai-transcript { overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain; container-type:inline-size }
-.ai-scroll-edge { height:1px }
+.ai-scroll-edge { height:1px; pointer-events:none }
+/* Only stick while the observer is disconnected. Keep the scroll height unchanged. */
+.ai-scroll-edge:has(.ai-status) { position:sticky; z-index:2; display:flex; justify-content:center }
+.ai-scroll-edge:first-child { top:10px }
+.ai-scroll-edge:last-child { bottom:10px; align-items:flex-end }
+.ai-scroll-edge .ai-status {
+  flex:none; height:fit-content; padding:5px 12px; border-radius:16px; background:var(--accent-soft);
+  color:var(--accent); font-size:12px; font-weight:500; box-shadow:0 1px 5px #14284224;
+}
 .ai-post + .ai-post { margin-top:18px }
 .ai-byline { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin-bottom:6px }
 .ai-byline span, .ai-byline time, .ai-trace, .ai-post small { color:var(--text-2); font-size:12px }

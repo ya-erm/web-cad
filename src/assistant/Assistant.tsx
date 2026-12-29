@@ -19,6 +19,7 @@ import { failure, tr } from './locale';
 import { prepare, type Proposal } from './proposal';
 import { PreviewCard } from './PreviewCard';
 import { Answer } from './Answer';
+import { Status } from './Status';
 import { statusText, type SavedPreview } from './changes';
 import { activityOf, openSession, sameSession, updateSession, type Session } from './sessions';
 import { groupDialogs, sameScope, type Scope } from './chatScope';
@@ -76,12 +77,6 @@ export default function Assistant({ user, doc, access: rights, open, selected, n
 }
 
 type Owner = Pick<Props,'user'|'doc'>;
-function Status({text}:{text:string}) {
-  return <div className="ai-status" role="status">
-    {text.replace(/…$/, '')}
-    <span aria-hidden="true"><i/><i/><i/></span>
-  </div>;
-}
 
 function Dialogs({ user,doc,sessions,select,removed }: Owner & {
   sessions: Session[]; select(id?: string, title?: string, origin?:Scope):void; removed(id:string, origin?:Scope):void;

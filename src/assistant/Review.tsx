@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Icon } from '../ui/icons';
 import { PreviewCard } from './PreviewCard';
 import { Answer } from './Answer';
+import { Status } from './Status';
 import { review, type ReviewPage, type ReviewTarget, type ReviewTask } from './client';
 import { failure, tr } from './locale';
 import { jobLabel } from './tasks';
@@ -113,13 +114,15 @@ export function Review({user,author,target,close}:Props) {
         warn('');
         move(error ? {...cursor} : {...target});
       }}>
-        {error?tr('Повторить','Retry'):loading?tr('Загрузка…','Loading…'):tr('Обновить','Refresh')}
+        {error?tr('Повторить','Retry'):loading && !cursor.before && !cursor.after?tr('Загрузка…','Loading…'):tr('Обновить','Refresh')}
       </button>
       <button className="icon-btn danger" aria-label={tr('Закрыть','Close')} onClick={close}><Icon name="close" size={18}/></button>
     </header>
     {error && <p role="alert">{error}</p>}
-    {page && <section ref={transcript} className="ai-transcript" aria-busy={loading}>
-        <div className="ai-scroll-edge" aria-hidden="true"/>
+    {page && <section ref={transcript} className="ai-transcript">
+        <div className="ai-scroll-edge">
+          {loading && cursor.before!=null && <Status text={tr('Загружаю предыдущие сообщения','Loading earlier messages')}/>}
+        </div>
         {page.messages.map((m,i)=>{
           const selected=m.task?.id!=null && m.task.id===target.id;
           const correction=m.who==='user' && page.messages[i-1]?.preview?.status==='revised';
@@ -139,7 +142,9 @@ export function Review({user,author,target,close}:Props) {
             {m.preview && <PreviewCard preview={m.preview} caption={m.preview.caption}/>}
           </article>;
         })}
-        <div className="ai-scroll-edge" aria-hidden="true"/>
+        <div className="ai-scroll-edge">
+          {loading && cursor.after!=null && <Status text={tr('Загружаю следующие сообщения','Loading later messages')}/>}
+        </div>
       </section>}
   </dialog>,document.body);
 }
