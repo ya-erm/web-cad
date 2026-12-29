@@ -26,9 +26,16 @@ export function sheetNumber(v: number, digits: number, comma = false): string {
   return comma ? s.replace('.', ',') : s;
 }
 
+export function parseViewScale(input: string): number | undefined {
+  const match = /^\s*(\d+(?:[.,]\d+)?)\s*(?::\s*(\d+(?:[.,]\d+)?))?\s*$/.exec(input);
+  if (!match) return;
+  const scale = Number(match[1].replace(',', '.')) / Number(match[2]?.replace(',', '.') ?? 1);
+  return scale > 0 && Number.isFinite(scale) && Number.isFinite(1 / scale) ? scale : undefined;
+}
+
 export function scaleLabel(s: number, comma = false): string {
-  if (s >= 1) return `${sheetNumber(s, 2, comma)}:1`;
-  return `1:${sheetNumber(1 / s, 2, comma)}`;
+  if (s >= 1) return `${sheetNumber(s, 6, comma)}:1`;
+  return `1:${sheetNumber(1 / s, 6, comma)}`;
 }
 
 export function sheetSize(d: DrawingData): [number, number] {
@@ -179,6 +186,13 @@ export const VIEW_NAMES: Record<ViewOrientation, string> = {
 export function viewPrims(v: DrawingView, proj: ProjectionData | undefined, views: DrawingView[] = [], comma = false): Prim2D[] {
   if (!proj) return [];
   const out: Prim2D[] = [];
+  const strength = (v.partColors ?? 0) / 100;
+  if (strength > 0) for (const group of proj.fills ?? []) {
+    const color = group.color.replace(/[\da-f]{2}/gi, hex =>
+      Math.round(255 + (parseInt(hex, 16) - 255) * strength).toString(16).padStart(2, '0'));
+    const rings = group.paths.map(path => path.map(p => toSheet(v, proj, p)));
+    out.push({ t: 'fill', color, pts: rings[0], subpaths: rings.slice(1) });
+  }
   for (const e of proj.edges) {
     if (e.hidden && !v.showHidden) continue;
     const pts = e.pts.map((p) => toSheet(v, proj, p));
@@ -317,12 +331,38 @@ export function clipPolyline(pts: Vec2[], c: Vec2, r: number): Vec2[][] {
   return out;
 }
 
+// Clip compound fills against an inscribed polygon. Keep ring parity for holes.
+function clipRing(path: Vec2[], c: Vec2, r: number): Vec2[] {
+  const sides = 128, limit = r * Math.cos(Math.PI / sides);
+  for (let i = 0; i < sides && path.length; i++) {
+    const angle = i * 2 * Math.PI / sides, x = Math.cos(angle), y = Math.sin(angle);
+    const distance = (p: Vec2) => (p[0] - c[0]) * x + (p[1] - c[1]) * y - limit;
+    const next: Vec2[] = [];
+    let a = path[path.length - 1], da = distance(a);
+    for (const b of path) {
+      const db = distance(b);
+      if ((da > 0) !== (db > 0)) {
+        const t = da / (da - db);
+        next.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+      }
+      if (db <= 0) next.push(b);
+      a = b;
+      da = db;
+    }
+    path = next;
+  }
+  return path;
+}
+
 /** Primitives cut to a circle (a detail view): lines and polylines clipped, the rest kept when it is inside. */
 export function clipToCircle(prims: Prim2D[], c: Vec2, r: number): Prim2D[] {
   const inside = (p: Vec2) => Math.hypot(p[0] - c[0], p[1] - c[1]) <= r;
   const out: Prim2D[] = [];
   for (const p of prims) {
-    if (p.t === 'line' || p.t === 'poly') {
+    if (p.t === 'fill' && p.subpaths) {
+      const [pts, ...subpaths] = [p.pts, ...p.subpaths].map(path => clipRing(path, c, r)).filter(path => path.length >= 3);
+      if (pts) out.push({ ...p, pts, subpaths });
+    } else if (p.t === 'line' || p.t === 'poly') {
       const pts = p.t === 'line' ? [p.a, p.b] : p.closed ? [...p.pts, p.pts[0]] : p.pts;
       for (const piece of clipPolyline(pts, c, r))
         out.push(piece.length === 2 ? { t: 'line', a: piece[0], b: piece[1], style: p.style } : { t: 'poly', pts: piece, style: p.style });

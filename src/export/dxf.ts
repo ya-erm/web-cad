@@ -381,6 +381,7 @@ export function writeDXF(prims: Prim2D[], opts: DXFOptions = {}): string {
         break;
       }
       case 'fill':
+        if (p.subpaths) break; // keep model views as editable linework in DXF
         for (const [i, j, m] of triangulate(p.pts)) solid(p.pts[i], p.pts[j], p.pts[m]);
         break;
     }

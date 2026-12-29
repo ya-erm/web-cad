@@ -197,7 +197,7 @@ export async function openHeadless(doc: CadDocument, wasmPath: string): Promise<
       let built: Promise<StudioBuilder> | null = null;
       const b = () => (built ??= get!());
       return {
-        projection: async (r) => ({ type: 'projection', reqId: 0, ...(await b()).projection(r.partIds, r.orientation, r.hidden, { axes: r.axes, section: r.section, breakout: r.breakout }) }),
+        projection: async (r) => ({ type: 'projection', reqId: 0, ...(await b()).projection(r.partIds, r.orientation, r.hidden, { colors: r.colors, axes: r.axes, section: r.section, breakout: r.breakout }) }),
         viewAnchor: async (r) => (await b()).viewAnchor(r.partIds, r.axes, r.p, r.circle, r.lineTo, r.cut),
         viewRefs: async (r) => (await b()).viewRefs(r.axes, r.refs, r.cut, r.near, r.partIds),
       };

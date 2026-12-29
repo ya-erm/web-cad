@@ -196,7 +196,8 @@ function pageContent(prims: Prim2D[], embedded?: FontUse): string {
       case 'fill':
         if (p.pts.length < 3) break;
         setFill(color);
-        ops.push(...polyPath(p.pts, true), 'f');
+        for (const ring of [p.pts, ...(p.subpaths ?? [])]) ops.push(...polyPath(ring, true));
+        ops.push(p.subpaths ? 'f*' : 'f');
         break;
       case 'arrow':
         setFill(color);

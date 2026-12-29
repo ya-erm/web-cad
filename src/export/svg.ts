@@ -87,6 +87,10 @@ function primElement(p: Prim2D, color: string): string {
       return p.closed ? `<polygon points="${pts(p.pts)}"/>` : `<polyline points="${pts(p.pts)}"/>`;
     case 'fill':
       if (p.pts.length < 3) return '';
+      if (p.subpaths) {
+        const path = [p.pts, ...p.subpaths].map(ring => 'M' + pts(ring) + 'Z').join('');
+        return `<path d="${path}" fill="${escapeXml(color)}" fill-rule="evenodd" stroke="none"/>`;
+      }
       return `<polygon points="${pts(p.pts)}" fill="${escapeXml(color)}" stroke="none"/>`;
     case 'arrow':
       return `<polygon points="${pts(arrowTriangle(p))}" fill="${escapeXml(color)}" stroke="none"/>`;

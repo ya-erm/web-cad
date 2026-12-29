@@ -4,7 +4,7 @@
 
 In a Part Studio or assembly, select an edge for its length, radius or diameter. Select two entities for a distance. Click **+** beside the desired value in the lower-right panel. You can pin multiple dimensions, including center distances and ΔX, ΔY, ΔZ components.
 
-Drag a label to position it outside the part. Dimensions are saved on the tab and recomputed from their geometry. A lost reference displays **Missing reference**. Hover over a label and click **×** to remove it. To temporarily hide all labels, turn off **Views → Show pinned dimensions**.
+Drag a label to position it outside the part. Its offset scales with the model while the text stays the same size. Older dimensions use the zoom level at first display. Drag the label to save its reference scale in the document. Dimensions are saved on the tab and recomputed from their geometry. A lost reference displays **Missing reference**. Hover over a label and click **×** to remove it. To temporarily hide all labels, turn off **Views → Show pinned dimensions**.
 
 As in a sketch, arrows mark the dimension limits and extension lines lead to the measurement points. For ΔX, ΔY and ΔZ the dimension line follows the chosen axis. Hover over the value to highlight the original faces, edges or vertices.
 

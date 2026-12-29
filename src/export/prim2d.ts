@@ -34,7 +34,7 @@ export type Prim2D =
       vAlign?: 'baseline' | 'middle' | 'top';
     } & PrimBase)
   | ({ t: 'arrow'; tip: Vec2; dir: Vec2; size: number } & PrimBase) // filled triangular arrowhead pointing along dir
-  | ({ t: 'fill'; pts: Vec2[] } & PrimBase); // filled polygon (e.g. title block shading)
+  | ({ t: 'fill'; pts: Vec2[]; subpaths?: Vec2[][] } & PrimBase); // optional even-odd rings for part colours
 
 export type TextPrim = Extract<Prim2D, { t: 'text' }>;
 
@@ -272,6 +272,7 @@ export function primBounds(prims: Prim2D[]): Bounds2D {
       case 'poly':
       case 'fill':
         for (const q of p.pts) add(q[0], q[1]);
+        if (p.t === 'fill') for (const ring of p.subpaths ?? []) for (const q of ring) add(q[0], q[1]);
         break;
       case 'arrow':
         for (const q of arrowTriangle(p)) add(q[0], q[1]);

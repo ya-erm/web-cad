@@ -8,6 +8,7 @@ import { perpendicular as perpendicularTo, v3 } from '../core/math';
 import { FeatureError, bboxOf, bodiesOf, compoundOf, isSurface, prism, type Shape3D } from './geom';
 import { rotationMatrix } from '../assembly/compose';
 import { applyFeature, type SourceBuild, type SourceLookup } from './features';
+import { viewColors } from './viewColors';
 import { exportMesh, meshedForExport, meshPart, topologyOf } from './meshing';
 import { copyFaceColors, faceColorsOf, mapFaceColors } from './faceColors';
 import type {
@@ -745,8 +746,8 @@ export class StudioBuilder {
     partIds: string[],
     orientation: ViewOrientation,
     withHidden: boolean,
-    opts: { axes?: ViewAxes; section?: SectionCut; breakout?: Breakout } = {},
-  ): { edges: ProjectedEdge[]; bounds: [Vec2, Vec2] | null; sections?: SectionFace[] } {
+    opts: { colors?: boolean; axes?: ViewAxes; section?: SectionCut; breakout?: Breakout } = {},
+  ): { edges: ProjectedEdge[]; bounds: [Vec2, Vec2] | null; sections?: SectionFace[]; fills?: ReturnType<typeof viewColors> } {
     let items = this.shapesFor(partIds);
     const { n, x } = opts.axes ?? VIEW_AXES[orientation];
     const y = v3.cross(n, x);
@@ -791,7 +792,7 @@ export class StudioBuilder {
       }
       items = cut;
     }
-    if (!items.length) return { edges: [], bounds: null, ...(cutting ? { sections } : {}) };
+    if (!items.length) return { edges: [], bounds: null, fills: [], ...(cutting ? { sections } : {}) };
     const shape = compoundOf(items.map((i) => i.shape));
     const oc = R.getOC();
     const ax2 = R.makeAx2([0, 0, 0], n, x);
@@ -906,6 +907,9 @@ export class StudioBuilder {
     }
     return {
       edges,
+      ...(opts.colors ? { fills: viewColors(items.map(it => ({
+        color: it.color, mesh: () => exportMesh(it.shape, Math.max(0.001, Math.max(hi[0] - lo[0], hi[1] - lo[1]) / 6000), 0.12),
+      })), { n, x }, lo, hi) } : {}),
       bounds: edges.length ? [lo, hi] : null,
       ...(cutting ? { sections } : {}),
       ...(holes.length ? { holes } : {}),

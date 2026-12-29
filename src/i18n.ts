@@ -1061,6 +1061,9 @@ const RU: Record<string, string> = {
   'Author': 'Автор',
   'Note': 'Примечание',
   'Show hidden lines': 'Показывать невидимые линии',
+  'Part colors': 'Цвет деталей',
+  'Custom scale…': 'Свой масштаб…',
+  'Enter a positive scale, e.g. 1:8': 'Введите положительный масштаб, например 1:8',
   'Delete view': 'Удалить вид',
   // hints & misc
   'Click to place points. Esc or double-click ends the chain.': 'Щёлкайте, чтобы ставить точки. Esc или двойной щелчок завершает цепочку.',

@@ -64,6 +64,7 @@ import {
   frameRect,
   offsetForLevel,
   scaleLabel,
+  parseViewScale,
   sheetSize,
   STD_SCALES,
   titleBlockContent,
@@ -95,7 +96,7 @@ function studioKeyOf(s: PartStudioTab, doc?: CadDocument) {
 
 async function ensureBuilt(doc: CadDocument, studio: PartStudioTab) {
   // built as its chosen configuration has it, after the Part Studios it derives from
-  const inputs = [studio.features, studio.configuration, studio.configChoice, ...derivedInputs(doc, studio)];
+  const inputs = [studio.parts, studio.rollback, studio.features, studio.configuration, studio.configChoice, ...derivedInputs(doc, studio)];
   const built = builtStudios.get(studio.id) as unknown[] | undefined;
   if (built?.length === inputs.length && built.every((x, i) => x === inputs[i]) && !useEditor.getState().editing) return;
   const upTo = studio.rollback ?? studio.features.length;
@@ -112,7 +113,7 @@ async function ensureBuilt(doc: CadDocument, studio: PartStudioTab) {
 /** What a view's projection depends on besides the Part Studio: the axes it is seen along, its section, its parts. */
 function viewGeometry(v: DrawingView, views: DrawingView[]) {
   const req = projectionRequest(v, views);
-  return `${JSON.stringify([req.axes ?? v.orientation, req.section ?? null, req.breakout ?? null])}|${v.partIds.join(',')}|${v.showHidden}`;
+  return `${JSON.stringify([req.axes ?? v.orientation, req.section ?? null, req.breakout ?? null])}|${v.partIds.join(',')}`;
 }
 
 function viewKey(v: DrawingView, views: DrawingView[], src: ViewSource) {
@@ -293,16 +294,19 @@ function useProjections(doc: CadDocument, drawing: DrawingData) {
         // a detail view shows its parent's projection
         if (!src || v.detail) continue;
         const key = viewKey(v, drawing.views, src);
-        if (projCache.has(key) || pending.current.has(key)) continue;
-        pending.current.add(key);
+        const req = projectionRequest(v, drawing.views);
+        const cached = projCache.get(key);
+        const job = key + (req.colors ? '|color' : '|lines');
+        if ((cached && (!req.colors || cached.fills)) || pending.current.has(job)) continue;
+        pending.current.add(job);
         try {
           await src.ensure();
-          const res = await kernel().projection({ studioKey: src.key, partIds: v.partIds, orientation: v.orientation, hidden: true, ...projectionRequest(v, drawing.views) });
-          projCache.set(key, { ...res, key });
+          const res = await kernel().projection({ studioKey: src.key, partIds: v.partIds, orientation: v.orientation, hidden: true, ...req });
+          if (req.colors || !projCache.has(key)) projCache.set(key, { ...res, key });
         } catch (e) {
           console.error(e);
         } finally {
-          pending.current.delete(key);
+          pending.current.delete(job);
         }
         // always repaint: a newer effect run may be waiting on this key
         force((n) => n + 1);
@@ -325,6 +329,35 @@ function useProjections(doc: CadDocument, drawing: DrawingData) {
 // ---------------------------------------------------------------------------
 // SVG rendering of primitives (Y-up sheet coordinates inside a flipped group)
 // ---------------------------------------------------------------------------
+
+function ViewScale({ value, comma, apply }: { value: number; comma: boolean; apply: (scale: number) => void }) {
+  const [draft, setDraft] = useState<string>();
+  if (draft !== undefined) {
+    const scale = parseViewScale(draft);
+    const commit = () => {
+      if (scale && draft !== scaleLabel(value, comma)) apply(scale);
+      setDraft(undefined);
+    };
+    return <div>
+      <input type="text" autoFocus aria-label={t('Scale')} value={draft} placeholder="1:8"
+        onFocus={e => e.target.select()} onChange={e => setDraft(e.target.value)}
+        aria-invalid={!scale} onBlur={commit} onKeyDown={e => {
+          e.stopPropagation();
+          if (e.key === 'Escape') setDraft(undefined);
+          if (e.key === 'Enter' && scale) e.currentTarget.blur();
+        }} />
+      {!scale && <small role="alert">{t('Enter a positive scale, e.g. 1:8')}</small>}
+    </div>;
+  }
+  return <select aria-label={t('Scale')} value={String(value)} onChange={e => {
+    if (e.target.value === 'custom') setDraft(scaleLabel(value, comma));
+    else apply(Number(e.target.value));
+  }}>
+    {[...new Set([...STD_SCALES, 1 / 8, value])].sort((a, b) => b - a).map(s =>
+      <option key={s} value={String(s)}>{scaleLabel(s, comma)}</option>)}
+    <option value="custom">{t('Custom scale…')}</option>
+  </select>;
+}
 
 function PrimSvg({ p, color }: { p: Prim2D; color?: string }) {
   const st = STYLE_DEFAULTS[p.style ?? 'visible'];
@@ -364,6 +397,7 @@ function PrimSvg({ p, color }: { p: Prim2D; color?: string }) {
       return <polygon points={pts.map((q) => q.join(',')).join(' ')} fill={stroke} stroke="none" />;
     }
     case 'fill':
+      if (p.subpaths) return <path d={[p.pts, ...p.subpaths].map(r => 'M' + r.join(' ') + 'Z').join('')} fillRule="evenodd" fill={p.color} stroke="none" />;
       return <polygon points={p.pts.map((q) => q.join(',')).join(' ')} fill={p.color ?? '#eee'} stroke="none" />;
     case 'text': {
       const anchor = p.align === 'center' ? 'middle' : p.align === 'right' ? 'end' : 'start';
@@ -1936,27 +1970,26 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
               <div className="fd-row">
                 <label>{t('Scale')}</label>
                 <div className="fd-control">
-                  <select
-                    value={String(selView.scale)}
-                    onChange={(e) =>
-                      upd((dd) => {
-                        const s = Number(e.target.value);
-                        for (const v of dd.views) if (sameScale(v, selView)) v.scale = s;
-                      })
-                    }
-                  >
-                    {[...new Set([...STD_SCALES, selView.scale])].map((s) => (
-                      <option key={s} value={String(s)}>
-                        {scaleLabel(s, comma)}
-                      </option>
-                    ))}
-                  </select>
+                  <ViewScale key={selView.id} value={selView.scale} comma={comma} apply={scale => upd(dd => {
+                    for (const v of dd.views) if (sameScale(v, selView)) v.scale = scale;
+                  })} />
                 </div>
               </div>
               <label className="fd-check">
                 <input type="checkbox" checked={selView.showHidden} onChange={(e) => upd((dd) => void (dd.views.find((x) => x.id === selView.id)!.showHidden = e.target.checked))} />
                 {t('Show hidden lines')}
               </label>
+              <div className="fd-row">
+                <label htmlFor="part-colors">{t('Part colors')}</label>
+                <div className="fd-control" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input id="part-colors" type="range" min="0" max="100" style={{ minWidth: 0, flex: 1 }}
+                    value={selView.partColors ?? 0} onChange={e => {
+                      const value = e.target.valueAsNumber;
+                      upd(dd => { dd.views.find(v => v.id === selView.id)!.partColors = value; }, 'colors-' + selView.id);
+                    }} />
+                  <output style={{ minWidth: '4ch', textAlign: 'right' }}>{selView.partColors ?? 0}%</output>
+                </div>
+              </div>
               {selView.brokenOut && (
                 // its local section: how deep it opens the parts (from their front), or take it away
                 <div className="fd-row">
@@ -2183,7 +2216,8 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
           </button>
           <div style={{ flex: 1 }} />
           <div className="menu-wrap">
-            <button className="btn small" onClick={() => setMenu(menu === 'export' ? null : 'export')}>
+            <button className="btn small" disabled={d.views.some(v => v.partColors && !proj(v)?.fills)}
+              onClick={() => setMenu(menu === 'export' ? null : 'export')}>
               <Icon name="download" size={14} /> {t('Export')}
             </button>
             {menu === 'export' && (

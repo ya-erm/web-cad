@@ -275,6 +275,10 @@ export async function runDrawingOps(doc: CadDocument, ops: DrawingOp[], host: Dr
           [v.x, v.y] = op.at ?? [(f.x0 + f.x1) / 2, (top + f.y1) / 2];
         }
         if (op.from !== undefined && op.scale !== undefined) v.scale = scaleOf(op.scale);
+        if (op.partColors !== undefined) {
+          if (!Number.isFinite(op.partColors) || op.partColors < 0 || op.partColors > 100) throw new AgentError('partColors must be 0–100');
+          v.partColors = op.partColors;
+        }
         dr.views.push(v);
         changed.add(tab!.name);
         return;

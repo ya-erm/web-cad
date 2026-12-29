@@ -118,7 +118,7 @@ async function handle(req: WorkerRequest) {
       return;
     }
     case 'projection': {
-      const r = builderFor(req.studioKey).projection(req.partIds, req.orientation, req.hidden, { axes: req.axes, section: req.section, breakout: req.breakout });
+      const r = builderFor(req.studioKey).projection(req.partIds, req.orientation, req.hidden, { colors: req.colors, axes: req.axes, section: req.section, breakout: req.breakout });
       post({ type: 'projection', reqId: req.reqId, ...r });
       return;
     }

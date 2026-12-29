@@ -50,6 +50,8 @@ Click the title block at the bottom right of the sheet, **Title block** in the t
 
 - The **Views** list shows all views and their scale. Click a view in the list or on the sheet to select it.
 - Drag views with the mouse (with the select tool: a frame and the move cursor show on hover). Projected views stay aligned with their parent view; a view's dimensions and callouts move with it.
+- In **View properties**, choose **Scale → Custom scale…**, enter a ratio such as `1:7.5` and press Enter. Press Esc to cancel. **1:8** is also available directly.
+- **Part colors** controls the selected view only. At 0% the view shows linework alone. At 100% parts have their original colors. PDF and SVG include the fills. DXF keeps the linework without part fills.
 - **View properties**: **Orientation**, **Scale** (also changes linked projected views at once), **Show hidden lines**, **Configuration** (when the Part Studio has a [configuration](configurations#uses): the view's own variant, also together with its linked projected views), **Label**, **Delete view**.
 - A **view label** (your own or a section's letters "A–A") is dragged on its own; double-click it to edit its text.
 - **Right-click** opens the menu of what is under the cursor: for a view — **Local section**, **Section…**, **Detail view…**, hidden lines on or off, **Do not align with its parent view** / **Align with its parent view** (projected views and sections), **Delete view**; for a section and its cutting line — also **Edit cutting line** and **Opposite direction**; for a label — **Edit label** and **Put the label back above the view**; on an empty sheet — **Zoom to fit**.

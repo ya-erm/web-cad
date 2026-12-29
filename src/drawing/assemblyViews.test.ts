@@ -47,6 +47,9 @@ describe('Assembly views on drawings', () => {
       ['B', 'Plate <2>'],
     ]);
     const top = asm.projection([], 'top', false);
+    expect(top.fills).toBeUndefined();
+    const colored = asm.projection([], 'top', false, { colors: true });
+    expect(colored.fills?.[0].paths).toHaveLength(4); // two plates and both holes
     expect(top.bounds?.[0].map((v) => Math.round(v * 1e6) / 1e6)).toEqual([-10, -10]);
     expect(top.bounds?.[1].map((v) => Math.round(v * 1e6) / 1e6)).toEqual([35, 10]);
     // each instance's hole, turned with it; counted apart

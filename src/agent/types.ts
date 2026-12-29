@@ -599,6 +599,7 @@ export type DrawingOp =
       at?: [number, number];
       scale?: ScaleSpec;
       hidden?: boolean;
+      partColors?: number;
       parts?: string[];
       from?: ViewQuery;
       direction?: 'right' | 'left' | 'up' | 'down';

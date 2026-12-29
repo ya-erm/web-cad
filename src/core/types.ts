@@ -801,6 +801,7 @@ export interface DrawingView {
   y: number;
   scale: number;
   showHidden: boolean;
+  partColors?: number; // percent of original colour over white
   /** For projected views: the parent view they stay aligned with; for section and detail views — the view they are made from. */
   parent?: string;
   label?: string;
@@ -956,6 +957,8 @@ export interface PinnedDimension {
   refs: SelRef[];
   label: string;
   offset: [number, number];
+  /** Model units per CSS pixel when the offset was set. */
+  offsetPixelSize?: number;
 }
 
 export interface PartStudioTab {

@@ -346,6 +346,7 @@ export interface MeasureResult {
 }
 
 export interface ProjectionRequest {
+  colors?: boolean;
   type: 'projection';
   reqId: number;
   /** Part studio feature state is taken from the last build of that studio (studioKey). */
@@ -425,6 +426,7 @@ export interface ProjectedEdge {
 }
 
 export interface ProjectionResult {
+  fills?: { color: string; paths: Vec2[][] }[];
   type: 'projection';
   reqId: number;
   edges: ProjectedEdge[];

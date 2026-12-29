@@ -53,20 +53,21 @@ export type SourceOf = (tab: DocTab | undefined, configuration?: Record<string, 
 // ---------------------------------------------------------------------------
 
 /** The kernel's projection of a view: a section view — along its own axes, cut by its plane. */
-export function projectionRequest(v: DrawingView, views: DrawingView[]): Pick<Req<ProjectionRequest>, 'axes' | 'section' | 'breakout'> {
+export function projectionRequest(v: DrawingView, views: DrawingView[]): Pick<Req<ProjectionRequest>, 'axes' | 'section' | 'breakout' | 'colors'> {
+  const colors = (v.partColors ?? 0) > 0 || views.some(d => d.detail && d.partColors && projectedView(d, views).id === v.id);
   const parent = v.section && parentView(v, views);
   if (v.section && parent) {
     const { axes, cut } = sectionCut(viewAxes(parent, views), v.section);
-    return { axes, section: cut };
+    return { colors, axes, section: cut };
   }
   // a local section: its outline across the view (in space)
   if (v.brokenOut && v.brokenOut.outline.length >= 3) {
     const { n, x } = viewAxes(v, views);
     const y = v3.cross(n, x);
     const outline = smoothOutline(v.brokenOut.outline).map((p) => v3.add(v3.scale(x, p[0]), v3.scale(y, p[1])));
-    return { breakout: { outline, ...(v.brokenOut.depth !== undefined ? { depth: v.brokenOut.depth } : {}) } };
+    return { colors, breakout: { outline, ...(v.brokenOut.depth !== undefined ? { depth: v.brokenOut.depth } : {}) } };
   }
-  return {};
+  return { colors };
 }
 
 /** The view whose projection a view shows: a detail view — its parent's (the parent's parent's …). */

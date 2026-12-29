@@ -11,6 +11,7 @@ import { useEditor } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
 import { getEngine } from '../viewport/engineRef';
 import { Icon } from './icons';
+import { dimensionOffset } from './dimensionOffset';
 
 type Measurement = Pick<MeasureResult, 'items' | 'lines' | 'points' | 'edgeAnchor' | 'straightEdge' | 'resolvedRefs'>;
 
@@ -33,13 +34,14 @@ export function pinDimension(refs: SelRef[], label: string) {
     if (!tab || tab.type === 'drawing') return;
     const pins = tab.pinnedDimensions ??= [];
     if (pins.some(p => p.label === label && JSON.stringify(p.refs) === JSON.stringify(refs))) return;
-    pins.push({ id: uid('dim'), refs, label, offset: [48, -40 - (pins.length % 5) * 28] });
+    pins.push({ id: uid('dim'), refs, label, offset: [48, -40 - (pins.length % 5) * 28],
+      offsetPixelSize: getEngine()?.cam.pixelSize });
   });
   useEditor.setState({ showDimensions: true });
   useEditor.getState().clearSelection();
 }
 
-function changePin(id: string, change: Partial<Pick<PinnedDimension, 'offset' | 'showContour'>> | null) {
+function changePin(id: string, change: Partial<Pick<PinnedDimension, 'offset' | 'offsetPixelSize' | 'showContour'>> | null) {
   useDoc.getState().update(d => {
     const tab = activeTab(d);
     if (!tab || tab.type === 'drawing') return;
@@ -67,6 +69,7 @@ function Dimension({ pin, index, build, tabId, units }: {
   const [result, setResult] = useState<Measurement | null>();
   const [drag, setDrag] = useState<[number, number]>();
   const start = useRef<[number, number] | null>(null);
+  const displayedOffset = useRef(pin.offset);
   const overlay = useRef<SVGSVGElement>(null);
   const leaders = useRef<SVGPathElement>(null);
   const arrows = useRef<SVGPathElement>(null);
@@ -103,7 +106,6 @@ function Dimension({ pin, index, build, tabId, units }: {
     const editor = useEditor.getState();
     if (editor.hoverList === refs) editor.setListHover(null);
   }, [refs]);
-  const [dx, dy] = drag ?? pin.offset;
   const prefix = pin.label === 'Diameter' ? '⌀' : pin.label === 'Radius' ? 'R' :
     pin.label.startsWith('Δ') ? pin.label + ' ' : '';
   const text = item && points ? prefix + formatNumber(item.value / LENGTH_FACTOR[units], 3) + ' ' + units : t('Missing reference');
@@ -125,6 +127,8 @@ function Dimension({ pin, index, build, tabId, units }: {
       el.hidden = hidden;
       svg.style.display = hidden ? 'none' : '';
       if (hidden) return;
+      displayedOffset.current = drag ?? dimensionOffset(pin, engine.cam.pixelSize);
+      const [dx, dy] = displayedOffset.current;
       const x = (a.x + b.x) / 2 + dx, y = (a.y + b.y) / 2 + dy;
       el.style.left = x + 'px';
       el.style.top = y + 'px';
@@ -180,7 +184,7 @@ function Dimension({ pin, index, build, tabId, units }: {
     place();
     engine.renderListeners.add(place);
     return () => { engine.renderListeners.delete(place); };
-  }, [points, anchors, dx, dy, units, text]);
+  }, [points, anchors, pin, drag, units, text]);
   if (result === undefined) return null;
   return <>
     {points && <svg ref={overlay} className={'dimension-lines' + (showContours && sources.length ? ' with-contours' : '')} aria-hidden="true">
@@ -199,13 +203,17 @@ function Dimension({ pin, index, build, tabId, units }: {
       onPointerDown={e => {
         if (readOnly || !points || e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
+        const [dx, dy] = displayedOffset.current;
         start.current = [e.clientX - dx, e.clientY - dy];
       }}
       onPointerMove={e => {
         if (start.current) setDrag([e.clientX - start.current[0], e.clientY - start.current[1]]);
       }}
       onPointerUp={e => {
-        if (start.current && drag) changePin(pin.id, { offset: [e.clientX - start.current[0], e.clientY - start.current[1]] });
+        if (start.current && drag) changePin(pin.id, {
+          offset: [e.clientX - start.current[0], e.clientY - start.current[1]],
+          offsetPixelSize: getEngine()?.cam.pixelSize,
+        });
         start.current = null;
         setDrag(undefined);
       }}
