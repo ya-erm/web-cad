@@ -25,6 +25,7 @@ import { explodeActive } from '../assembly/explode';
 import { findInstance, owningInstance, topInstance } from '../assembly/expand';
 import { explodeCommit, explodePreview } from '../assembly/BomExplodeUI';
 import { embedMode } from '../embed/mode';
+import { loadTabView, saveTabView, tabViewKey } from '../store/tabView';
 
 /** Instances are not dragged and have no triad while the mate dialog, an animation or an exploded view is open. */
 const assemblyHandsOff = () => mateDialogOpen() || animationOpen() || explodeActive();
@@ -454,7 +455,7 @@ export class Engine {
     this.addOrigin();
 
     // saved views per Part Studio / assembly tab
-    this.studioId = activeTab(useDoc.getState().doc)?.id ?? null;
+    this.restoreDisplay();
     this.restoredView = this.restoreView();
     this.cam.onChange = () => {
       this.needsRender = true;
@@ -481,6 +482,7 @@ export class Engine {
     this.unsub.push(
       useContextEdit.subscribe(() => this.syncBuild()),
       useEditor.subscribe((s, p) => {
+        if (this.studioId) saveTabView(this.studioId, s, p);
         this.pickContext.visible = s.sketch?.tool === 'use';
         if (s.build !== p.build || s.loadingPreview !== p.loadingPreview || s.showPlanes !== p.showPlanes ||
           s.showSketches !== p.showSketches || s.showConnectors !== p.showConnectors || s.showOrigin !== p.showOrigin) this.syncBuild();
@@ -525,7 +527,7 @@ export class Engine {
         if (a?.id !== b?.id || s.doc?.id !== p.doc?.id) {
           this.saveView();
           this.firstFit = false;
-          this.studioId = a?.id ?? null;
+          this.restoreDisplay();
           this.restoredView = this.restoreView();
         }
         if (hiddenIn(a) !== hiddenIn(b) || a?.id !== b?.id) this.syncBuild();
@@ -691,7 +693,41 @@ export class Engine {
     this.render();
   };
 
-  readonly renderListeners = new Set<() => void>();
+  readonly renderListeners = new Set<(image?: CanvasRenderingContext2D) => void>();
+
+  /** Composite the WebGL frame and drawing annotations, excluding editor controls and selection. */
+  exportPng(background: 'view' | 'white' | 'transparent'): Promise<Blob> {
+    this.cam.finishAnimation();
+    const source = this.renderer.domElement;
+    const canvas = document.createElement('canvas');
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const ctx = canvas.getContext('2d')!;
+    if (background !== 'transparent') {
+      const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      gradient.addColorStop(0, '#ffffff');
+      gradient.addColorStop(0.45, '#f1f4f7');
+      gradient.addColorStop(1, '#dce3ea');
+      ctx.fillStyle = background === 'white' ? '#ffffff' : gradient;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    const hidden = [this.highlightGroup, this.triadGroup, this.inferGroup, this.snapMarker,
+      this.measureObj, this.massCenterObj].filter((o): o is THREE.Object3D => !!o?.visible);
+    try {
+      for (const o of hidden) o.visible = false;
+      this.render();
+      ctx.drawImage(source, 0, 0);
+      ctx.scale(canvas.width / this.width, canvas.height / this.height);
+      for (const listener of this.renderListeners) listener(ctx);
+    } finally {
+      for (const o of hidden) o.visible = true;
+      this.requestRender();
+    }
+    return new Promise((resolve, reject) => canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error(t('Could not create PNG')));
+    }, 'image/png'));
+  }
 
   private render() {
     const camera = this.cam.camera;
@@ -729,6 +765,19 @@ export class Engine {
   }
 
   /** Camera of each part studio survives tab switches and page reloads. */
+  private restoreDisplay() {
+    const doc = useDoc.getState().doc;
+    const tab = activeTab(doc);
+    // Prevent the store subscription from saving the incoming preferences on the old tab.
+    this.studioId = null;
+    if (this.viewOnly || !doc || !tab || tab.type === 'drawing') return;
+    const key = tabViewKey(doc.id, tab.id);
+    const view = loadTabView(key);
+    this.cam.perspective = view.perspective;
+    useEditor.setState(view);
+    this.studioId = key;
+  }
+
   private saveView() {
     // nothing meaningful to remember before the first build arrived (nor in the viewer: each file opens whole)
     if (!this.studioId || !this.firstFit || this.viewOnly) return;

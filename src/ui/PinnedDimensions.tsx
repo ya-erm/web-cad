@@ -10,6 +10,7 @@ import { activeTab, useDoc } from '../store/docStore';
 import { useEditor } from '../store/editorStore';
 import { measureSelection } from '../store/measureSelection';
 import { getEngine } from '../viewport/engineRef';
+import { Icon } from './icons';
 
 type Measurement = Pick<MeasureResult, 'items' | 'lines' | 'points' | 'edgeAnchor' | 'straightEdge' | 'resolvedRefs'>;
 
@@ -38,14 +39,14 @@ export function pinDimension(refs: SelRef[], label: string) {
   useEditor.getState().clearSelection();
 }
 
-function changePin(id: string, offset?: [number, number]) {
+function changePin(id: string, change: Partial<Pick<PinnedDimension, 'offset' | 'showContour'>> | null) {
   useDoc.getState().update(d => {
     const tab = activeTab(d);
     if (!tab || tab.type === 'drawing') return;
     const pins = tab.pinnedDimensions;
     const i = pins?.findIndex(p => p.id === id) ?? -1;
     if (!pins || i < 0) return;
-    if (offset) pins[i].offset = offset;
+    if (change) Object.assign(pins[i], change);
     else pins.splice(i, 1);
   });
 }
@@ -87,7 +88,7 @@ function Dimension({ pin, index, build, tabId, units }: {
   // The span is axis-aligned for ΔX/Y/Z, but both leaders must reach the original geometry.
   const anchors = pin.label.startsWith('Δ') ? result?.points : points;
   const refs = result?.resolvedRefs ?? pin.refs;
-  const showContours = useEditor(s => s.showDimensionContours);
+  const showContours = useEditor(s => s.showDimensionContours) && pin.showContour !== false;
   const section = useEditor(s => s.section);
   const hasPoints = !!points;
   useEffect(() => {
@@ -103,13 +104,16 @@ function Dimension({ pin, index, build, tabId, units }: {
     if (editor.hoverList === refs) editor.setListHover(null);
   }, [refs]);
   const [dx, dy] = drag ?? pin.offset;
+  const prefix = pin.label === 'Diameter' ? '⌀' : pin.label === 'Radius' ? 'R' :
+    pin.label.startsWith('Δ') ? pin.label + ' ' : '';
+  const text = item && points ? prefix + formatNumber(item.value / LENGTH_FACTOR[units], 3) + ' ' + units : t('Missing reference');
   useLayoutEffect(() => {
     const engine = getEngine();
     const el = label.current;
     const svg = overlay.current;
     if (!engine || !el || !svg || !points || !anchors) return;
     const halfWidth = el.offsetWidth / 2 + 3;
-    const place = () => {
+    const place = (image?: CanvasRenderingContext2D) => {
       const w = engine.container.clientWidth, h = engine.container.clientHeight;
       const project = (point: Vec3) => {
         const v = new Vector3(...point).project(engine.cam.camera);
@@ -141,18 +145,43 @@ function Dimension({ pin, index, build, tabId, units }: {
         for (const [p, q] of clipOutside([s[i], s[i + 1]], [s[i + 2], s[i + 3]], gap)) path += `M${p}L${q}`;
       }
       leaders.current?.setAttribute('d', path);
-      arrows.current?.setAttribute('d', geom.arrows.map(({ tip, dir }) => {
+      const tips = geom.arrows.map(({ tip, dir }) => {
         const t = arrowTriangle(tip, dir, 11);
         return `M${t[0]} ${t[1]}L${t[3]} ${t[4]}L${t[6]} ${t[7]}Z`;
-      }).join(''));
+      }).join('');
+      arrows.current?.setAttribute('d', tips);
+      if (image) {
+        image.save();
+        image.fillStyle = image.strokeStyle = '#1b1f23';
+        image.shadowColor = 'white';
+        image.shadowBlur = 2;
+        image.stroke(new Path2D(path));
+        image.fill(new Path2D(tips));
+        const outlined = svg.classList.contains('with-contours');
+        image.strokeStyle = outlined ? '#006b92' : 'white';
+        image.lineWidth = outlined ? 1.8 : 1.25;
+        for (const p of points.length === 2 ? [a, end] : [a]) {
+          image.beginPath();
+          image.arc(p.x, p.y, outlined ? 3.5 : 2.5, 0, Math.PI * 2);
+          if (!outlined) image.fill();
+          image.stroke();
+        }
+        const style = getComputedStyle(el);
+        image.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        image.textAlign = 'center';
+        image.textBaseline = 'middle';
+        image.strokeStyle = 'rgba(255,255,255,0.85)';
+        image.lineWidth = 2;
+        image.strokeText(text, x, y);
+        image.fillText(text, x, y);
+        image.restore();
+      }
     };
     place();
     engine.renderListeners.add(place);
     return () => { engine.renderListeners.delete(place); };
-  }, [points, anchors, dx, dy, units]);
+  }, [points, anchors, dx, dy, units, text]);
   if (result === undefined) return null;
-  const prefix = pin.label === 'Diameter' ? '⌀' : pin.label === 'Radius' ? 'R' :
-    pin.label.startsWith('Δ') ? pin.label + ' ' : '';
   return <>
     {points && <svg ref={overlay} className={'dimension-lines' + (showContours && sources.length ? ' with-contours' : '')} aria-hidden="true">
       <path ref={leaders} />
@@ -176,14 +205,20 @@ function Dimension({ pin, index, build, tabId, units }: {
         if (start.current) setDrag([e.clientX - start.current[0], e.clientY - start.current[1]]);
       }}
       onPointerUp={e => {
-        if (start.current) changePin(pin.id, [e.clientX - start.current[0], e.clientY - start.current[1]]);
+        if (start.current && drag) changePin(pin.id, { offset: [e.clientX - start.current[0], e.clientY - start.current[1]] });
         start.current = null;
         setDrag(undefined);
       }}
       onPointerCancel={() => { start.current = null; setDrag(undefined); }}>
-      {item && points ? prefix + formatNumber(item.value / LENGTH_FACTOR[units], 3) + ' ' + units : t('Missing reference')}
-      {!readOnly && <button title={t('Remove dimension')} onPointerDown={e => e.stopPropagation()}
-        onClick={() => changePin(pin.id)}>×</button>}
+      {text}
+      {!readOnly && <span className="dimension-actions" onPointerDown={e => e.stopPropagation()}>
+        {sources.length > 0 && <button title={t(pin.showContour === false ? 'Show this contour' : 'Hide this contour')}
+          aria-pressed={pin.showContour !== false}
+          onClick={() => changePin(pin.id, { showContour: pin.showContour === false })}>
+          <Icon name={pin.showContour === false ? 'eyeOff' : 'eye'} size={15} />
+        </button>}
+        <button title={t('Remove dimension')} onClick={() => changePin(pin.id, null)}>×</button>
+      </span>}
     </div>
   </>;
 }

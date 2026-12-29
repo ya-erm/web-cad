@@ -1,6 +1,7 @@
 // Transient editor state: build results, feature editing, selection, sketch session.
 
 import { create } from 'zustand';
+import { defaultTabView, type TabView } from './tabView';
 import { produce, type Draft } from 'immer';
 import type { ConstraintType, Feature, FeatureType, PlaneRef, SelRef, SketchData, Vec2, Vec3 } from '../core/types';
 import type { BuildProgress, BuildResult, KernelLoading, MeasureResult } from '../kernel/protocol';
@@ -177,7 +178,7 @@ export interface ContextMenuState {
   };
 }
 
-export interface EditorState {
+export interface EditorState extends TabView {
   build: BuildResult | null;
   /** Display only: never used for selection, editing, measurements or export. */
   loadingPreview: { build: BuildResult; cached: boolean } | null;
@@ -205,13 +206,6 @@ export interface EditorState {
   sketch: SketchSession | null;
   sketchPattern: SketchPatternState | null;
   sketchTransform: SketchTransformState | null;
-  showPlanes: boolean;
-  showConnectors: boolean;
-  showOrigin: boolean;
-  showDimensions: boolean;
-  showDimensionContours: boolean;
-  edgeOpacity: number;
-  showSketches: boolean;
   viewCmd: { id: number; cmd: ViewCommand } | null;
   measure: MeasureResult | null;
   contextMenu: ContextMenuState | null;
@@ -221,7 +215,6 @@ export interface EditorState {
   /** The material dialog, for these parts. */
   materialOpen: { partIds: string[] } | null;
   toast: { id: number; text: string; kind: 'info' | 'error' } | null;
-  perspective: boolean;
   rotationMode: 'free' | 'turntable';
   /** Fingers navigate; pen pointers keep the usual tool / selection behavior. */
   touchNavigation: boolean;
@@ -418,13 +411,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
   sketch: null,
   sketchPattern: null,
   sketchTransform: null,
-  showPlanes: true,
-  showConnectors: true,
-  showOrigin: true,
-  showDimensions: true,
-  showDimensionContours: true,
-  edgeOpacity: 1,
-  showSketches: true,
+  ...defaultTabView,
   viewCmd: null,
   measure: null,
   contextMenu: null,
@@ -432,7 +419,6 @@ export const useEditor = create<EditorState>()((set, get) => ({
   exportOpen: null,
   materialOpen: null,
   toast: null,
-  perspective: false,
   showExpressions: (() => {
     try {
       return localStorage.getItem('webcad.showExpressions') === '1';

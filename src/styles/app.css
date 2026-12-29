@@ -2725,8 +2725,9 @@ body.panel-resizing-y * {
   background: #e4effa; color: #185387; cursor: pointer; border: none;
   border-radius: 4px; width: 19px; height: 19px; padding: 0; font-size: 15px;
 }
-.pinned-dimension button { position: absolute; left: 100%; top: 0; opacity: 0 }
-.pinned-dimension:hover button, .pinned-dimension:focus-within button { opacity: 1 }
+.dimension-actions { position: absolute; left: 100%; top: 0; display: flex; gap: 2px; opacity: 0; pointer-events: none }
+.pinned-dimension:hover .dimension-actions, .pinned-dimension:focus-within .dimension-actions { opacity: 1; pointer-events: auto }
+.dimension-actions button { display: grid; place-items: center }
 .pin-dimension { margin-left: 6px }
 .measure-panel {
   position: absolute;

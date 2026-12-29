@@ -301,6 +301,8 @@ export function ExportDialog() {
   const [busy, setBusy] = useState(false);
   // the "WebCAD project" tab, chosen for this opening of the dialog only: it opens on the geometry
   const [projectFor, setProjectFor] = useState<object | null>(null);
+  const [pngFor, setPngFor] = useState<object | null>(null);
+  const [background, setBackground] = useState<'view' | 'white' | 'transparent'>('view');
   const [projectFormat, setProjectFormat] = useState<typeof ARCHIVE_EXT | typeof JSON_EXT>(ARCHIVE_EXT);
   if (!open || !doc) return null;
   const close = () => useEditor.setState({ exportOpen: null });
@@ -316,9 +318,25 @@ export function ExportDialog() {
     : asm ? instances : (build?.parts ?? []).filter((p) => (partIds.length ? partIds.includes(p.id) : !p.hidden));
   // the whole document for WebCAD (tabs, feature history), not geometry for other programs
   const project = !instanceId && (projectFor === open || (!studio && !asm));
-  const canExport = project || (parts.length > 0 && (!instanceId || (!!build && !building)));
+  const png = !instanceId && !project && pngFor === open;
+  const canExport = png ? !!build && !building : project || (parts.length > 0 && (!instanceId || (!!build && !building)));
   const run = async () => {
     if (!canExport) return;
+    if (png) {
+      setBusy(true);
+      try {
+        const engine = getEngine();
+        if (!engine) throw new Error(t('Could not create PNG'));
+        const blob = await engine.exportPng(background);
+        download(blob, safeName(doc.name + ' — ' + activeTab(doc)?.name) + '.png', 'image/png');
+        close();
+      } catch (e) {
+        useEditor.getState().showToast(String((e as Error).message ?? e), 'error');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (project) {
       setBusy(true);
       try {
@@ -368,14 +386,28 @@ export function ExportDialog() {
         <div className="modal-body">
           {/* what goes out: geometry for other programs or the document itself for WebCAD */}
           {!instanceId && (studio || asm) && <div className="segmented export-what">
-            <button className={project ? '' : 'on'} onClick={() => setProjectFor(null)}>
+            <button className={project || png ? '' : 'on'} onClick={() => { setProjectFor(null); setPngFor(null); }}>
               <Icon name={asm ? 'assembly' : 'partItem'} size={16} /> {asm ? t('Assembly') : t('Parts')}
             </button>
+            <button className={png ? 'on' : ''} onClick={() => { setProjectFor(null); setPngFor(open); }}>PNG</button>
             <button className={project ? 'on' : ''} onClick={() => setProjectFor(open)}>
               <Icon name="document" size={16} /> {t('WebCAD project')}
             </button>
           </div>}
-          {project ? (
+          {png ? <>
+            <div className="fd-row">
+              <label>{t('Background')}</label>
+              <div className="fd-control">
+                <div className="segmented" style={{ flex: 1 }}>
+                  {(['view', 'white', 'transparent'] as const).map(bg =>
+                    <button key={bg} className={background === bg ? 'on' : ''} onClick={() => setBackground(bg)}>
+                      {t(bg === 'view' ? 'As shown' : bg === 'white' ? 'White' : 'Transparent')}
+                    </button>)}
+                </div>
+              </div>
+            </div>
+            <div className="fd-hint">{t('The entire current view with visible pinned dimensions, without editor controls.')}</div>
+          </> : project ? (
             <>
               <div className="fd-row">
                 <label>{t('Format')}</label>
@@ -402,7 +434,7 @@ export function ExportDialog() {
               </div>
             </div>
           )}
-          {kind !== 'step' && !project && (
+          {kind !== 'step' && !project && !png && (
             <div className="fd-row">
               <label>{t('Resolution')}</label>
               <div className="fd-control">
@@ -416,7 +448,7 @@ export function ExportDialog() {
               </div>
             </div>
           )}
-          {!project && (
+          {!project && !png && (
             <>
               <div className="fd-row">
                 <label>{t('Units')}</label>

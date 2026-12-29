@@ -10,6 +10,8 @@ As in a sketch, arrows mark the dimension limits and extension lines lead to the
 
 Blue outlines mark the selected edge or the boundaries of a selected face. Solid segments are visible and dashed segments lie behind a surface. Hover over the value to see the part names. Turn off **Views → Show dimension contours** to keep only the dimensions.
 
+Contours are enabled by default. Hover over a value and click the eye beside it to hide or restore that dimension’s contour. This choice is saved in the document. The **Views** switch temporarily hides all contours and preserves individual choices.
+
 ## Measure panel
 
 There is no separate measure tool: select entities in the graphics area (or a part in the [parts list](parts)), and a panel with the results appears in the bottom-right corner of the graphics area. The panel is hidden while a feature dialog or a sketch is open.

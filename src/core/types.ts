@@ -951,6 +951,7 @@ export interface FeatureFolder {
 }
 
 export interface PinnedDimension {
+  showContour?: boolean;
   id: string;
   refs: SelRef[];
   label: string;

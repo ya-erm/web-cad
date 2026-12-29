@@ -7,6 +7,12 @@ caption: Check the Parts row before exporting. Mesh resolution is available for 
 width: 460
 ```
 
+## Save the model view as PNG {#export-png}
+
+In a Part Studio or assembly, set the camera and [object visibility](view-controls). Click **Export → PNG** at the top right. Choose **As shown**, **White** or **Transparent** for the background and click **Export**.
+
+The image covers the entire graphics area, including visible pinned dimensions and their visible contours. Selecting parts does not crop the image. Editor panels, the view cube and selection highlights are omitted.
+
 ## Exporting parts {#export-parts}
 
 1. Select the parts to export in the [parts list](parts). If no parts are selected, all visible parts are exported.
