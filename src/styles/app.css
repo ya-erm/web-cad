@@ -2261,12 +2261,11 @@ body.panel-resizing-y * {
   padding: 6px 8px;
   font-size: 13px;
 }
-.png-size { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-variant-numeric: tabular-nums }
-.png-size input[type='text'] { width: 64px }
-.png-field { display: flex; gap: 4px; align-items: center }
-.png-field + .png-field { margin-left: auto }
-.png-field label { color: var(--text-2); margin-right: 4px }
-.png-size button { margin-left: auto }
+.png-size-row > label { flex-shrink: 1 }
+.png-size-row > .png-size { flex: 1 0 200px; justify-content: flex-end; gap: 6px }
+.png-field { display: contents }
+.png-size input[type='text'] { width: 72px; min-width: 0; text-align: center; font-variant-numeric: tabular-nums }
+.png-size button { flex: none }
 .png-preview [role='alert'] { padding: 10px; color: var(--danger) }
 .png-preview {
   display: flex;

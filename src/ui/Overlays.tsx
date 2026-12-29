@@ -451,22 +451,26 @@ export function ExportDialog() {
             </button>
           </div>}
           {png ? <>
-            <div className="fd-control png-size">
-              {(['width', 'height'] as const).map(axis => {
-                const input = preview.input;
-                const edited = input?.axis === axis;
-                const invalid = edited && preview.size?.[axis] === null;
-                return <div key={axis} className="png-field">
-                  <label htmlFor={'png-' + axis}>{t(axis === 'width' ? 'Width' : 'Height')}</label>
-                  <input id={'png-' + axis} type="text" inputMode="numeric" autoComplete="off"
-                    value={edited ? input.value : preview.size?.[axis] ?? ''}
-                    onFocus={e => e.target.select()} onChange={e => preview.setInput({ axis, value: e.target.value })}
-                    aria-invalid={invalid} className={invalid ? 'invalid' : ''} />
-                  <span>{t('px')}</span>
-                </div>;
-              })}
-              <button className="icon-btn" disabled={preview.input === null} title={t('Restore original size')}
-                onClick={() => preview.setInput(null)}><Icon name="undo" size={16} /></button>
+            <div className="fd-row png-size-row">
+              <label htmlFor="png-width">{t('Size')}</label>
+              <div className="fd-control png-size">
+                {(['width', 'height'] as const).map(axis => {
+                  const input = preview.input;
+                  const edited = input?.axis === axis;
+                  const invalid = edited && preview.size?.[axis] === null;
+                  const label = t(axis === 'width' ? 'Width' : 'Height');
+                  return <div key={axis} className="png-field">
+                    {axis === 'height' && <span aria-hidden="true">×</span>}
+                    <input id={'png-' + axis} type="text" inputMode="numeric" autoComplete="off"
+                      aria-label={label} title={label} value={edited ? input.value : preview.size?.[axis] ?? ''}
+                      onFocus={e => e.target.select()} onChange={e => preview.setInput({ axis, value: e.target.value })}
+                      aria-invalid={invalid} className={invalid ? 'invalid' : ''} />
+                  </div>;
+                })}
+                <span>{t('px')}</span>
+                <button className="icon-btn" disabled={preview.input === null} title={t('Restore original size')}
+                  onClick={() => preview.setInput(null)}><Icon name="undo" size={16} /></button>
+              </div>
             </div>
             <div className="fd-row">
               <label>{t('Background')}</label>
