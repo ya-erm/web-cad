@@ -11,9 +11,9 @@ width: 460
 
 The preview below the background options shows the complete PNG scaled to fit. The checkerboard indicates transparency and is omitted from the file.
 
-Enter the **Width** in pixels. **Height** updates to preserve the graphics area’s aspect ratio, rounded to the nearest pixel. The arrow button restores the original size. Resizing the window keeps your custom width and updates the height.
+Enter either **Width** or **Height** in pixels. The other field updates automatically to preserve the graphics area's aspect ratio, rounded to the nearest pixel. Resizing the window keeps the last value you entered. The arrow button restores both original dimensions.
 
-For larger images the model is rendered again at the chosen resolution. The maximum custom width depends on the aspect ratio, device capabilities and a budget of 16,777,216 pixels per image. The dialog shows the maximum width if you exceed it.
+For larger images the model is rendered again at the chosen resolution. The maximum for each field depends on the aspect ratio, device capabilities and a budget of 16,777,216 pixels per image. The dialog shows the limit if you exceed it.
 
 In a Part Studio or assembly, set the camera and [object visibility](view-controls). Click **Export → PNG** at the top right. Choose **As shown**, **White** or **Transparent** for the background and click **Export**.
 

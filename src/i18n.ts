@@ -1298,7 +1298,7 @@ const RU: Record<string, string> = {
   'Could not create PNG': 'Не удалось создать PNG',
   'PNG preview': 'Предпросмотр PNG',
   'Restore original size': 'Вернуть исходный размер',
-  'Enter a whole width from 1 to': 'Введите целую ширину от 1 до',
+  'Enter a whole number from 1 to': 'Введите целое число от 1 до',
   'Edge contrast': 'Контраст рёбер',
   'Pin dimension': 'Закрепить размер',
   'Remove dimension': 'Удалить размер',

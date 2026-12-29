@@ -293,7 +293,7 @@ type PngBackground = 'view' | 'white' | 'transparent';
 function usePngPreview(active: boolean, background: PngBackground) {
   const build = useEditor(s => active && !s.building ? s.build : null);
   const [attempt, retry] = useState(0);
-  const [input, setInput] = useState<string | null>(null);
+  const [input, setInput] = useState<{ axis: 'width' | 'height'; value: string } | null>(null);
   const [preview, setPreview] = useState<{ size?: ReturnType<typeof pngSize>; blob?: Blob; url?: string; failed?: boolean }>({});
   useLayoutEffect(() => {
     if (!active || !build) {
@@ -319,14 +319,14 @@ function usePngPreview(active: boolean, background: PngBackground) {
       sourceWidth = canvas.width;
       sourceHeight = canvas.height;
       const current = ++generation;
-      const size = pngSize(sourceWidth, sourceHeight, input, maxSide);
+      const size = pngSize(sourceWidth, sourceHeight, input?.value ?? null, maxSide, input?.axis);
       setPreview({ size });
       window.clearTimeout(timer);
-      if (!size.height) return;
-      const height = size.height;
+      const { width, height } = size;
+      if (!width || !height) return;
       timer = window.setTimeout(async () => {
         try {
-          const blob = await engine.exportPng(background, size.width, height);
+          const blob = await engine.exportPng(background, width, height);
           if (current !== generation) return;
           if (url) URL.revokeObjectURL(url);
           url = URL.createObjectURL(blob);
@@ -451,19 +451,22 @@ export function ExportDialog() {
             </button>
           </div>}
           {png ? <>
-            <div className="fd-row">
-              <label htmlFor="png-width">{t('Width')}</label>
-              <div className="fd-control png-size">
-                <input id="png-width" type="text" inputMode="numeric" autoComplete="off"
-                  value={preview.input ?? preview.size?.width ?? ''}
-                  onFocus={e => e.target.select()} onChange={e => preview.setInput(e.target.value)}
-                  aria-invalid={preview.size?.height === null} className={preview.size?.height === null ? 'invalid' : ''} />
-                <span>{t('px')}</span>
-                <span className="png-height">{t('Height')}</span>
-                <output id="png-size" htmlFor="png-width">{preview.size?.height ?? '—'} {t('px')}</output>
-                <button className="icon-btn" disabled={preview.input === null} title={t('Restore original size')}
-                  onClick={() => preview.setInput(null)}><Icon name="undo" size={16} /></button>
-              </div>
+            <div className="fd-control png-size">
+              {(['width', 'height'] as const).map(axis => {
+                const input = preview.input;
+                const edited = input?.axis === axis;
+                const invalid = edited && preview.size?.[axis] === null;
+                return <div key={axis} className="png-field">
+                  <label htmlFor={'png-' + axis}>{t(axis === 'width' ? 'Width' : 'Height')}</label>
+                  <input id={'png-' + axis} type="text" inputMode="numeric" autoComplete="off"
+                    value={edited ? input.value : preview.size?.[axis] ?? ''}
+                    onFocus={e => e.target.select()} onChange={e => preview.setInput({ axis, value: e.target.value })}
+                    aria-invalid={invalid} className={invalid ? 'invalid' : ''} />
+                  <span>{t('px')}</span>
+                </div>;
+              })}
+              <button className="icon-btn" disabled={preview.input === null} title={t('Restore original size')}
+                onClick={() => preview.setInput(null)}><Icon name="undo" size={16} /></button>
             </div>
             <div className="fd-row">
               <label>{t('Background')}</label>
@@ -477,7 +480,7 @@ export function ExportDialog() {
               </div>
             </div>
             <div className="png-preview">
-              {preview.size?.height === null ? <span role="alert">{t('Enter a whole width from 1 to')} {preview.size.maxWidth} {t('px')}</span> :
+              {preview.size?.height === null ? <span role="alert">{t('Enter a whole number from 1 to')} {preview.size.maxInput} {t('px')}</span> :
                 preview.url ? <img src={preview.url} alt={t('PNG preview')} className={background} /> :
                 preview.failed ? <>{t('Could not create PNG')} <button className="btn" onClick={preview.retry}>{t('Try again')}</button></> :
                 <span className="spinner" role="status" aria-label={t('Loading…')} />}
