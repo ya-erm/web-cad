@@ -2261,6 +2261,12 @@ body.panel-resizing-y * {
   padding: 6px 8px;
   font-size: 13px;
 }
+.png-size { flex-wrap: wrap; font-variant-numeric: tabular-nums }
+.png-size input[type='text'] { width: 72px }
+.png-size .png-height { margin-left: auto; color: var(--text-2) }
+.png-size output { white-space: nowrap }
+.png-size button { margin-left: auto }
+.png-preview [role='alert'] { padding: 10px; color: var(--danger) }
 .png-preview {
   display: flex;
   align-items: center;

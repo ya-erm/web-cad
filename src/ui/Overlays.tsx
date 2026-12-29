@@ -17,6 +17,7 @@ import { contentHash, versionOfContent, withVersionName } from '../core/versions
 import { Icon, type IconName } from './icons';
 import { t } from '../i18n';
 import { getEngine } from '../viewport/engineRef';
+import { pngSize } from '../export/pngSize';
 import { DEFAULT_DENSITY, massKg, partDensity } from '../core/materials';
 
 export function ContextMenu() {
@@ -292,29 +293,40 @@ type PngBackground = 'view' | 'white' | 'transparent';
 function usePngPreview(active: boolean, background: PngBackground) {
   const build = useEditor(s => active && !s.building ? s.build : null);
   const [attempt, retry] = useState(0);
-  const [preview, setPreview] = useState<{ size: string; blob?: Blob; url?: string; failed?: boolean }>({ size: '' });
+  const [input, setInput] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ size?: ReturnType<typeof pngSize>; blob?: Blob; url?: string; failed?: boolean }>({});
   useLayoutEffect(() => {
     if (!active || !build) {
-      setPreview({ size: '' });
+      setPreview({});
+      if (!active) setInput(null);
       return;
     }
     const engine = getEngine();
     if (!engine) {
-      setPreview({ size: '', failed: true });
+      setPreview({ failed: true });
       return;
     }
     const canvas = engine.renderer.domElement;
+    const gl = engine.renderer.getContext();
+    const maxSide = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), engine.renderer.capabilities.maxTextureSize);
+    let sourceWidth = 0, sourceHeight = 0;
     let generation = 0;
     let timer: number;
     let url: string | undefined;
     const update = () => {
+      // A higher-resolution render temporarily resizes the buffer and restores it synchronously.
+      if (canvas.width === sourceWidth && canvas.height === sourceHeight) return;
+      sourceWidth = canvas.width;
+      sourceHeight = canvas.height;
       const current = ++generation;
-      const size = `${canvas.width} × ${canvas.height} ${t('px')}`;
+      const size = pngSize(sourceWidth, sourceHeight, input, maxSide);
       setPreview({ size });
       window.clearTimeout(timer);
+      if (!size.height) return;
+      const height = size.height;
       timer = window.setTimeout(async () => {
         try {
-          const blob = await engine.exportPng(background);
+          const blob = await engine.exportPng(background, size.width, height);
           if (current !== generation) return;
           if (url) URL.revokeObjectURL(url);
           url = URL.createObjectURL(blob);
@@ -322,7 +334,7 @@ function usePngPreview(active: boolean, background: PngBackground) {
         } catch {
           if (current === generation) setPreview({ size, failed: true });
         }
-      }, 100);
+      }, input === null ? 100 : 250);
     };
     update();
     const observer = new MutationObserver(update);
@@ -333,8 +345,8 @@ function usePngPreview(active: boolean, background: PngBackground) {
       window.clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [active, build, background, attempt]);
-  return { ...preview, retry: () => retry(n => n + 1) };
+  }, [active, build, background, attempt, input]);
+  return { ...preview, input, setInput, retry: () => retry(n => n + 1) };
 }
 
 export function ExportDialog() {
@@ -440,8 +452,18 @@ export function ExportDialog() {
           </div>}
           {png ? <>
             <div className="fd-row">
-              <label htmlFor="png-size">{t('Size')}</label>
-              <output id="png-size">{preview.size || '—'}</output>
+              <label htmlFor="png-width">{t('Width')}</label>
+              <div className="fd-control png-size">
+                <input id="png-width" type="text" inputMode="numeric" autoComplete="off"
+                  value={preview.input ?? preview.size?.width ?? ''}
+                  onFocus={e => e.target.select()} onChange={e => preview.setInput(e.target.value)}
+                  aria-invalid={preview.size?.height === null} className={preview.size?.height === null ? 'invalid' : ''} />
+                <span>{t('px')}</span>
+                <span className="png-height">{t('Height')}</span>
+                <output id="png-size" htmlFor="png-width">{preview.size?.height ?? '—'} {t('px')}</output>
+                <button className="icon-btn" disabled={preview.input === null} title={t('Restore original size')}
+                  onClick={() => preview.setInput(null)}><Icon name="undo" size={16} /></button>
+              </div>
             </div>
             <div className="fd-row">
               <label>{t('Background')}</label>
@@ -455,7 +477,8 @@ export function ExportDialog() {
               </div>
             </div>
             <div className="png-preview">
-              {preview.url ? <img src={preview.url} alt={t('PNG preview')} className={background} /> :
+              {preview.size?.height === null ? <span role="alert">{t('Enter a whole width from 1 to')} {preview.size.maxWidth} {t('px')}</span> :
+                preview.url ? <img src={preview.url} alt={t('PNG preview')} className={background} /> :
                 preview.failed ? <>{t('Could not create PNG')} <button className="btn" onClick={preview.retry}>{t('Try again')}</button></> :
                 <span className="spinner" role="status" aria-label={t('Loading…')} />}
             </div>

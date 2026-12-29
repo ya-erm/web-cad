@@ -696,12 +696,14 @@ export class Engine {
   readonly renderListeners = new Set<(image?: CanvasRenderingContext2D) => void>();
 
   /** Composite the WebGL frame and drawing annotations, excluding editor controls and selection. */
-  exportPng(background: 'view' | 'white' | 'transparent'): Promise<Blob> {
+  exportPng(background: 'view' | 'white' | 'transparent', width: number, height: number): Promise<Blob> {
     this.cam.finishAnimation();
     const source = this.renderer.domElement;
     const canvas = document.createElement('canvas');
-    canvas.width = source.width;
-    canvas.height = source.height;
+    canvas.width = width;
+    canvas.height = height;
+    const ratio = this.renderer.getPixelRatio();
+    const upscale = width > source.width;
     const ctx = canvas.getContext('2d')!;
     if (background !== 'transparent') {
       const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
@@ -715,12 +717,25 @@ export class Engine {
       this.measureObj, this.massCenterObj].filter((o): o is THREE.Object3D => !!o?.visible);
     try {
       for (const o of hidden) o.visible = false;
+      if (upscale) {
+        // Preserve the camera and CSS viewport. Three floors the buffer dimensions, so
+        // allow a fraction of a pixel for floating-point roundoff at noninteger scales.
+        const scale = width / this.width;
+        this.renderer.setDrawingBufferSize((width + 0.01) / scale, (height + 0.01) / scale, scale);
+        const gl = this.renderer.getContext();
+        if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) throw new Error(t('Could not create PNG'));
+      }
       this.render();
-      ctx.drawImage(source, 0, 0);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, 0, 0, width, height);
       ctx.scale(canvas.width / this.width, canvas.height / this.height);
       for (const listener of this.renderListeners) listener(ctx);
     } finally {
       for (const o of hidden) o.visible = true;
+      if (upscale) {
+        this.renderer.setDrawingBufferSize(this.width, this.height, ratio);
+        this.render();
+      }
       this.requestRender();
     }
     return new Promise((resolve, reject) => canvas.toBlob(blob => {
