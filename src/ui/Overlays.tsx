@@ -483,7 +483,10 @@ export function ExportDialog() {
                 </div>
               </div>
             </div>
-            <div className="png-preview">
+            <div className="png-preview" style={preview.size?.height && !preview.failed ? {
+              aspectRatio: `${preview.size.width} / ${preview.size.height}`,
+              width: `min(100%, calc(clamp(120px, 36dvh, 260px) * ${preview.size.width / preview.size.height}))`,
+            } : undefined}>
               {preview.size?.height === null ? <span role="alert">{t('Enter a whole number from 1 to')} {preview.size.maxInput} {t('px')}</span> :
                 preview.url ? <img src={preview.url} alt={t('PNG preview')} className={background} /> :
                 preview.failed ? <>{t('Could not create PNG')} <button className="btn" onClick={preview.retry}>{t('Try again')}</button></> :

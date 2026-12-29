@@ -9,7 +9,7 @@ width: 460
 
 ## Save the model view as PNG {#export-png}
 
-The preview below the background options shows the complete PNG scaled to fit. The checkerboard indicates transparency and is omitted from the file.
+The preview below the background options shows the full PNG at its original aspect ratio. The frame follows the image edges. The checkerboard indicates transparency and is omitted from the file.
 
 In the **Size** row, enter the width to the left of × or the height to the right, in pixels. The other field updates automatically to preserve the graphics area's aspect ratio, rounded to the nearest pixel. Resizing the window keeps the last value you entered. The arrow button restores both original dimensions.
 
