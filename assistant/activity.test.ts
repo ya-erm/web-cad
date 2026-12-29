@@ -2,7 +2,40 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
-import { recordActivity, turnUsage } from './codex.mjs';
+import { recordActivity, turnModel, turnUsage } from './codex.mjs';
+
+it('uses only the current CLI turn, including reroutes and interrupted writes',()=>{
+  const entry=(type:string,payload:object)=>JSON.stringify({type,payload})+'\n';
+  const old=entry('turn_context',{model:'model-a'});
+  const prefix=Buffer.from(old);
+  const current=entry('turn_context',{model:'model-b'});
+  const unrelated=entry('response_item',{type:'turn_context',model:'untrusted'})+
+    entry('session_meta',{model:'default'})+entry('event_msg',{type:'task_started',model:'wrong'});
+  expect(turnModel(prefix)).toBe('model-a');
+  expect(turnModel(prefix,prefix)).toBeUndefined();
+  expect(turnModel(Buffer.from(old+unrelated),prefix)).toBeUndefined();
+  expect(turnModel(Buffer.from(current),prefix)).toBeUndefined();
+  expect(turnModel(Buffer.from(old+current+unrelated+'{"type":"turn_context"'),prefix)).toBe('model-b');
+  const reroute=entry('event_msg',{type:'model_reroute',from_model:'model-b',to_model:'model-c'});
+  expect(turnModel(Buffer.from(old+current+reroute),prefix)).toBe('model-c');
+});
+
+it('appends only a confirmed model slug while preserving older activity bytes',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'assistant-model-'));
+  try {
+    const file=join(dir,'events');
+    await recordActivity(1,'completed',undefined,file);
+    const before=readFileSync(file,'utf8');
+    for (const model of ['gpt-6.3-astra','another model','sk-secret','https://example.org','model\nprivate',null])
+      await recordActivity(2,'failed',{input_tokens:42},file,'Bracket','doc',model);
+    const after=readFileSync(file,'utf8');
+    expect(after.startsWith(before)).toBe(true);
+    const [row,...others]=after.slice(before.length).trim().split('\n').map(s=>JSON.parse(s));
+    expect(row).toMatchObject({model:'gpt-6.3-astra',status:'failed',title:'Bracket',usage:{input_tokens:42}});
+    expect(row).not.toHaveProperty('model_source');
+    for(const other of others) expect(other).not.toHaveProperty('model');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
 
 it('reports only the current invocation of a resumed conversation',()=>{
   const a={input_tokens:21182,cached_input_tokens:0,output_tokens:19,reasoning_output_tokens:0};

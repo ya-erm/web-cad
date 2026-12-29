@@ -51,10 +51,28 @@ function activityTitle(name) {
   return Array.from(text).slice(0,120).join('').trimEnd();
 }
 
-export async function recordActivity(start_ms, status, usage, path = activityPath, documentName, documentId) {
+// Never infer a model from the prompt, the CLI default or a previous turn.
+// A resumed rollout starts with the exact bytes restored into this private home.
+export function turnModel(bytes, prefix) {
+  if (prefix && !bytes.subarray(0,prefix.length).equals(prefix)) return;
+  let model;
+  for (const line of bytes.subarray(prefix?.length ?? 0).toString('utf8').split('\n')) {
+    if (!line.includes('turn_context') && !line.includes('model_reroute')) continue;
+    try {
+      const {type,payload}=JSON.parse(line);
+      if (type==='turn_context') model=payload?.model;
+      if (type==='event_msg' && payload?.type==='model_reroute') model=payload.to_model;
+    } catch { /* A cancelled call may end mid-record. */ }
+  }
+  return model;
+}
+
+export async function recordActivity(start_ms, status, usage, path = activityPath, documentName, documentId, model) {
   const record = {
     id: randomUUID().replaceAll('-', ''), start_ms, end_ms: Date.now(), status,
     title: activityTitle(documentName),
+    model: typeof model==='string' && /^[a-z0-9][a-z0-9._-]{0,119}$/i.test(model) && activityTitle(model)===model
+      ? model : undefined,
     project_id: typeof documentId==='string' && documentId.trim()
       ? createHash('sha256').update('webcad:document:').update(documentId).digest('hex') : undefined,
     usage: usage ? Object.fromEntries(counters.filter(k => Number.isSafeInteger(usage[k]) && usage[k] >= 0)
@@ -90,7 +108,7 @@ async function run(input, signal, status, attachments, documentId, session) {
         const file=join(home,saved.path);
         await mkdir(dirname(file),{recursive:true,mode:0o700});
         await writeFile(file,bytes,{mode:0o600,flag:'wx'});
-        previous=saved;
+        previous={threadId:saved.threadId,total:saved.total,bytes};
       } catch { /* Discard an unreadable checkpoint. Use the WebCAD chat history. */ }
     }
     return await invoke(input,signal,status,attachments,documentId,home,session,previous);
@@ -102,7 +120,7 @@ async function run(input, signal, status, attachments, documentId, session) {
 async function invoke(input,signal,status,attachments,documentId,home,session,previous) {
   const started = Date.now();
   const child = spawn('codex', [
-    'exec', '--ignore-user-config', '--ignore-rules', ...(session ? [] : ['--ephemeral']), ...(previous ? [] : ['--no-subagents','--no-read-memories']),
+    'exec', '--ignore-user-config', '--ignore-rules', ...(previous ? [] : ['--no-subagents','--no-read-memories']),
     ...['multi_agent','multi_agent_v2','memories','shell_tool', 'unified_exec', 'apps', 'in_app_browser', 'code_mode', 'code_mode_host'].flatMap(f => ['--disable', f]),
     '--web-search', 'live', '--sandbox', 'read-only', '--skip-git-repo-check', '--effort', 'medium',
     '--output-schema', fileURLToPath(new URL('./answer.json', import.meta.url)), '--json', ...(previous ? ['resume',previous.threadId] : []), ...attachments, '-',
@@ -135,21 +153,28 @@ async function invoke(input,signal,status,attachments,documentId,home,session,pr
     const plan = JSON.parse(operations);
     if (typeof answer !== 'string' || !Array.isArray(plan) || (!answer.trim() && plan[0]?.op !== 'inspect')) throw Error('format');
     const ops = input.mode === 'edit' || plan.every(item => item?.op === 'inspect') ? plan : [];
-    // Image turns run on a temporary fork. Keep only the last text checkpoint.
-    if (session && threadId && !attachments.length) {
-      const path=(await readdir(home,{recursive:true})).find(p=>rolloutPath.exec(p)?.[1]===threadId);
-      const bytes=path && await readFile(join(home,path));
-      if (bytes?.length && bytes.length<=limit)
-        session.save({threadId,path,rollout:gzipSync(bytes),total});
-    }
     completed = true;
     return { answer, ops, tokens: usage.input_tokens + usage.output_tokens,
       ...(session && {resumed:!!previous && threadId===previous.threadId}) };
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
     await done;
+    // CLI 0.180 emits the model only in the rollout. Image and legacy calls
+    // use the same disposable home, but never persist their transcript.
+    let model;
+    if (threadId) {
+      try {
+        const path=(await readdir(home,{recursive:true})).find(p=>rolloutPath.exec(p)?.[1]===threadId);
+        if (path) {
+          const bytes=await readFile(join(home,path));
+          model=turnModel(bytes,threadId===previous?.threadId ? previous.bytes : undefined);
+          if (completed && session && !attachments.length && bytes.length && bytes.length<=limit)
+            session.save({threadId,path,rollout:gzipSync(bytes),total});
+        }
+      } catch { console.warn('Codex turn metadata unavailable'); }
+    }
     const outcome = signal.aborted ? (signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled')
       : completed ? 'completed' : 'failed';
-    await recordActivity(started, outcome, usage, activityPath, input.context?.document, documentId);
+    await recordActivity(started, outcome, usage, activityPath, input.context?.document, documentId, model);
   }
 }
