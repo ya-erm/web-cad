@@ -133,6 +133,9 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
       objects = objectStorage;
       switch (event.path) {
         case '/cloud/list': {
+          const since = event.queryStringParameters?.since;
+          if (since && id(since) && since === await db.version(user))
+            return respond(200, { userId: user, version: since, unchanged: true });
           const result = await db.list(user);
           await collectRetired(db, objects, user, result.documents, signal);
           const documents = await Promise.all(
@@ -141,7 +144,7 @@ export function createCloudHandler({ store = createCloudStore, storage = createC
               thumbnailUrl: d.thumbnailSize ? await objectStorage.download(user, d, true) : null,
             })),
           );
-          return respond(200, { userId: user, folders: result.folders, documents, deletedDocuments: result.deletedDocuments });
+          return respond(200, { userId: user, version: result.version, folders: result.folders, documents, deletedDocuments: result.deletedDocuments });
         }
         case '/cloud/folder': {
           if (!id(input.id) || (!input.remove && (!name(input.name) || !folder(input.parentId))))

@@ -76,8 +76,14 @@ describe('snapshot metadata transactions', () => {
     const upload = pending('r1');
     await db.beginSeal('owner', upload, 'claim');
     const doc = await db.commit('owner', upload);
+    const uploadedVersion = await db.version('owner');
+    expect(uploadedVersion).not.toBe('initial');
+    await db.commit('owner', upload);
+    expect(await db.version('owner')).toBe(uploadedVersion);
     await expect(db.beginPurge('owner', doc)).rejects.toMatchObject({ message: 'document_not_in_trash' });
     const trashed = await db.move('owner', { ...doc, trashed: true });
+    const trashVersion = await db.version('owner');
+    expect(trashVersion).not.toBe(uploadedVersion);
     await expect(db.beginPurge('foreign', trashed)).rejects.toMatchObject({ status: 404 });
     await expect(db.beginPurge('owner', doc)).rejects.toMatchObject({ message: 'revision_conflict' });
     await expect(db.beginPurge('owner', trashed)).rejects.toMatchObject({ message: 'upload_in_progress' });
@@ -87,7 +93,8 @@ describe('snapshot metadata transactions', () => {
     await expect(db.move('owner', { ...trashed, trashed: false })).rejects.toMatchObject({ message: 'document_deleting' });
     await expect(db.beginSeal('owner', pending('other', doc.revision, doc.modified), 'late')).rejects.toMatchObject({ message: 'document_trashed' });
     await db.finishPurge('owner', trashed.id, trashed.revision);
-    expect(await db.list('owner')).toEqual({ documents: [], deletedDocuments: ['doc'], folders: [] });
+    expect(await db.version('owner')).not.toBe(trashVersion);
+    expect(await db.list('owner')).toEqual({ version: await db.version('owner'), documents: [], deletedDocuments: ['doc'], folders: [] });
     expect(memory.documents.get('owner:doc')).toEqual({ id: 'doc', deleted: true });
     expect(await db.beginPurge('owner', trashed)).toBe(false);
     await expect(db.prepare('owner', upload)).rejects.toMatchObject({ message: 'document_deleted' });
@@ -97,11 +104,16 @@ describe('snapshot metadata transactions', () => {
   it('returns canonical folder timestamps for following metadata CAS changes', async () => {
     const db = await createCloudStore('unused', 'unused', AbortSignal.timeout(3000));
     try {
+      const initial = await db.version('owner');
       const created = await db.folder('owner', { id: 'folder', name: 'Parts', parentId: '', modified: 0 });
+      const version = (await db.list('owner')).version;
+      expect(version).not.toBe(initial);
+      expect(await db.version('foreign')).toBe(initial);
       expect(created?.modified).toBeGreaterThan(0);
       expect(memory.folders.get('owner:folder')).toEqual(created);
       const renamed = await db.folder('owner', { id: 'folder', name: 'Renamed', parentId: '', expectedModified: created!.modified });
       expect(renamed?.name).toBe('Renamed');
+      expect(await db.version('owner')).not.toBe(version);
       expect(renamed?.modified).toBeGreaterThan(created!.modified);
     } finally {
       await db.close();

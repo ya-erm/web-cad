@@ -1,65 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { CloudFailure, getCloudDocument, openCloudCopy } from '../cloud/client';
-import type { DocumentSummary } from '../core/types';
+import { CloudFailure, openCloudCopy } from '../cloud/client';
+import { useCloudSync } from '../cloud/syncState';
 import { t } from '../i18n';
 import { useDoc } from '../store/docStore';
 import { useEditor } from '../store/editorStore';
-import { loadDocumentSummary } from '../store/persistence';
 import { Icon } from './icons';
 
 export function CloudUpdateBanner({ docId, onOpen }: { docId: string; onOpen: (id: string, activeTab: string) => void }) {
   const modified = useDoc((s) => s.doc?.modified);
   const readOnly = useDoc((s) => s.readOnly);
   const editing = useEditor((s) => !!s.editing);
-  const [available, setAvailable] = useState<DocumentSummary | null>(null);
+  const account = useCloudSync((s) => s.accountId);
+  const available = useCloudSync((s) => s.updateAvailable?.id === docId ? s.updateAvailable : null);
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState('');
   const scope = useRef(0);
 
   useEffect(() => {
-    let epoch = ++scope.current;
-    let pending = false;
-    const check = async () => {
-      if (pending || document.hidden || navigator.onLine === false) return;
-      const request = epoch;
-      pending = true;
-      try {
-        const local = await loadDocumentSummary(docId);
-        const source = local?.cloudSource;
-        if (!local || !source?.revision || local.trashed) {
-          if (request === scope.current) setAvailable(null);
-          return;
-        }
-        const { document: remote } = await getCloudDocument(source.documentId, source.userId);
-        if (request === scope.current) setAvailable(remote.revision === source.revision ? null : local);
-      } catch (e) {
-        if (request === scope.current && e instanceof CloudFailure && [401, 403, 404].includes(e.status)) setAvailable(null);
-      } finally {
-        pending = false;
-        if (request !== epoch && epoch === scope.current) void check();
-      }
-    };
-    const accountChanged = () => {
-      epoch = ++scope.current;
-      setAvailable(null);
-      setError('');
-      void check();
-    };
-    void check();
-    const timer = window.setInterval(() => void check(), 20000);
-    window.addEventListener('focus', check);
-    window.addEventListener('online', check);
-    window.addEventListener('webcad:account-changed', accountChanged);
-    document.addEventListener('visibilitychange', check);
-    return () => {
-      scope.current++;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', check);
-      window.removeEventListener('online', check);
-      window.removeEventListener('webcad:account-changed', accountChanged);
-      document.removeEventListener('visibilitychange', check);
-    };
-  }, [docId]);
+    setError('');
+    return () => { scope.current++; };
+  }, [docId, account]);
 
   if (!available || readOnly) return null;
 
@@ -80,7 +40,7 @@ export function CloudUpdateBanner({ docId, onOpen }: { docId: string; onOpen: (i
         setError(t('The model changed while loading. Click Update again when ready.'));
         return;
       }
-      setAvailable(null);
+      useCloudSync.setState({ updateAvailable: null });
       if (id !== docId) onOpen(id, current.doc.activeTab);
     } catch (e) {
       if (request === scope.current)

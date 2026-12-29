@@ -207,6 +207,8 @@ Saving checks both the revision and metadata baseline. A concurrent edit, rename
 
 ### Automatic sync
 
+The editor and library share one cloud check every 30 seconds. After 5 minutes of inactivity, checks run every 3 minutes. After 15 minutes, they run every 10 minutes. Hidden tabs pause checks and check again when you return. Upload timing stays the same. Turning off automatic sync also stops background checks for new versions in the editor.
+
 **Automatic cloud sync** is enabled by default and can be switched off in settings. It works while signed in, online, and with the app open. Library documents and their nested folders upload automatically. Files in connected computer folders and documents belonging to another account are excluded.
 
 Local saving stays fast and works offline. Uploads start after 30 seconds without edits, at most once a minute per document, with at least 15 seconds between uploads overall. Continuous editing makes the queue check the document after 2 minutes. One project uploads at a time; browser tabs coordinate the queue. Closing the app stops background uploads. On the next launch, unsent changes rejoin the queue.

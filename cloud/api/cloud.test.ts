@@ -8,6 +8,7 @@ const ctx = { token: { access_token: 'private-iam-token' } };
 function setup() {
   const db = {
     authenticate: vi.fn(async () => 'owner'),
+    version: vi.fn(async () => 'v2'),
     list: vi.fn(async () => ({ folders: [], documents: [] })),
     document: vi.fn(async () => null),
     folder: vi.fn(async () => {}),
@@ -373,6 +374,15 @@ function bearerEvent(path: string, body?: object, authorization = 'Bearer ' + be
   };
 }
 describe('headless scoped bearer cloud access', () => {
+  it('checks the authenticated library marker before listing or signing downloads', async () => {
+    const s = setup();
+    const check = (since: string) => s.handle({ ...bearerEvent('/cloud/list'), queryStringParameters: { since } }, ctx);
+    expect(JSON.parse((await check('v2')).body)).toEqual({ userId: 'owner', version: 'v2', unchanged: true });
+    expect(s.db.version).toHaveBeenCalledWith('owner');
+    expect(s.db.list).not.toHaveBeenCalled();
+    expect(JSON.parse((await check('v1')).body).documents).toEqual([]);
+    expect(s.db.list).toHaveBeenCalledOnce();
+  });
   it('uses only the token owner without requiring Origin or trusting cookies/body owner', async () => {
     const s = setup();
     const result = await s.handle(bearerEvent('/cloud/list'), ctx);

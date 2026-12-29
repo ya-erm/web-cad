@@ -115,6 +115,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('runtime reconciliation', () => {
+  it('uses a conditional GET and shares new revisions with the open editor', async () => {
+    f.active = { id: 'a' };
+    locals[0].modified = 1;
+    f.request.mockResolvedValueOnce({ userId: 'u', version: 'v1', folders: [], documents: [remote] })
+      .mockResolvedValueOnce({ userId: 'u', version: 'v1', unchanged: true });
+    stop = startCloudSync();
+    await vi.advanceTimersByTimeAsync(30500);
+    expect(f.request.mock.calls.map(([path]) => path)).toEqual(['/cloud/list', '/cloud/list?since=v1']);
+    expect(useCloudSync.getState().updateAvailable?.id).toBe('a');
+    expect(f.download).not.toHaveBeenCalled();
+    useCloudSync.getState().setAccount('other');
+    expect(useCloudSync.getState().updateAvailable).toBeNull();
+  });
+  it('slows idle checks, skips hidden tabs and checks once on return', async () => {
+    locals = [];
+    stop = startCloudSync();
+    await vi.advanceTimersByTimeAsync(360500);
+    expect(f.request).toHaveBeenCalledTimes(10);
+    Object.assign(document, { hidden: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(601000);
+    expect(f.request).toHaveBeenCalledTimes(10);
+    Object.assign(document, { hidden: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.request).toHaveBeenCalledTimes(11);
+  });
+  it('refreshes signed links with a full list and rejects another account’s marker', async () => {
+    locals = [];
+    f.request.mockImplementation(async (path: string) => path.includes('?since=')
+      ? { userId: 'u', version: 'initial', unchanged: true }
+      : { userId: 'u', version: 'initial', folders: [], documents: [] });
+    stop = startCloudSync();
+    await vi.advanceTimersByTimeAsync(640000);
+    expect(f.request.mock.calls.at(-2)?.[0]).toBe('/cloud/list?since=initial');
+    expect(f.request.mock.calls.at(-1)?.[0]).toBe('/cloud/list');
+    f.request.mockResolvedValueOnce({ userId: 'other', version: 'initial', unchanged: true });
+    useCloudSync.getState().retry();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(useCloudSync.getState().accountId).toBeNull();
+  });
   it('refreshes the preview for every local copy updated to a new cloud revision', async () => {
     locals[0].modified = 1;
     locals[0].thumbnail = 'old preview';

@@ -17,7 +17,7 @@ import {
 } from './client';
 import { unifiedLibrary } from './library';
 import { recordCloudSync, useCloudSync } from './syncState';
-import { SyncQueue, dirtyDocument, SYNC_POLL_INTERVAL, SYNC_GLOBAL_INTERVAL, SYNC_MAX_WAIT } from './syncCore';
+import { SyncQueue, dirtyDocument, pollInterval, SYNC_GLOBAL_INTERVAL, SYNC_MAX_WAIT } from './syncCore';
 import { withCloudUploadLock, cloudUploadSlotAvailable } from './uploadLock';
 const publish = (remote: CloudList, readStartedAt: number) =>
   window.dispatchEvent(new CustomEvent('webcad:cloud-changed', { detail: { ...remote, readStartedAt } }));
@@ -31,19 +31,13 @@ function runtime() {
   let remote: CloudList | null = null,
     readStartedAt = 0,
     lastPoll = 0,
+    lastActivity = Date.now(),
+    lastFull = 0,
     pollRetryAt = 0,
     pollFailures = 0,
     controller = new AbortController();
   const remoteSeen = new Map<string, string>();
-  const thumbnails = new Map<
-    string,
-    {
-      revision: string;
-      hash: string;
-      url: string | null | undefined;
-      at: number;
-    }
-  >();
+
   let unsavedSince = 0;
   const signature = (value: CloudList) => JSON.stringify({ ...value, documents: value.documents.map(({ thumbnailUrl, ...d }) => d) });
   const wake = (delay = 100) => {
@@ -62,12 +56,12 @@ function runtime() {
     controller.abort();
     controller = new AbortController();
     remote = null;
+    lastActivity = Date.now();
     lastPoll = 0;
     pollRetryAt = 0;
     pollFailures = 0;
     queue = new SyncQueue();
     remoteSeen.clear();
-    thumbnails.clear();
     unsavedSince = 0;
   };
   const authExpired = () => {
@@ -125,6 +119,7 @@ function runtime() {
       () => !signal.aborted && useCloudSync.getState().accountId === owner,
     );
     const changed: string[] = [];
+    let updateAvailable: DocumentSummary | null = null;
     const previews = new Map<string, Promise<string | undefined>>();
     const allowed = () => !signal.aborted && useCloudSync.getState().accountId === owner && useCloudSync.getState().enabled;
     const recoveredIds = new Set<string>();
@@ -163,6 +158,8 @@ function runtime() {
         continue;
       }
       if (local.trashed) continue;
+      if (source.revision && cloud.revision !== source.revision && useDoc.getState().doc?.id === local.id)
+        updateAvailable = local;
       const grouped = merged.documents.find((d) => d.locals.some((l) => l.id === local.id));
       let folderId = grouped?.folderId ?? local.folderId ?? '';
       const contentDirty = source.savedModified !== local.modified || (local.versionsModified ?? 0) !== (source.savedVersionsModified ?? 0);
@@ -273,7 +270,7 @@ function runtime() {
         );
       }
     }
-    useCloudSync.setState({ remoteChanges: changed });
+    if (allowed()) useCloudSync.setState({ remoteChanges: changed, updateAvailable });
   };
   const tick = async () => {
     if (stopped || running) return;
@@ -309,22 +306,20 @@ function runtime() {
       } else unsavedSince = 0;
       let locals = await db.listDocuments();
       let checkedCloud = false;
-      if ((!remote || Date.now() - lastPoll >= SYNC_POLL_INTERVAL) && Date.now() >= pollRetryAt) {
+      if ((!remote || !lastPoll || Date.now() - lastPoll >= pollInterval(Date.now() - lastActivity)) && Date.now() >= pollRetryAt) {
         const startedAt = performance.now();
-        const fresh = await cloudRequest<CloudList>('/cloud/list', undefined, signal);
+        // Refresh signed previews and give deferred snapshot cleanup a periodic full pass.
+        const since = remote && Date.now() - lastFull < 480000 ? remote.version : undefined;
+        const path = since ? '/cloud/list?since=' + encodeURIComponent(since) : '/cloud/list';
+        const result = await cloudRequest<CloudList | { userId: string; version: string; unchanged: true }>(path, undefined, signal);
         signal.throwIfAborted();
-        if (fresh.userId !== owner) throw new CloudFailure('account_changed', 409);
-        const before = remote ? signature(remote) : '';
-        let rotated = false;
-        for (const doc of fresh.documents) {
-          const cached = thumbnails.get(doc.id);
-          if (cached && cached.hash === doc.thumbnailHash && cached.revision === doc.revision && Date.now() - cached.at < 480000)
-            doc.thumbnailUrl = cached.url;
-          else {
-            rotated = rotated || !!cached;
-            thumbnails.set(doc.id, { revision: doc.revision, hash: doc.thumbnailHash, url: doc.thumbnailUrl, at: Date.now() });
-          }
-        }
+        if (result.userId !== owner) throw new CloudFailure('account_changed', 409);
+        const unchanged = 'unchanged' in result;
+        const fresh: CloudList | null = unchanged ? remote : result;
+        if (!fresh || (unchanged && result.version !== since)) throw new Error('Invalid library marker');
+        if (!unchanged) lastFull = Date.now();
+        const before = !unchanged && remote ? signature(remote) : '';
+        const rotated = !unchanged && !!remote && fresh.documents.some((doc) => doc.thumbnailUrl);
         remote = fresh;
         readStartedAt = startedAt;
         lastPoll = Date.now();
@@ -334,7 +329,9 @@ function runtime() {
         locals = await db.listDocuments();
         signal.throwIfAborted();
         checkedCloud = true;
-        if (before !== signature(remote) || rotated) publish(remote, readStartedAt);
+        const libraryChanged = !unchanged && before !== signature(remote);
+        if (libraryChanged) lastActivity = Date.now();
+        if (libraryChanged || rotated) publish(remote, readStartedAt);
       }
       signal.throwIfAborted();
       if (!remote) return;
@@ -375,6 +372,7 @@ function runtime() {
             });
             if (joined.aborted || useCloudSync.getState().accountId !== owner) return;
             queue.succeeded(fresh.id, Date.now());
+            lastActivity = Date.now();
             if (remote) {
               const index = remote.documents.findIndex((d) => d.id === uploaded.id),
                 doc = { ...uploaded, ...(fresh.thumbnail ? { thumbnailUrl: fresh.thumbnail } : {}) };
@@ -423,12 +421,18 @@ function runtime() {
       account = state.accountId;
       reset();
     } else if (!state.enabled) controller.abort();
-    else if (!previous.enabled) controller = new AbortController();
+    else if (!previous.enabled) {
+      controller = new AbortController();
+      lastPoll = 0;
+    }
     wake();
   };
+  const activity = () => { lastActivity = Date.now(); };
   const visibility = () => {
     if (document.hidden) controller.abort();
     else {
+      activity();
+      lastPoll = 0;
       controller = new AbortController();
       wake();
     }
@@ -461,6 +465,8 @@ function runtime() {
     unsubVersions = useVersions.subscribe(() => wake()),
     unsubFolder = useFolder.subscribe(() => wake());
   document.addEventListener('visibilitychange', visibility);
+  document.addEventListener('pointerdown', activity);
+  document.addEventListener('keydown', activity);
   window.addEventListener('online', online);
   window.addEventListener('offline', online);
   window.addEventListener('storage', storage);
@@ -475,6 +481,8 @@ function runtime() {
     unsubVersions();
     unsubFolder();
     document.removeEventListener('visibilitychange', visibility);
+    document.removeEventListener('pointerdown', activity);
+    document.removeEventListener('keydown', activity);
     window.removeEventListener('online', online);
     window.removeEventListener('offline', online);
     window.removeEventListener('storage', storage);

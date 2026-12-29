@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import type { DocumentSummary } from '../core/types';
-import { dirtyDocument, SyncQueue } from './syncCore';
+import { dirtyDocument, pollInterval, SyncQueue } from './syncCore';
+it('uses the idle thresholds only for cloud reads', () => {
+  expect([0, 299999, 300000, 899999, 900000].map(pollInterval)).toEqual([30000, 30000, 180000, 180000, 600000]);
+});
 const doc = (id = 'a', modified = 100000): DocumentSummary => ({ id, name: id, created: 1, modified });
 const linked = (id = 'a', modified = 100000): DocumentSummary => ({
   ...doc(id, modified),

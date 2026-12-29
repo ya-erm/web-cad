@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DocumentSummary } from '../core/types';
 export type CloudSyncPhase = 'signed_out' | 'paused' | 'waiting' | 'syncing' | 'offline' | 'error' | 'conflict' | 'synced';
 export const CLOUD_SYNC_SETTING = 'webcad.cloudSync.enabled';
 const lastSyncKey = (accountId: string) => `webcad.cloudSync.lastSyncedAt.${accountId}`;
@@ -12,6 +13,7 @@ export interface CloudSyncState {
   error: string | null;
   conflicts: string[];
   remoteChanges: string[];
+  updateAvailable: DocumentSummary | null;
   setEnabled(enabled: boolean): void;
   setAccount(id: string | null): void;
   retry(id?: string): void;
@@ -33,13 +35,14 @@ export const useCloudSync = create<CloudSyncState>((set, get) => ({
   error: null,
   conflicts: [],
   remoteChanges: [],
+  updateAvailable: null,
   setEnabled(value) {
     try {
       localStorage.setItem(CLOUD_SYNC_SETTING, value ? '1' : '0');
     } catch {
       /* Optional persistence. */
     }
-    set({ enabled: value, phase: !get().accountId ? 'signed_out' : value ? 'waiting' : 'paused' });
+    set({ enabled: value, updateAvailable: null, phase: !get().accountId ? 'signed_out' : value ? 'waiting' : 'paused' });
   },
   setAccount(id) {
     if (get().accountId === id) return;
@@ -60,6 +63,7 @@ export const useCloudSync = create<CloudSyncState>((set, get) => ({
       error: null,
       conflicts: [],
       remoteChanges: [],
+      updateAvailable: null,
       currentDocId: null,
     });
   },

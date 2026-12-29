@@ -2,7 +2,10 @@ import type { DocumentSummary } from '../core/types';
 export const SYNC_IDLE = 30000;
 export const SYNC_DOCUMENT_INTERVAL = 60000;
 export const SYNC_GLOBAL_INTERVAL = 15000;
-export const SYNC_POLL_INTERVAL = 60000;
+export const SYNC_POLL_INTERVAL = 30000;
+export function pollInterval(idleMs: number) {
+  return idleMs >= 900000 ? 600000 : idleMs >= 300000 ? 180000 : SYNC_POLL_INTERVAL;
+}
 export const SYNC_MAX_WAIT = 120000;
 export type SyncProblem = 'conflict' | 'error';
 export const cloudBaseline = (doc: DocumentSummary) => `${doc.cloudSource?.revision ?? ''}:${doc.cloudSource?.cloudModified ?? ''}`;

@@ -144,6 +144,8 @@ python3 scripts/deploy-cloud-api.py \
 [IAM в S3 API](https://yandex.cloud/ru/docs/storage/s3/),
 [пример YDB SDK](https://ydb.tech/docs/en/dev/example-app/example-js).
 
+Для фоновой проверки клиент передаёт в `GET /cloud/list?since=...` значение `version` последнего списка этого аккаунта. При совпадении ответ содержит только `userId`, `version` и `unchanged: true`. Без параметра или при несовпадении возвращается полный список со свежими ссылками. Маркер `meta:library` в `cloud_uploads` хранится без срока удаления и обновляется в транзакции каждой видимой правки. У существующих библиотек до первой правки версия равна `initial`. При смене аккаунта клиент сбрасывает список.
+
 Облачные маршруты: `GET /cloud/list`, POST `/cloud/folder`, `/cloud/prepare`,
 `/cloud/commit`, `/cloud/open`, `/cloud/document` и OPTIONS. Все требуют сессию
 пользователя; изменения требуют Origin приложения.

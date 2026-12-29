@@ -27,6 +27,7 @@ export interface CloudDocument {
   thumbnailUrl?: string | null;
 }
 export interface CloudList {
+  version?: string;
   userId: string;
   folders: LibraryFolder[];
   documents: CloudDocument[];
@@ -62,6 +63,9 @@ export async function cloudRequest<T>(path: string, body?: unknown, signal?: Abo
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
   });
   const data = await response.json();
+  if (!response.ok && (response.status === 401 || data.error === 'account_changed') &&
+      useCloudSync.getState().accountId && typeof window !== 'undefined')
+    window.dispatchEvent(new Event('webcad:sync-auth-expired'));
   if (!response.ok) throw new CloudFailure(data.error ?? 'cloud_unavailable', response.status);
   return data as T;
 }

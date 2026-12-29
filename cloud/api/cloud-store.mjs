@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Driver, AccessTokenCredentialsProvider, query } from './vendor.mjs';
 
 export const CLOUD_UPLOAD_TTL_MS = 86400000;
@@ -5,6 +6,17 @@ export const CLOUD_UPLOAD_TTL_MS = 86400000;
 const SEAL_LEASE_MS = 30000;
 /** @param {string} id */
 const sealKey = (id) => `seal:${id}`;
+// Reserved key outside the upload ID alphabet. NULL expires_at keeps the marker out of TTL cleanup.
+const libraryKey = 'meta:library';
+/** @param {import('@ydbjs/query').TX} tx @param {string} user */
+async function invalidateLibrary(tx, user) {
+  await tx`UPSERT INTO cloud_uploads (user_id, id, payload, expires_at) VALUES (${user}, ${libraryKey}, ${randomUUID()}, NULL)`;
+}
+/** @param {import('@ydbjs/query').TX} tx @param {string} user */
+async function libraryVersion(tx, user) {
+  const row = rows(await tx`SELECT payload, expires_at FROM cloud_uploads WHERE user_id = ${user} AND id = ${libraryKey}`)[0];
+  return String(row?.payload ?? 'initial');
+}
 
 export class CloudError extends Error {
   /** @param {number} status @param {string} code */
@@ -131,11 +143,16 @@ export async function createCloudStore(connection, token, signal) {
       return /** @type {string} */ (result.user_id);
     },
     /** @param {string} user */
+    version(user) {
+      return transaction((tx) => libraryVersion(tx, user));
+    },
+    /** @param {string} user */
     async list(user) {
       return transaction(async (tx) => {
+        const version = await libraryVersion(tx, user);
         const folders = unpack(rows(await tx`SELECT payload FROM cloud_folders WHERE user_id = ${user}`));
         const documents = unpack(rows(await tx`SELECT payload FROM cloud_documents WHERE user_id = ${user}`));
-        return { folders, documents: documents.filter((doc) => !doc.deleted), deletedDocuments: documents.filter((doc) => doc.deleted).map((doc) => doc.id) };
+        return { version, folders, documents: documents.filter((doc) => !doc.deleted), deletedDocuments: documents.filter((doc) => doc.deleted).map((doc) => doc.id) };
       });
     },
     /** @param {string} user @param {string} id @param {AbortSignal} [requestSignal] */
@@ -154,6 +171,7 @@ export async function createCloudStore(connection, token, signal) {
           if (folders.some((f) => f.parentId === input.id) || documents.some((d) => d.folderId === input.id))
             throw new CloudError(409, 'folder_not_empty');
           await tx`DELETE FROM cloud_folders WHERE user_id = ${user} AND id = ${input.id}`;
+          await invalidateLibrary(tx, user);
           return;
         }
         if (folders.length >= 1000 && !old) throw new CloudError(409, 'folder_limit');
@@ -169,6 +187,7 @@ export async function createCloudStore(connection, token, signal) {
           modified: Math.max(Date.now(), (old?.modified ?? 0) + 1),
         };
         await tx`UPSERT INTO cloud_folders (user_id, id, payload) VALUES (${user}, ${input.id}, ${JSON.stringify(folder)})`;
+        await invalidateLibrary(tx, user);
         return folder;
       });
     },
@@ -245,6 +264,7 @@ export async function createCloudStore(connection, token, signal) {
           thumbnailHash: upload.thumbnailHash,
         };
         await tx`UPSERT INTO cloud_documents (user_id, id, payload) VALUES (${user}, ${doc.id}, ${JSON.stringify(doc)})`;
+        await invalidateLibrary(tx, user);
         // Keep upload metadata until TTL for idempotent commit retries.
         return doc;
       });
@@ -268,6 +288,7 @@ export async function createCloudStore(connection, token, signal) {
         if (input.trashed === true) doc.trashed = Date.now();
         if (input.trashed === false) delete doc.trashed;
         await tx`UPDATE cloud_documents SET payload = ${JSON.stringify(doc)} WHERE user_id = ${user} AND id = ${input.id}`;
+        await invalidateLibrary(tx, user);
         return doc;
       });
     },
@@ -285,6 +306,7 @@ export async function createCloudStore(connection, token, signal) {
         if (await activeSeal(tx, user, id)) throw new CloudError(409, 'upload_in_progress');
         const locked = { ...document, deleting: true, purgeRequestedModified: modified, modified: Math.max(Date.now(), modified + 1) };
         await tx`UPDATE cloud_documents SET payload = ${JSON.stringify(locked)} WHERE user_id = ${user} AND id = ${id}`;
+        await invalidateLibrary(tx, user);
         return true;
       });
     },
@@ -296,6 +318,7 @@ export async function createCloudStore(connection, token, signal) {
         if (!document?.deleting || document.revision !== revision) throw new CloudError(409, 'revision_conflict');
         // Keep only the ID so stale uploads and local clients can recognise a deleted cloud document.
         await tx`UPDATE cloud_documents SET payload = ${JSON.stringify({ id, deleted: true })} WHERE user_id = ${user} AND id = ${id}`;
+        await invalidateLibrary(tx, user);
       });
     },
     /** @param {string} user @param {string} id @param {string[]} revisions @param {AbortSignal} [requestSignal] @param {{includePrevious?: boolean}} [options] */

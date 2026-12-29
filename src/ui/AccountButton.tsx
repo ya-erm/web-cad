@@ -9,6 +9,14 @@ import { CloudSyncIndicator } from './CloudSyncIndicator';
 const API = 'https://api.cad.ya-erm.ru';
 let ssoChecked = false;
 type User = { id: string; displayName: string; email: string | null; avatarUrl: string | null };
+const accountSignal = 'webcad.account.changed';
+let profile: { user: User | null; methods: string[]; pocketId: boolean; expires: number } | undefined;
+function invalidateProfile() {
+  profile = undefined;
+  try {
+    localStorage.setItem(accountSignal, crypto.randomUUID());
+  } catch { /* Storage may be disabled. */ }
+}
 
 export function AccountButton() {
   const [user, setUser] = useState<User | null>(null);
@@ -30,7 +38,10 @@ export function AccountButton() {
   useEffect(() => {
     const url = new URL(location.href);
     const result = url.searchParams.get('auth');
-    if (result) ssoChecked = true;
+    if (result) {
+      ssoChecked = true;
+      invalidateProfile();
+    }
     if (result) setAuthResult(result);
     if (result === 'denied') setError('Sign-in was cancelled.');
     if (result === 'expired') setError('Sign-in expired. Try again.');
@@ -49,8 +60,16 @@ export function AccountButton() {
       frame?.remove();
       frame = undefined;
     };
-    const refresh = async () => {
+    const refresh = async (force = false) => {
       if (pending || document.hidden || signingOut.current) return;
+      if (!force && profile && profile.expires > Date.now() && (profile.user?.id ?? null) === useCloudSync.getState().accountId) {
+        currentUser.current = profile.user;
+        setUser(profile.user);
+        setMethods(profile.methods);
+        setPocketId(profile.pocketId);
+        setStatus('ready');
+        return;
+      }
       pending = true;
       const epoch = requestEpoch.current;
       try {
@@ -72,6 +91,10 @@ export function AccountButton() {
         }
         if (controller.signal.aborted || epoch !== requestEpoch.current) return;
         const previousId = currentUser.current?.id;
+        profile = {
+          user: result.user, methods: Array.isArray(result.methods) ? result.methods : [],
+          pocketId: result.pocketId === true, expires: Date.now() + 300000,
+        };
         currentUser.current = result.user;
         setUser(result.user);
         setPocketId(result.pocketId === true);
@@ -88,7 +111,10 @@ export function AccountButton() {
           frame.src = API + '/auth/pocket-id/start?sso=1';
           frame.onload = () => {
             stopCheck();
-            if (!controller.signal.aborted && requestEpoch.current === epoch) void refresh();
+            if (!controller.signal.aborted && requestEpoch.current === epoch) {
+              invalidateProfile();
+              void refresh(true);
+            }
           };
           timeout = window.setTimeout(stopCheck, 15000);
           document.body.append(frame);
@@ -99,13 +125,21 @@ export function AccountButton() {
         pending = false;
       }
     };
-    void refresh();
+    void refresh(retry > 0);
+    const expired = () => {
+      profile = undefined;
+      void refresh(true);
+    };
+    const accountStorage = (event: StorageEvent) => {
+      if (event.key === accountSignal) expired();
+    };
     const onRefresh = () => {
       void refresh();
     };
     window.addEventListener('focus', onRefresh);
     window.addEventListener('online', onRefresh);
-    window.addEventListener('webcad:sync-auth-expired', onRefresh);
+    window.addEventListener('webcad:sync-auth-expired', expired);
+    window.addEventListener('storage', accountStorage);
     document.addEventListener('visibilitychange', onRefresh);
     const timer = window.setInterval(onRefresh, 60 * 60 * 1000);
     return () => {
@@ -114,7 +148,8 @@ export function AccountButton() {
       window.clearInterval(timer);
       window.removeEventListener('focus', onRefresh);
       window.removeEventListener('online', onRefresh);
-      window.removeEventListener('webcad:sync-auth-expired', onRefresh);
+      window.removeEventListener('webcad:sync-auth-expired', expired);
+      window.removeEventListener('storage', accountStorage);
       document.removeEventListener('visibilitychange', onRefresh);
     };
   }, [retry]);
@@ -186,6 +221,7 @@ export function AccountButton() {
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw new Error('Sign-out failed');
+      invalidateProfile();
       currentUser.current = null;
       setUser(null);
       setMethods([]);
