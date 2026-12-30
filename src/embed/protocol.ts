@@ -4,11 +4,14 @@
 // `webcad:error`. Only the sites listed here may embed it; messages from anywhere else are not looked at.
 
 export const PROTOCOL_VERSION = 1;
-/** The largest file the viewer takes (20 MiB). */
+/** Default limit (20 MiB). Cloud JSON can reach 100 MiB after decompression. */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+const ADMIN = 'https://admin.cad.ya-erm.ru';
 
 /** The sites allowed to embed the viewer (exact origins). */
 export const PARENT_ORIGINS: readonly string[] = [
+  ADMIN,
   'https://filament.ya-erm.ru',
   'https://workshop.ya-erm.ru',
   'https://ya-components.vercel.app',
@@ -133,7 +136,9 @@ export function readIncoming(ev: { source: unknown; origin: string; data: unknow
   // the size before anything is read
   if (typeof f.size !== 'number' || !Number.isSafeInteger(f.size)) return invalid('INVALID_FILE', 'The file size is not valid');
   if (f.size < 1) return invalid('INVALID_FILE', 'The file is empty');
-  if (f.size > MAX_FILE_BYTES) return invalid('INVALID_FILE', 'The file is larger than 20 MB');
+  const cloud = params.parentOrigin === ADMIN && f.format === 'webcad';
+  if (f.size > (cloud ? 100 * 1024 * 1024 : MAX_FILE_BYTES))
+    return invalid('INVALID_FILE', cloud ? 'The project is too large to open.' : 'The file is larger than 20 MB');
   if (!isArrayBuffer(f.buffer)) return invalid('INVALID_FILE', 'No file data');
   if (f.buffer.byteLength !== f.size) return invalid('INVALID_FILE', 'The file size does not match its data');
   return { kind: 'load', requestId, file: { name: f.name, format: f.format as EmbedFormat, size: f.size, buffer: f.buffer } };

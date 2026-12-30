@@ -12,7 +12,7 @@ The embedded viewer shows a 3D model inside another website: the site opens WebC
 | **STL** (binary and text) | As a triangle mesh, not turned into solids, so even a large file opens in seconds. Each separate body is a part with its own color. Edges are drawn where faces meet at more than 30° and along the borders of open bodies. STL has no units: numbers are taken as millimeters. |
 | **WebCAD project** (`.webcad`, `.webcad.json`) | The document as it is: its Part Studios and assemblies are built just as in the editor, in the document's units; [drawings](#drawings) are shown as sheets. If it has several tabs, they are under the model, as in WebCAD itself: click one to open it (on a narrow screen, scroll the strip sideways). It opens at the tab that was active when it was saved; if that is a drawing, at its first Part Studio or assembly. |
 
-Files up to 20 MB are supported.
+Files up to 20 MB are supported. In the service owner's dashboard, the viewer also accepts WebCAD cloud projects up to 100 MB after decompression. Viewing a project does not write changes to the cloud.
 
 ## View controls {#view}
 

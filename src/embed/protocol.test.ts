@@ -237,3 +237,15 @@ describe('the viewer session', () => {
     expect(host.show).not.toHaveBeenCalled();
   });
 });
+
+it('allows cloud-sized WebCAD projects only from the exact dashboard origin', () => {
+  const origin = 'https://admin.cad.ya-erm.ru';
+  expect(allowedParentOrigin(origin, false)).toBe(true);
+  expect(allowedParentOrigin(origin + '.example.org', false)).toBe(false);
+  const size = MAX_FILE_BYTES + 1;
+  const file = { size, buffer: bytes(size), format: 'webcad' };
+  const receive = (format: string) => readIncoming(event(load({}, { ...file, format }), { origin }), parent, { ...params, parentOrigin: origin });
+  expect(receive('webcad').kind).toBe('load');
+  expect(receive('stl').kind).toBe('invalid');
+  expect(readIncoming(event(load({}, file)), parent, params).kind).toBe('invalid');
+});
