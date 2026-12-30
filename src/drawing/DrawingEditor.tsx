@@ -1,7 +1,6 @@
 // Drawing tab: sheet with title block, projected views (HLR), dimensions and notes.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fitGraphicsMenu } from '../ui/fitGraphicsMenu';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Draft } from 'immer';
 import type { AssemblyTab, CadDocument, ConfigInput, DocTab, DrawingBalloon, DrawingData, DrawingDimension, DrawingTab, DrawingView, PartStudioTab, Vec2, Vec3, ViewOrientation, ViewRef } from '../core/types';
 import { shownParts } from '../assembly/expand';
@@ -137,6 +136,98 @@ const turn = (R: number[], v: Vec3, back = false): Vec3 =>
 
 /** What a drawing's views come from: a Part Studio, an assembly. */
 type SourceTab = PartStudioTab | AssemblyTab;
+
+function InsertViewMenu({ studios, choose, close }: {
+  studios: SourceTab[];
+  choose: (source: SourceTab, orientation?: ViewOrientation) => void;
+  close: () => void;
+}) {
+  const [activeId, setActiveId] = useState<string>();
+  const active = studios.find((s) => s.id === activeId);
+  const [compact, setCompact] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const graphics = menu?.closest('.graphics');
+    if (!menu || !graphics) return;
+    const sources = menu.querySelector<HTMLElement>('.insert-sources');
+    const views = menu.querySelector<HTMLElement>('.insert-orientations');
+    const align = () => {
+      if (!views || !sources || compact) return;
+      const row = sources.querySelector('[aria-expanded="true"]');
+      if (!row) return;
+      const offset = row.getBoundingClientRect().top - sources.getBoundingClientRect().top - 5;
+      const limit = parseFloat(menu.style.maxHeight) - views.offsetHeight;
+      views.style.marginTop = Math.max(0, Math.min(offset, limit)) + 'px';
+    };
+    const resize = () => {
+      const bounds = graphics.getBoundingClientRect();
+      const anchor = menu.parentElement!.getBoundingClientRect();
+      const width = Math.min(540, bounds.width - 12);
+      if (width < 540 && !compact) setActiveId(undefined);
+      setCompact(width < 540);
+      menu.style.maxWidth = width + 'px';
+      menu.style.left = Math.min(0, bounds.right - anchor.left - width - 6) + 'px';
+      menu.style.maxHeight = Math.max(0, bounds.bottom - menu.getBoundingClientRect().top - 6) + 'px';
+      align();
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(graphics);
+    if (views) observer.observe(views);
+    sources?.addEventListener('scroll', align);
+    return () => {
+      observer.disconnect();
+      if (views) views.style.marginTop = '';
+      sources?.removeEventListener('scroll', align);
+    };
+  }, [activeId, compact]);
+
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (!menuRef.current?.parentElement?.contains(event.target as Node)) close();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [close]);
+
+  return (
+    <div ref={menuRef} className="insert-view-menu" onPointerLeave={(e) => {
+      if (!compact && e.pointerType === 'mouse') close();
+    }}>
+      <div className="dropdown insert-sources" hidden={compact && !!active}>
+        {studios.map((s) => (
+          <button key={s.id} className="dropdown-item" title={s.name} aria-expanded={activeId === s.id}
+            onPointerEnter={(e) => {
+              if (!compact && e.pointerType === 'mouse') setActiveId(s.id);
+            }}
+            onClick={() => setActiveId(s.id)}>
+            <Icon name={s.type} size={16} />
+            <span>{s.name}</span>
+            <Icon name="chevronRight" size={16} />
+          </button>
+        ))}
+      </div>
+      {active && (
+        <div className="dropdown insert-orientations">
+          {compact && (
+            <button className="dropdown-item" onClick={() => setActiveId(undefined)}>
+              <Icon name="chevronLeft" size={16} /> <span>{active.name}</span>
+            </button>
+          )}
+          <button className="dropdown-item" onClick={() => choose(active)}>
+            <Icon name="layers" size={16} /> {t('Standard views (3 + iso)')}
+          </button>
+          {(Object.keys(VIEW_NAMES) as ViewOrientation[]).map((o) => (
+            <button key={o} className="dropdown-item" onClick={() => choose(active, o)}>
+              <Icon name={isPictorial(o) ? 'isoView' : 'drawingView'} size={16} /> {t(VIEW_NAMES[o])}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Assemblies placed in the kernel for drawings: builder key → the version placed. */
 const placedAssemblies = new Map<string, string>();
@@ -2060,34 +2151,11 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
               <Icon name="drawingView" size={14} /> {t(inserting ? 'Inserting views…' : 'Insert view')}
             </button>
             {menu === 'insert' && (
-              <div ref={fitGraphicsMenu} className="dropdown left" onMouseLeave={() => setMenu(null)}>
-                {studios.map((s) => (
-                  <div key={s.id}>
-                    <div className="dropdown-label">{s.name}</div>
-                    <div
-                      className="dropdown-item"
-                      onClick={() => {
-                        insertStandard(s);
-                        setMenu(null);
-                      }}
-                    >
-                      <Icon name="layers" size={16} /> {t('Standard views (3 + iso)')}
-                    </div>
-                    {(Object.keys(VIEW_NAMES) as ViewOrientation[]).map((o) => (
-                      <div
-                        key={o}
-                        className="dropdown-item"
-                        onClick={() => {
-                          insertView(s, o);
-                          setMenu(null);
-                        }}
-                      >
-                        <Icon name={isPictorial(o) ? 'isoView' : 'drawingView'} size={16} /> {t(VIEW_NAMES[o])}
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
+              <InsertViewMenu studios={studios} close={() => setMenu(null)} choose={(source, orientation) => {
+                if (orientation) insertView(source, orientation);
+                else void insertStandard(source);
+                setMenu(null);
+              }} />
             )}
           </div>
           <div className="tb-sep" />

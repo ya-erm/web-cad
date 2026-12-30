@@ -1823,10 +1823,29 @@ body.panel-resizing-y * {
   padding: 2px;
 }
 .view-menu .dropdown,
-.drawing-toolbar .dropdown.left {
+.insert-view-menu .dropdown {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.insert-view-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 50;
+  display: flex;
+  width: max-content;
+  align-items: flex-start;
+}
+.insert-view-menu .dropdown {
+  position: static;
+  min-width: 0;
+  max-height: inherit;
+}
+.insert-view-menu .insert-sources { width: 220px }
+.insert-view-menu .insert-orientations { width: 320px }
+.insert-view-menu .dropdown-item { white-space: normal }
+.insert-view-menu .dropdown-item[aria-expanded="true"] { background: var(--hover) }
+.insert-view-menu span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.insert-view-menu svg { flex-shrink: 0 }
 .edge-opacity { display: block; padding: 6px 12px }
 .edge-opacity output { float: right; font-variant-numeric: tabular-nums }
 .edge-opacity input { display: block; width: 100%; margin: 6px 0 0; cursor: pointer }
