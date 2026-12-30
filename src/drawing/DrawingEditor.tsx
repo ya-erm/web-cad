@@ -1,6 +1,7 @@
 // Drawing tab: sheet with title block, projected views (HLR), dimensions and notes.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fitGraphicsMenu } from '../ui/fitGraphicsMenu';
 import type { Draft } from 'immer';
 import type { AssemblyTab, CadDocument, ConfigInput, DocTab, DrawingBalloon, DrawingData, DrawingDimension, DrawingTab, DrawingView, PartStudioTab, Vec2, Vec3, ViewOrientation, ViewRef } from '../core/types';
 import { shownParts } from '../assembly/expand';
@@ -1599,7 +1600,7 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
       item('Edit title block', 'drawing', () => setEditingTitle(true));
     } else {
       // the sheet itself
-      if (!d.views.length && studios.length) item('Standard views (3 + iso)', 'layers', () => void insertStandard(studios[0]));
+      if (!d.views.length && studios.length) item('Insert view', 'drawingView', () => setMenu('insert'));
       item('Zoom to fit', 'zoomFit', fitCam);
     }
     if (!items.length) return;
@@ -1676,6 +1677,7 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
       if (e.key === 'Escape') {
+        setMenu(null);
         setDimDraft(null);
         setViewDraft(null);
         setCalloutDraft(null);
@@ -2058,7 +2060,7 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
               <Icon name="drawingView" size={14} /> {t(inserting ? 'Inserting views…' : 'Insert view')}
             </button>
             {menu === 'insert' && (
-              <div className="dropdown left" onMouseLeave={() => setMenu(null)}>
+              <div ref={fitGraphicsMenu} className="dropdown left" onMouseLeave={() => setMenu(null)}>
                 {studios.map((s) => (
                   <div key={s.id}>
                     <div className="dropdown-label">{s.name}</div>
@@ -2335,14 +2337,6 @@ export function DrawingEditor({ tabId }: { tabId: string }) {
                 })()}
             </g>
           </svg>
-          {d.views.length === 0 && studios.length > 0 && (
-            <div className="drawing-empty">
-              <div>{t('Insert views of a part studio to start the drawing.')}</div>
-              <button className="btn primary" disabled={inserting} onClick={() => insertStandard(studios[0])}>
-                <Icon name="layers" size={16} /> {t(inserting ? 'Inserting views…' : 'Standard views (3 + iso)')}
-              </button>
-            </div>
-          )}
           {noteEdit && (
             <div className="modal-backdrop" onPointerDown={(e) => e.stopPropagation()}>
               <div className="modal" style={{ width: 360 }}>

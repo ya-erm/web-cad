@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { fitGraphicsMenu } from './fitGraphicsMenu';
 import { Engine } from '../viewport/engine';
 import { PinnedDimensions } from './PinnedDimensions';
 import { getEngine, setEngine } from '../viewport/engineRef';
@@ -174,7 +175,7 @@ export function Viewport() {
             <Icon name="cube" size={18} />
           </button>
           {menu && (
-            <div className="dropdown" onMouseLeave={() => setMenu(false)}>
+            <div ref={fitGraphicsMenu} className="dropdown" onMouseLeave={() => setMenu(false)}>
               <label className="dropdown-item">
                 <input type="checkbox" checked={showConnectors} onChange={() => useEditor.setState({ showConnectors: !showConnectors })} />
                 {t('Show mate connectors')}

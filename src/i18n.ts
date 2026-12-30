@@ -1451,7 +1451,6 @@ const RU: Record<string, string> = {
   Label: 'Подпись',
   'Standard views (3 + iso)': 'Стандартные виды (3 + изометрия)',
   'Computing view…': 'Вычисление вида…',
-  'Insert views of a part studio to start the drawing.': 'Вставьте виды Part Studio, чтобы начать чертёж.',
   'Click two points or a circle, then place the dimension. Shift = radius.': 'Щёлкните две точки или окружность, затем разместите размер. Shift — радиус.',
   'Drag views to move. Wheel to zoom, right/middle drag to pan. Right-click — the menu of what is under the cursor.':
     'Перетаскивайте виды. Колесо — масштаб, правая/средняя кнопка — панорама. Правый щелчок — меню того, что под курсором.',
