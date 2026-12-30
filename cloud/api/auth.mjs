@@ -115,16 +115,11 @@ export function createAuthHandler({ store = createAuthStore, provider = createYa
           const key = process.env.ASSISTANT_SECRET;
           const id = current.user.id;
           if (!key || key.length < 43 || origin !== APP_ORIGIN || header(event, 'x-webcad-user') !== id ||
-              !['access', 'chat', 'admin', 'grant'].includes(purpose)) return respond(403, { error: 'denied' });
-          const admin = process.env.ASSISTANT_OWNER === id;
-          if ((purpose === 'admin' || purpose === 'grant') && !admin) return respond(403, { error: 'denied' });
-          const users = purpose === 'admin' || purpose === 'grant' ? await db.directory() : undefined;
-          const target = purpose === 'grant' ? param(event, 'target') : undefined;
-          if (purpose === 'grant' && !users?.some(u => u.id === target)) return respond(403, { error: 'unknown_user' });
-          const payload = Buffer.from(JSON.stringify({ id, purpose, target, expires: at + 60000,
+              !['access', 'chat'].includes(purpose)) return respond(403, { error: 'denied' });
+          const payload = Buffer.from(JSON.stringify({ id, purpose, expires: at + 60000,
             nonce: randomBytes(16).toString('base64url') })).toString('base64url');
           const mac = createHmac('sha256', key).update(payload).digest('base64url');
-          return respond(200, { ticket: payload + '.' + mac, users: purpose === 'admin' ? users : undefined }, cookies);
+          return respond(200, { ticket: payload + '.' + mac }, cookies);
         }
         const methods = enabled ? await db.methods(current.user.id) : undefined;
         return respond(200, { user: current.user, ...features, methods }, cookies);

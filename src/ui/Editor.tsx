@@ -64,7 +64,7 @@ function FolderState({ docId }: { docId: string }) {
   );
 }
 
-function TopBar({ onBack, assistant, admin }: { onBack: () => void; assistant: ReactNode; admin: boolean }) {
+function TopBar({ onBack, assistant }: { onBack: () => void; assistant: ReactNode }) {
   const loading = useEditor((s) => !s.build && s.building);
   const doc = useDoc((s) => s.doc)!;
   const saving = useDoc((s) => s.saving);
@@ -142,7 +142,7 @@ function TopBar({ onBack, assistant, admin }: { onBack: () => void; assistant: R
               </div>
             ))}
             <div className="dropdown-sep" />
-            <AppSettingsItems admin={admin} />
+            <AppSettingsItems />
           </div>
         )}
       </div>
@@ -681,7 +681,7 @@ export function Editor({ onBack, onCloudOpen }: { onBack: () => void; onCloudOpe
   };
   return (
     <div className={'editor' + (tab.type === 'drawing' ? ' editor-drawing' : '') + (readOnly ? ' editor-viewing' : '')}>
-      <TopBar onBack={back} admin={!!enabled?.admin} assistant={enabled && (
+      <TopBar onBack={back} assistant={enabled && (
         <button className={'btn small ai-toggle' + (chat ? ' primary' : '')} aria-label={assistantLabel}
           aria-pressed={chat} onClick={() => setChat(!chat)}>
           <svg className={working ? 'ai-stars working' : 'ai-stars'} width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">

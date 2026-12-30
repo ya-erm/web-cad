@@ -11,7 +11,6 @@ const profile = { provider: 'yandex', subject: '1', displayName: 'User', email: 
 const user = { id: 'user-id', displayName: 'User', email: null, avatarUrl: null };
 function setup() {
   const db = {
-    directory: vi.fn().mockResolvedValue([{ id: 'other', displayName: 'Other' }]),
     saveAttempt: vi.fn<AuthStore['saveAttempt']>().mockResolvedValue(),
     consumeAttempt: vi.fn<AuthStore['consumeAttempt']>().mockResolvedValue({ verifier: 'verifier', flow: 'yandex' }),
     methods: vi.fn<AuthStore['methods']>().mockResolvedValue(['yandex']),
@@ -39,7 +38,7 @@ beforeEach(() => {
   vi.stubEnv('YANDEX_CLIENT_SECRET', 'client-secret');
 });
 describe('authentication routes', () => {
-  it('binds assistant tickets to the current WebCAD login, origin and owner', async () => {
+  it('binds assistant tickets to the current WebCAD login and origin', async () => {
     vi.stubEnv('ASSISTANT_SECRET', 's'.repeat(48));
     const { handle, db } = setup();
     db.session.mockResolvedValue({ user, expiresAt: 2000000, renewed: false });
@@ -49,15 +48,10 @@ describe('authentication routes', () => {
     }, ctx);
     expect((await call('chat', 'other')).statusCode).toBe(403);
     expect((await call('chat', user.id, '')).statusCode).toBe(403);
-    expect((await call('admin')).statusCode).toBe(403);
-    expect(db.directory).not.toHaveBeenCalled();
+    expect((await call('unknown')).statusCode).toBe(403);
     const chat = JSON.parse((await call('chat')).body);
     expect(chat.ticket).toBeTruthy();
     expect(chat.users).toBeUndefined();
-    vi.stubEnv('ASSISTANT_OWNER', user.id);
-    expect(JSON.parse((await call('admin')).body).users[0].id).toBe('other');
-    expect((await call('grant', user.id, APP_ORIGIN, 'unknown')).statusCode).toBe(403);
-    expect((await call('grant', user.id, APP_ORIGIN, 'other')).statusCode).toBe(200);
     vi.unstubAllEnvs();
   });
   it('does not contact the database for an anonymous session', async () => {

@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { startSaveGuards, useDoc } from './store/docStore';
 import { DocumentsPage } from './ui/DocumentsPage';
 import { Editor } from './ui/Editor';
-import AdminPage from './assistant/Admin';
 import { requestPersistentStorage } from './store/persistence';
 import { startFolder } from './store/folderStore';
 import { startVersions } from './store/versions';
@@ -27,7 +26,6 @@ export default function App() {
   const doc = useDoc((s) => s.doc);
   const [missing, setMissing] = useState(false);
   const [help, setHelp] = useState(isHelpHash(location.hash));
-  const [admin, setAdmin] = useState(location.hash === '#/assistant-admin');
   const cloudTab = useRef<{ id: string; tab: string } | null>(null);
 
   useEffect(() => {
@@ -45,7 +43,6 @@ export default function App() {
     const onHash = () => {
       setDocId(docIdFromHash());
       setHelp(isHelpHash(location.hash));
-      setAdmin(location.hash === '#/assistant-admin');
     };
     window.addEventListener('hashchange', onHash);
     return () => {
@@ -80,7 +77,6 @@ export default function App() {
   }, [doc, help]);
 
   void missing;
-  if (admin) return <AdminPage />;
   if (help)
     return (
       <Suspense fallback={null}>

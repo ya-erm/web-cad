@@ -56,6 +56,14 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
     return usage;
   }
   const tasks=jobs({history,save,charge,generate,role:roleOf,render:options.render,legacyBusy:()=>!!running});
+  const extension = options.attach?.({
+    db:history.db, owner, state, ready:()=>durable, save,
+    invalidate(target,stop) {
+      for (const [token,s] of sessions) if (s.id===target) sessions.delete(token);
+      if (stop) tasks.revoke(target);
+      if (running?.id===target) running.controller.abort();
+    },
+  });
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/json');
@@ -65,7 +73,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
     res.setHeader('Access-Control-Allow-Methods', 'POST');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (req.method !== 'POST' || !/^\/(access|chat|history|admin|grant|jobs|session|logout)$/.test(req.url)) return finish(404);
+    if (req.method !== 'POST' || !/^\/(access|chat|history|jobs|session|logout)$/.test(req.url)) return finish(404);
     const purpose = req.url.slice(1);
     try {
       await durable;
@@ -75,9 +83,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       const ticket = session && ['history','access','jobs','logout'].includes(purpose) ? session :
         consume(auth, ['history','session'].includes(purpose) ? 'chat' : purpose);
       if (!ticket) return finish(401);
-      const { id, target } = ticket;
-      const admin = id === owner;
-      if ((purpose === 'admin' || purpose === 'grant') && !admin) return finish(403);
+      const {id} = ticket;
       const role = roleOf(id);
       if (purpose==='session') {
         const token=randomBytes(32).toString('base64url'), expires=Date.now()+15*60*1000;
@@ -85,8 +91,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
         return finish(200,{token,expires,id});
       }
       if (purpose==='logout') { sessions.delete(auth.slice(8));return finish(200); }
-      if (purpose === 'access') return finish(200, { role, admin });
-      const day = new Date().toISOString().slice(0, 10);
+      if (purpose === 'access') return finish(200, { role });
       if (role === 'off') return finish(403);
       let size = 0;
       const chunks = [];
@@ -97,37 +102,15 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       const bytes = Buffer.concat(chunks);
       const json = ['chat','jobs'].includes(purpose) && req.headers['content-type'] === 'application/gzip'
         ? gunzipSync(bytes, { maxOutputLength: purpose==='jobs' ? 32*1024*1024 : 480000 }) : bytes;
-      const input = purpose==='admin' && !json.length ? {} : JSON.parse(json.toString());
+      const input = JSON.parse(json.toString());
       await durable;
       if (session && !sessions.has(auth.slice(8))) return finish(401);
       if (role!==roleOf(id)) return finish(403);
-      if (purpose === 'admin') {
-        if (input.action==='review') {
-          if (!uuid.test(input.owner)) return finish(400);
-          return finish(200,tasks.review(input));
-        }
-        if (input.action!=null) return finish(400);
-        const metrics=tasks.metrics();
-        if (state.day && state.day!==day) for (const [owner,u] of Object.entries(state.usage))
-          metrics.days.unshift({owner,day:state.day,...u});
-        return finish(200,{day,grants:state.grants,usage:state.day===day ? state.usage : {},metrics});
-      }
       if (purpose==='jobs') return finish(200,await tasks.handle(id,input));
       if (purpose === 'history') {
         const result=tasks.history(id,input);
         if (!['read','list'].includes(input.action)) await save();
         return finish(200,result);
-      }
-      if (purpose === 'grant') {
-        if (!uuid.test(target) || target === owner || !['off','ask','edit'].includes(input.role)
-            || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 500) return finish(400);
-        const prev = state.grants[target];
-        state.grants[target] = { role: input.role, limit: input.limit };
-        for (const [token,s] of sessions) if (s.id===target) sessions.delete(token);
-        if (prev?.role!==input.role) tasks.revoke(target);
-        try { await save(); } catch { state.grants[target] = prev; return finish(503); }
-        if (running?.id === target) running.controller.abort();
-        return finish(200, { ok: true });
       }
       if (typeof input.message !== 'string' || !input.message.trim() || input.message.length > 6000 ||
           !['ask', 'edit'].includes(input.mode) || !input.context) return finish(400);
@@ -168,7 +151,7 @@ export function assistantServer({ ASSISTANT_OWNER: owner, ASSISTANT_SECRET: key 
       }
     } catch (e) { finish(e.status || (e.code==='ERR_BUFFER_TOO_LARGE' ? 413 : 400)); }
   });
-  server.once('close', ()=>{ tasks.close(); history.close(); });
+  server.once('close', ()=>{ extension?.close(); tasks.close(); history.close(); });
   server.requestTimeout = 15000;
   return server;
 }
