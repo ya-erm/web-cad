@@ -3152,6 +3152,7 @@ body.panel-resizing-y * {
   transform: translate(-50%, -100%);
 }
 .tooltip span {
+  overflow-wrap: anywhere;
   /* a "\n" in the text starts a new line */
   white-space: pre-line;
 }

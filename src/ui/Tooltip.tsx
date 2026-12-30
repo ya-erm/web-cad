@@ -63,8 +63,11 @@ export function TooltipLayer() {
     };
     const show = (el: HTMLElement) => {
       if (!document.body.contains(el)) return;
+      const overflowOnly = el.hasAttribute('data-tip-overflow');
+      if (overflowOnly && el.scrollWidth <= el.clientWidth) return;
       const r = el.getBoundingClientRect();
-      const { text, shortcut } = parse(el.getAttribute('data-tip') ?? '');
+      const label = el.getAttribute('data-tip') ?? '';
+      const { text, shortcut } = overflowOnly ? { text: label, shortcut: undefined } : parse(label);
       const cursor = el.dataset.tipPosition === 'cursor';
       const below = cursor || r.bottom + 40 < window.innerHeight;
       setTip({

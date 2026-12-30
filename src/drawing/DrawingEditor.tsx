@@ -197,13 +197,13 @@ function InsertViewMenu({ studios, choose, close }: {
     }}>
       <div className="dropdown insert-sources" hidden={compact && !!active}>
         {studios.map((s) => (
-          <button key={s.id} className="dropdown-item" title={s.name} aria-expanded={activeId === s.id}
+          <button key={s.id} className="dropdown-item" aria-expanded={activeId === s.id}
             onPointerEnter={(e) => {
               if (!compact && e.pointerType === 'mouse') setActiveId(s.id);
             }}
             onClick={() => setActiveId(s.id)}>
             <Icon name={s.type} size={16} />
-            <span>{s.name}</span>
+            <span data-tip={s.name} data-tip-overflow="" data-tip-delay="600">{s.name}</span>
             <Icon name="chevronRight" size={16} />
           </button>
         ))}
@@ -212,7 +212,8 @@ function InsertViewMenu({ studios, choose, close }: {
         <div className="dropdown insert-orientations">
           {compact && (
             <button className="dropdown-item" onClick={() => setActiveId(undefined)}>
-              <Icon name="chevronLeft" size={16} /> <span>{active.name}</span>
+              <Icon name="chevronLeft" size={16} />
+              <span data-tip={active.name} data-tip-overflow="" data-tip-delay="600">{active.name}</span>
             </button>
           )}
           <button className="dropdown-item" onClick={() => choose(active)}>
