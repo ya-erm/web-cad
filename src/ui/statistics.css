@@ -1,0 +1,8 @@
+.statistics-notice {
+  position:fixed; bottom:34px; left:16px; z-index:120; width:min(380px,calc(100vw - 32px));
+  max-height:65vh; overflow:auto; border:1px solid var(--border); border-radius:10px;
+  padding:14px 16px; background:white; color:#233750; box-shadow:0 4px 24px #14294420;
+  font-size:13px; line-height:1.4; white-space:normal;
+}
+.statistics-notice p { margin:7px 0 12px }
+.statistics-notice > div { display:flex; justify-content:flex-end; gap:10px }

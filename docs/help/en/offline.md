@@ -2,6 +2,12 @@
 
 WebCAD works without a server and without an account: the geometry kernel (OpenCascade) runs right in the browser, and documents are stored in the browser's local database.
 
+## Usage statistics {#statistics}
+
+Sharing is off until you allow it. Change this in Settings. Declining does not affect the app. The service owner sees visits, days active, editor time and last activity over 30 days. Signed-in activity is grouped by account across devices. Guests use a random ID saved in this browser, separate from accounts. Disabling statistics removes the guest ID.
+
+A new visit starts after a 30-minute break. Editor time starts on input, scrolling or dragging and stops on focus loss or after one idle minute. Overlapping intervals count once. Reports exclude documents, names, coordinates and key values. Embedded viewing and offline use are excluded.
+
 ## Offline mode {#offline}
 
 - The first time you open the built app (for example, after `npm run build` and `npm run serve`, or from a web server), a Service Worker saves the whole app to the browser cache, together with the geometry kernel (WASM, about 23 MB) and this help.

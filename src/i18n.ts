@@ -37,6 +37,13 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'Usage statistics': 'Статистика использования',
+  'Share usage statistics?': 'Разрешить сбор статистики?',
+  'The service owner can see your visits and active editor time for 30 days. We use your account or a random browser ID for guests. No document contents. You can change this in Settings.':
+    'Владелец сервиса увидит ваши визиты и время работы в редакторе за 30 дней. Для этого используется аккаунт, а для гостей — случайный ID браузера. Содержимое документов не передаётся. Решение можно изменить в настройках.',
+  'Visits and active editor time for 30 days. Guests use a random browser ID.': 'Визиты и активное время за 30 дней. Для гостей используется случайный ID браузера.',
+  'Decline': 'Отказаться',
+  'Allow': 'Разрешить',
   'AI Assistant': 'ИИ-Ассистент',
   "Invalid project version": "Некорректная версия проекта",
   "Duplicate project version": "В файле повторяется версия проекта",

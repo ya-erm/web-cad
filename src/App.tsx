@@ -12,6 +12,7 @@ import { documentsHash } from './ui/documentsLocation';
 import { isHelpHash } from './help/toc';
 import { documentHash } from './documentRoute';
 import { startCloudSync } from './cloud/sync';
+import { StatisticsNotice } from './ui/Statistics';
 
 // Help (#/help/<lang>/<page>) is a separate chunk, loaded only when opened.
 const HelpPage = lazy(() => import('./help/HelpPage'));
@@ -105,6 +106,7 @@ export default function App() {
         <DocumentsPage onOpen={(id) => (location.hash = documentHash(id))} />
       )}
       <TooltipLayer />
+      <StatisticsNotice />
     </>
   );
 }

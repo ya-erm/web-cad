@@ -5,6 +5,36 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/activity": {
+      "post": {
+        "operationId": "postActivity",
+        "responses": {
+          "204": {
+            "description": "Activity accepted"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "activity-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      },
+      "options": {
+        "operationId": "optionsActivity",
+        "responses": {
+          "204": {
+            "description": "Activity accepted"
+          }
+        },
+        "x-yc-apigateway-integration": {
+          "type": "cloud_functions",
+          "function_id": "d4ec3d7jtmn3ua7pao9e",
+          "tag": "activity-v1",
+          "service_account_id": "__GATEWAY_SERVICE_ACCOUNT_ID__"
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",

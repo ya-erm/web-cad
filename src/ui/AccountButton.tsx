@@ -5,6 +5,7 @@ import { Icon } from './icons';
 import { useCloudSync } from '../cloud/syncState';
 import { ApiTokensDialog } from './ApiTokensDialog';
 import { CloudSyncIndicator } from './CloudSyncIndicator';
+import { useVisit } from './Statistics';
 
 const API = 'https://api.cad.ya-erm.ru';
 let ssoChecked = false;
@@ -34,6 +35,9 @@ export function AccountButton() {
   const requestEpoch = useRef(0);
   const currentUser = useRef<User | null>(null);
   const signingOut = useRef(false);
+  const inEditor = useDoc(s => !!s.doc);
+  const [checkingSSO, setCheckingSSO] = useState(false);
+  useVisit(status === 'ready' && !busy && !checkingSSO && (user?.id ?? null) === accountId, accountId, inEditor);
 
   useEffect(() => {
     const url = new URL(location.href);
@@ -105,6 +109,7 @@ export function AccountButton() {
         if (!ssoChecked && result.user === null && !previousId && result.pocketId === true &&
           window.self === window.top && location.origin === 'https://cad.ya-erm.ru') {
           ssoChecked = true;
+          setCheckingSSO(true);
           frame = document.createElement('iframe');
           frame.hidden = true;
           frame.referrerPolicy = 'no-referrer';
@@ -113,10 +118,13 @@ export function AccountButton() {
             stopCheck();
             if (!controller.signal.aborted && requestEpoch.current === epoch) {
               invalidateProfile();
-              void refresh(true);
+              void refresh(true).finally(() => setCheckingSSO(false));
             }
           };
-          timeout = window.setTimeout(stopCheck, 15000);
+          timeout = window.setTimeout(() => {
+            stopCheck();
+            setCheckingSSO(false);
+          }, 15000);
           document.body.append(frame);
         }
       } catch {
@@ -145,6 +153,7 @@ export function AccountButton() {
     return () => {
       controller.abort();
       stopCheck();
+      setCheckingSSO(false);
       window.clearInterval(timer);
       window.removeEventListener('focus', onRefresh);
       window.removeEventListener('online', onRefresh);

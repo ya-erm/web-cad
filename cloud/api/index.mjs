@@ -1,4 +1,5 @@
 import { checkStorage, checkYdb } from './probes.mjs';
+import { activityHandler } from './activity.mjs';
 import { CLOUD_ROUTES, cloudHandler } from './cloud.mjs';
 import { AUTH_ROUTES, authHandler } from './auth.mjs';
 import { API_TOKEN_ROUTES, apiTokenHandler } from './newapi-token.mjs';
@@ -39,6 +40,7 @@ export function createHandler({
   /** @param {HttpEvent} event @param {FunctionContext} context */
   return async (event, context) => {
     const path = event.path;
+    if (path === '/activity') return activityHandler(event, context);
     if (API_TOKEN_ROUTES.has(path ?? '')) return apiTokenHandler(event, context);
     if (CLOUD_ROUTES.has(path ?? '')) return cloudHandler(event, context);
     if (AUTH_ROUTES.has(path ?? '')) return authHandler(event, context);

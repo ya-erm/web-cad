@@ -136,6 +136,14 @@ export async function createCloudStore(connection, token, signal) {
     return lock?.expires_at?.getTime() > Date.now() ? lock.payload : null;
   };
   return {
+    /** @param {string} actor @param {(prev:any)=>any} update @param {Date} expiry */
+    activity(actor, update, expiry) {
+      return transaction(async tx=>{
+        const row = rows(await tx`SELECT payload FROM webcad_activity WHERE actor = ${actor}`)[0];
+        const payload = JSON.stringify(update(row ? JSON.parse(row.payload) : null));
+        await tx`UPSERT INTO webcad_activity (actor,payload,expires_at) VALUES (${actor},${payload},CAST(${expiry} AS Timestamp))`;
+      });
+    },
     /** @param {string} hash */
     async authenticate(hash) {
       const result = rows(await sql`SELECT user_id, expires_at FROM auth_sessions WHERE token_hash = ${hash}`.signal(signal))[0];

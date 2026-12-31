@@ -12,6 +12,8 @@ POST `/auth/pocket-id/create`, `/auth/pocket-id/link` и `/auth/yandex/link` и 
 
 `POST /cloud/storage` и OPTIONS используют тот же тег `cloud-v1`.
 
+POST /activity и OPTIONS направлены на отдельный тег activity-v1. При выпуске изменений обработчика статистики обновляйте этот тег отдельно. Маршруты cloud-v1 не затрагиваются.
+
 ## Размещение
 
 | Ресурс | ID / параметры |
